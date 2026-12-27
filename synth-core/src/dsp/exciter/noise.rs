@@ -25,6 +25,14 @@ pub struct NoiseExciterSettings {
     pub tone: ToneSettings,
 }
 
+impl NoiseExciterSettings {
+    /// Level that the tone leaves of white noise, which the exciter makes up
+    /// for. A body that answers to a few narrow bands takes that back.
+    pub fn tone_level(&self) -> f32 {
+        NoiseExciter::tone_level(&self.tone)
+    }
+}
+
 pub struct NoiseExciter {
     sample_rate: f32,
     timing: WhiteNoise<1>,

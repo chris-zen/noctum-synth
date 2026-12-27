@@ -33,7 +33,7 @@ cargo run --release -p synth-tools --bin <name> [-- args...]
 | [`parallel_torture`](src/bin/parallel_torture.rs) | Worst-case patch timing, serial against a `synth-parallel` pool of each thread count, with a bit-identity check per row |
 | [`separate`](src/bin/separate.rs) | Extract a bass, lead or other part from a stretch of a WAV file with [`synth-analysis`](../synth-analysis) |
 | [`chimera_loudness`](src/bin/chimera_loudness.rs) | Loudness of [`synth-chimera`](../synth-chimera) for each exciter and body over notes and macro settings, and how much each quarter of a knob's travel changes the sound. `--max-spread <dB>`: fail if the sounds with a body, of all engines together, spread wider than this |
-| [`chimera_render`](src/bin/chimera_render.rs) | WAV demos of the mono exciter/body instrument [`synth-chimera`](../synth-chimera), played through its engine. No args: demo set into `target/chimera`; `--exciter saw\|noise\|mallet\|fm\|wavetable\|additive --body dry\|string\|modal` with `--colour --shape --contour --structure --brightness --damping` (0 to 1): one phrase into `custom.wav` |
+| [`chimera_render`](src/bin/chimera_render.rs) | WAV demos of the mono exciter/body instrument [`synth-chimera`](../synth-chimera), played through its engine. No args: demo set into `target/chimera`; `--exciter saw\|noise\|mallet\|fm\|wavetable\|additive --body dry\|string\|modal\|filter\|comb\|tube` with `--colour --shape --contour --structure --brightness --damping` (0 to 1): one phrase into `custom.wav` |
 
 ### `parallel_torture`
 

@@ -110,7 +110,7 @@ struct StaticCoefficientCache {
 }
 
 /// Saturating OTA cascade, the analog-modelled default.
-pub(super) struct OtaLite<const N: usize> {
+pub(in crate::dsp) struct OtaLite<const N: usize> {
     self_osc_pitch_tuning_cents: f32,
     static_coefficient_cache: [StaticCoefficientCache; N],
     coefficient_cache: [CoefficientCache<WideF32>; N],
@@ -154,7 +154,7 @@ impl<const N: usize> Default for OtaLite<N> {
 }
 
 impl<const N: usize> OtaLite<N> {
-    fn reset(&mut self) {
+    pub(in crate::dsp) fn reset(&mut self) {
         self.z = [V::ZERO; STAGES];
         self.first_difference = [V::ZERO; 2];
         self.feedback_tap = [V::ZERO; 2];
@@ -240,6 +240,18 @@ impl<const N: usize> OtaLite<N> {
     /// denominator and `p` share one division.
     #[inline(always)]
     fn process_four_pole(&mut self, input: V<N>, k: V<N>, a: V<N>) -> V<N> {
+        self.four_pole_taps(input, k, a)[STAGES - 1]
+    }
+
+    /// [`Self::process_four_pole`] with the output of every stage. A
+    /// resonator, which tunes the loop itself, runs the filter through this.
+    #[inline(always)]
+    pub(in crate::dsp) fn four_pole_taps(
+        &mut self,
+        input: V<N>,
+        k: V<N>,
+        a: V<N>,
+    ) -> [V<N>; STAGES] {
         let b = V::splat(1.0) - a;
         let (n, d) = saturation_gain(predict(self.first_difference) * V::splat(STAGE_SENSITIVITY));
         let an = a * n;
@@ -268,7 +280,7 @@ impl<const N: usize> OtaLite<N> {
             commit_tpt_output(z, y);
         }
         push(&mut self.feedback_tap, y3);
-        y3
+        [y0, y1, y2, y3]
     }
 
     /// A state-variable two-pole. Resonance is negative damping fed back

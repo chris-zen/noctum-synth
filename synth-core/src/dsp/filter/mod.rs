@@ -38,7 +38,7 @@ use cascaded_tpt_svf::CascadedTptSvf;
 #[cfg(feature = "filter-ota-cascade")]
 use ota_cascade::OtaCascade;
 #[cfg(feature = "filter-ota-lite")]
-use ota_lite::OtaLite;
+pub(in crate::dsp) use ota_lite::OtaLite;
 #[cfg(feature = "filter-state-variable")]
 use state_variable::StateVariable;
 #[cfg(feature = "filter-transistor-ladder")]

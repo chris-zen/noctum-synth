@@ -227,6 +227,9 @@ impl ModalResonator {
         }
     }
 
+    // Out of line, or a caller that cannot be marked for fast memory, as a
+    // closure, takes it along to slow memory.
+    #[inline(never)]
     #[audio_rate]
     pub fn next(&mut self, excitation: Excitation) -> f32 {
         if self.ramp_remaining > 0 {

@@ -23,8 +23,8 @@ use synth_core::{
 use synth_placement::{audio_rate, control_rate};
 
 use crate::{
-    macros::{MacroSmoother, glide_seconds},
-    patch::Patch,
+    macros::{MacroSmoother, filter_knock, glide_seconds},
+    patch::{ExciterPatch, Patch},
     voice::{body::BodySection, exciter::ExciterSection},
 };
 
@@ -157,6 +157,14 @@ impl Voice {
         self.body.prepare_strike(self.patch.body.engine);
         self.schedule_apply(ramp_samples);
         self.exciter.trigger(note.velocity);
+        let ExciterPatch {
+            engine,
+            contour,
+            level,
+            ..
+        } = self.patch.exciter;
+        self.body
+            .strike(note.velocity * level * filter_knock(engine, contour));
     }
 
     /// Moves to another pitch without a new strike.

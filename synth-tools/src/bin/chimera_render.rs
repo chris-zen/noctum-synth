@@ -66,6 +66,9 @@ enum Body {
     Dry,
     String,
     Modal,
+    Filter,
+    Comb,
+    Tube,
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -96,6 +99,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                     Body::Dry => BodyEngine::Dry,
                     Body::String => BodyEngine::String,
                     Body::Modal => BodyEngine::Modal,
+                    Body::Filter => BodyEngine::Filter,
+                    Body::Comb => BodyEngine::Comb,
+                    Body::Tube => BodyEngine::Tube,
                 },
                 structure: args.structure,
                 brightness: args.brightness,
@@ -119,7 +125,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 type Section = (String, Patch, Option<ParamId>);
 
 fn demos() -> Vec<(&'static str, Vec<Section>)> {
-    use BodyEngine::{Dry, Modal, String as Str};
+    use BodyEngine::{Comb, Dry, Filter, Modal, String as Str, Tube};
     use ExciterEngine::{Additive, Fm, Mallet, Noise, Saw, Wavetable};
 
     let patch =
@@ -373,6 +379,110 @@ fn demos() -> Vec<(&'static str, Vec<Section>)> {
                 section(
                     "stretched into a string",
                     patch(Additive, Str, [0.7, 0.4, 0.8, 0.3, 0.7, 0.3]),
+                ),
+            ],
+        ),
+        (
+            "10-filter",
+            vec![
+                section(
+                    "struck, two resonances",
+                    patch(Noise, Filter, [0.7, 1.0, 0.1, 0.4, 0.8, 0.35]),
+                ),
+                section(
+                    "acid saw",
+                    patch(Saw, Filter, [0.8, 0.0, 0.8, 0.35, 0.8, 0.3]),
+                ),
+                section(
+                    "mallet on a filter",
+                    patch(Mallet, Filter, [0.6, 1.0, 0.1, 0.3, 0.7, 0.4]),
+                ),
+                section(
+                    "breath",
+                    patch(Noise, Filter, [0.7, 1.0, 0.9, 0.5, 0.7, 0.3]),
+                ),
+                sweep(
+                    "structure: second resonance over the harmonics",
+                    patch(Saw, Filter, [0.8, 0.0, 0.9, 0.0, 0.9, 0.3]),
+                    ParamId::BodyStructure,
+                ),
+                sweep(
+                    "brightness",
+                    patch(Saw, Filter, [0.8, 0.0, 0.9, 0.5, 0.0, 0.5]),
+                    ParamId::BodyBrightness,
+                ),
+                sweep(
+                    "damping: from a whistle to a plain lowpass",
+                    patch(Wavetable, Filter, [0.7, 0.3, 0.9, 0.4, 0.8, 0.0]),
+                    ParamId::BodyDamping,
+                ),
+            ],
+        ),
+        (
+            "11-comb",
+            vec![
+                section("pluck", patch(Noise, Comb, [0.75, 1.0, 0.1, 0.0, 0.6, 0.3])),
+                section(
+                    "beating pair",
+                    patch(Saw, Comb, [0.7, 0.0, 0.2, 0.25, 0.7, 0.2]),
+                ),
+                section(
+                    "struck fifth",
+                    patch(Mallet, Comb, [0.7, 1.0, 0.1, 0.75, 0.7, 0.3]),
+                ),
+                section(
+                    "bowed octave",
+                    patch(Saw, Comb, [0.6, 0.0, 0.9, 1.0, 0.7, 0.3]),
+                ),
+                section(
+                    "blown minor third",
+                    patch(Noise, Comb, [0.6, 1.0, 0.9, 0.5, 0.6, 0.3]),
+                ),
+                sweep(
+                    "structure: unison to octave",
+                    patch(Noise, Comb, [0.7, 1.0, 0.15, 0.0, 0.7, 0.25]),
+                    ParamId::BodyStructure,
+                ),
+                sweep(
+                    "damping",
+                    patch(Fm, Comb, [0.5, 1.0, 0.2, 0.25, 0.7, 0.0]),
+                    ParamId::BodyDamping,
+                ),
+            ],
+        ),
+        (
+            "12-tube",
+            vec![
+                section("puff", patch(Noise, Tube, [0.7, 1.0, 0.1, 0.5, 0.6, 0.35])),
+                section(
+                    "blown, widening bore",
+                    patch(Noise, Tube, [0.6, 1.0, 1.0, 0.0, 0.7, 0.3]),
+                ),
+                section(
+                    "blown, straight bore",
+                    patch(Noise, Tube, [0.6, 1.0, 1.0, 0.5, 0.7, 0.3]),
+                ),
+                section(
+                    "blown, narrowing bore",
+                    patch(Noise, Tube, [0.6, 1.0, 1.0, 1.0, 0.7, 0.3]),
+                ),
+                section(
+                    "slapped",
+                    patch(Mallet, Tube, [0.7, 1.0, 0.1, 0.5, 0.7, 0.5]),
+                ),
+                section(
+                    "held saw",
+                    patch(Saw, Tube, [0.6, 0.0, 0.9, 0.5, 0.7, 0.35]),
+                ),
+                sweep(
+                    "structure: widening to narrowing",
+                    patch(Wavetable, Tube, [0.7, 1.0, 0.2, 0.0, 0.7, 0.3]),
+                    ParamId::BodyStructure,
+                ),
+                sweep(
+                    "damping: from a tone to breath",
+                    patch(Noise, Tube, [0.6, 1.0, 1.0, 0.0, 0.7, 0.0]),
+                    ParamId::BodyDamping,
                 ),
             ],
         ),

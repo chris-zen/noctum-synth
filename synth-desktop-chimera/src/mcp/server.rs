@@ -46,7 +46,7 @@ const DEFAULT_VELOCITY: u8 = 100;
 
 const INSTRUCTIONS: &str = "\
 Noctum Chimera is a mono synth running live on the user's computer: an exciter (saw, noise, \
-mallet, FM, wavetable or additive) drives a body (string, modal or none). These tools change the sound the user hears. Only \
+mallet, FM, wavetable or additive) drives a body (string, modal, filter, comb, tube or none). These tools change the sound the user hears. Only \
 save_patch writes to disk.
 
 Workflow: describe_synth once, then set_params, check with render_preview, play_note so the user \
@@ -66,7 +66,13 @@ smooth, Contour from one blow over bounces to a roll while the key is held. FM i
 operators: Colour the index, Shape the ratio (0 clangs, 1 is 1:1). Wavetable: Shape morphs from \
 glass over two vowels, a narrow pulse, an organ, a near sine and a square to a saw. Additive: Shape \
 from stretched, bell-like partials to harmonic ones at 1.
-body_engine Dry passes the exciter through, which shows what the exciter alone does.
+body_engine Dry passes the exciter through, which shows what the exciter alone does. Filter is two \
+resonant lowpasses that ring: one at the note, one that Structure moves over the harmonics. Comb is \
+two feedback delays: one at the note, and one that Structure takes from unison over a beating pair, \
+a minor third and a fifth to the octave. Tube is a wind instrument's bore: with Noise and \
+Contour near 1 a reed sounds it while the key is held, and more Damping leaves only breath; the \
+other exciters ring it. Structure takes it from a widening bore, the fullest, over a straight one \
+(odd partials, as a clarinet) to a narrowing, hollow one.
 render_preview renders offline at full volume (the app's volume knob does not apply) and does \
 not sound through the speakers.";
 

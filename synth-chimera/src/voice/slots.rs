@@ -52,6 +52,10 @@ impl<E> Slots<E> {
         &self.engines[self.playing]
     }
 
+    pub(super) const fn playing_slot(&self) -> usize {
+        self.playing
+    }
+
     pub(super) const fn playing_mut(&mut self) -> &mut E {
         &mut self.engines[self.playing]
     }

@@ -8,7 +8,10 @@ use synth_core::{
             WavetableExciterSettings,
         },
         parameter_smoother::ParameterSmoother,
-        resonator::{ModalObject, ModalSettings, WaveguideStringSettings},
+        resonator::{
+            CombSettings, FilterPeak, FilterResonatorSettings, ModalObject, ModalSettings,
+            TubeSettings, WaveguideStringSettings,
+        },
     },
     math::F32,
 };
@@ -69,6 +72,8 @@ const STRING_BLOW_LEVEL: f32 = 1.2;
 /// root of the ratio, so that a body rings about as loud with a hard head as
 /// with a soft one.
 const BLOW_REFERENCE_SECONDS: f32 = 0.00015;
+/// Blows of a bouncing mallet add up more in one resonance than in many.
+const FILTER_BLOW_LEVEL: f32 = 0.75;
 /// Speed a bouncing mallet keeps at most.
 const MOST_REBOUND: f32 = 0.75;
 /// Time in the air after a bounce at full speed.
@@ -88,6 +93,42 @@ const FM_RATIOS: [f32; 5] = [1.41, 3.5, 3.0, 2.0, 1.0];
 /// Stretch of the additive partials at Shape 0, as the `B` of a stiff string:
 /// the tenth is then more than half an octave above its harmonic.
 const MOST_INHARMONICITY: f32 = 0.02;
+
+/// How far above the note the filter body's second resonance is at either end of
+/// Structure, and how far up it stays for a high note.
+const PEAK_RATIO: (f32, f32) = (2.0, 20.0);
+const HIGHEST_PEAK_HZ: f32 = 14_000.0;
+/// Highest quality of the second resonance at either end of Damping: from more
+/// than any ring needs to none, a plain lowpass.
+const PEAK_QUALITY: (f32, f32) = (10_000.0, 0.7);
+/// How long the second resonance rings at either end of Brightness, as a share of
+/// the ring of the note. Without that a strike would leave next to nothing of it
+/// to hear, however loud it is.
+const PEAK_RING: (f32, f32) = (0.03, 0.9);
+/// Below 1, so that the ring grows sooner than the level and the slope do.
+const PEAK_RING_CURVE: f32 = 0.6;
+/// Level of the second filter at either end of Brightness.
+const PEAK_LEVEL: (f32, f32) = (0.3, 1.6);
+/// How much of the second filter the softest key takes away.
+const SOFT_PEAK_LOSS: f32 = 0.7;
+/// Level of the noise exciter in the filter body, before Colour takes away.
+const FILTERED_NOISE_LEVEL: f32 = 1.5;
+/// Level of the knock of a pluck with noise into the filter body.
+const KNOCK_LEVEL: f32 = 0.6;
+
+/// Ratios of the second comb to the first at even steps of Structure: in unison,
+/// a little apart, a minor third, a fifth and an octave.
+const COMB_RATIOS: [f32; 5] = [1.0, 1.004, 1.2, 1.5, 2.0];
+/// Highest that the second comb goes above the note.
+const HIGHEST_COMB_HZ: f32 = 14_000.0;
+
+/// Flares of the tube at even steps of Structure: a bore that widens, a plain
+/// cylinder and one that narrows, each more hollow than the one before. The
+/// partials are harmonic at each of them.
+const TUBE_FLARES: [f32; 3] = [3.0, 1.0, 1.0 / 3.0];
+/// Scrape of a wave that drives the tube, whatever its bore: a wave may have
+/// next to nothing at the few partials of a narrow one.
+const TUBE_BREATH: f32 = 0.3;
 
 /// The macros at one moment, on their way to those of the patch.
 #[derive(Debug, Clone, Copy)]
@@ -133,7 +174,7 @@ impl Macros {
         let tone = self.tone(frequency_hz);
         FmExciterSettings {
             frequency_hz,
-            ratio: fm_ratio(self.shape),
+            ratio: between_steps(&FM_RATIOS, self.shape),
             index: MOST_INDEX * self.colour * self.colour,
             scrape: self.scrape(body),
             // No boost: the index already makes the partials.
@@ -179,10 +220,9 @@ impl Macros {
             .min(softest);
         let contact_seconds = exponential(self.colour, softest, hardest);
         let level = match body {
-            BodyEngine::String => STRING_BLOW_LEVEL,
-            BodyEngine::Dry | BodyEngine::Modal => F32(BLOW_REFERENCE_SECONDS / contact_seconds)
-                .sqrt()
-                .as_f32(),
+            BodyEngine::String | BodyEngine::Comb | BodyEngine::Tube => STRING_BLOW_LEVEL,
+            BodyEngine::Filter => FILTER_BLOW_LEVEL * blow_level(contact_seconds),
+            BodyEngine::Dry | BodyEngine::Modal => blow_level(contact_seconds),
         };
         // One blow, then more and more bounces, then a roll.
         let bounce = (2.0 * self.contour).min(1.0);
@@ -206,8 +246,10 @@ impl Macros {
 
     fn scrape(&self, body: BodyEngine) -> f32 {
         match body {
-            BodyEngine::Dry => 0.0,
-            BodyEngine::String | BodyEngine::Modal => self.stiffness,
+            // The filters let every partial of a wave through that they reach.
+            BodyEngine::Dry | BodyEngine::Filter => 0.0,
+            BodyEngine::Tube => TUBE_BREATH,
+            BodyEngine::String | BodyEngine::Modal | BodyEngine::Comb => self.stiffness,
         }
     }
 
@@ -280,6 +322,98 @@ impl Macros {
         }
     }
 
+    /// Structure takes the second filter from the octave up over the harmonics;
+    /// Brightness is how much of it is heard, and for how long.
+    pub(crate) fn filter(
+        &self,
+        frequency_hz: f32,
+        released: bool,
+        exciter: ExciterEngine,
+    ) -> FilterResonatorSettings {
+        let highest = (HIGHEST_PEAK_HZ / frequency_hz).clamp(1.0, PEAK_RATIO.1);
+        let ratio = exponential(self.structure, PEAK_RATIO.0.min(highest), highest);
+        let peak_hz = ratio * frequency_hz;
+        let bright = F32(self.brightness).powf(F32(PEAK_RING_CURVE)).as_f32();
+        let ring_share = exponential(bright, PEAK_RING.0, PEAK_RING.1);
+        let ring_of = |quality| quality * SIXTY_DECIBELS / (core::f32::consts::PI * peak_hz);
+        let shortest = ring_of(PEAK_QUALITY.1);
+        let longest = ring_of(exponential(self.damping, PEAK_QUALITY.0, PEAK_QUALITY.1));
+        let peak_ring = |seconds: f32| (ring_share * seconds).max(shortest).min(longest);
+        let ring_seconds = self.ring_seconds(released);
+        let driven_ring_seconds = self.ring_seconds(false);
+        FilterResonatorSettings {
+            peaks: [
+                FilterPeak {
+                    frequency_hz,
+                    ring_seconds,
+                    driven_ring_seconds,
+                    level: 1.0,
+                },
+                FilterPeak {
+                    frequency_hz: peak_hz,
+                    ring_seconds: peak_ring(ring_seconds),
+                    driven_ring_seconds: peak_ring(driven_ring_seconds),
+                    // A resonance hides that a soft exciter is duller.
+                    level: exponential(self.brightness, PEAK_LEVEL.0, PEAK_LEVEL.1)
+                        * (1.0 - SOFT_PEAK_LOSS * (1.0 - self.velocity)),
+                },
+            ],
+            treble: self.brightness * self.brightness,
+            burst_seconds: self.exciter_burst_seconds(frequency_hz, exciter),
+            noise_level: match exciter {
+                ExciterEngine::Noise => {
+                    FILTERED_NOISE_LEVEL * self.noise(frequency_hz).tone_level()
+                }
+                _ => 1.0,
+            },
+        }
+    }
+
+    /// Structure takes the second comb from the note up to its octave; Brightness
+    /// and Damping do what they do to a string.
+    pub(crate) fn comb(
+        &self,
+        frequency_hz: f32,
+        released: bool,
+        exciter: ExciterEngine,
+    ) -> CombSettings {
+        let ring_seconds = self.ring_seconds(released);
+        let highest = (HIGHEST_COMB_HZ / frequency_hz).max(1.0);
+        CombSettings {
+            frequency_hz,
+            ratio: between_steps(&COMB_RATIOS, self.structure).min(highest),
+            cutoff_hz: self.string_cutoff_hz(frequency_hz, ring_seconds),
+            ring_seconds,
+            driven_ring_seconds: self.ring_seconds(false),
+            burst_seconds: self.exciter_burst_seconds(frequency_hz, exciter),
+        }
+    }
+
+    /// Structure is the bore; Brightness and Damping do what they do to a string,
+    /// and a damped tube takes more breath to speak.
+    pub(crate) fn tube(
+        &self,
+        frequency_hz: f32,
+        released: bool,
+        exciter: ExciterEngine,
+    ) -> TubeSettings {
+        let ring_seconds = self.ring_seconds(released);
+        TubeSettings {
+            frequency_hz,
+            flare: between_steps(&TUBE_FLARES, self.structure),
+            cutoff_hz: self.string_cutoff_hz(frequency_hz, ring_seconds),
+            ring_seconds,
+            driven_ring_seconds: self.ring_seconds(false),
+            burst_seconds: self.exciter_burst_seconds(frequency_hz, exciter),
+            // The breath stops with the key. A wave has its own pitch, which a reed
+            // would beat with.
+            reed: match exciter {
+                ExciterEngine::Noise if !released => 1.0,
+                _ => 0.0,
+            },
+        }
+    }
+
     fn burst_seconds(&self, frequency_hz: f32) -> f32 {
         // At least most of a period, so that it fills a low string.
         exponential(self.contour, 0.0015, 0.15).max(0.7 / frequency_hz)
@@ -343,6 +477,15 @@ impl Macros {
         } else {
             held
         }
+    }
+}
+
+/// How hard a strike of `exciter` knocks at the filter body: noise needs that
+/// for a level to count on, less the more it is a breath.
+pub(crate) fn filter_knock(exciter: ExciterEngine, contour: f32) -> f32 {
+    match exciter {
+        ExciterEngine::Noise => KNOCK_LEVEL * (1.0 - contour),
+        _ => 0.0,
     }
 }
 
@@ -430,13 +573,20 @@ fn stiffness_position(structure: f32) -> f32 {
     (MAX_STIFFNESS_SAMPLES + 1.0) * structure / (2.0 + (MAX_STIFFNESS_SAMPLES - 1.0) * structure)
 }
 
-/// Shape as a ratio of the FM operators. It dwells at each of [`FM_RATIOS`].
-fn fm_ratio(shape: f32) -> f32 {
-    let position = shape.clamp(0.0, 1.0) * (FM_RATIOS.len() - 1) as f32;
-    let first = (position as usize).min(FM_RATIOS.len() - 2);
+/// The value at `position`, from 0 to 1 along `steps`. It dwells at each of them.
+fn between_steps<const STEPS: usize>(steps: &[f32; STEPS], position: f32) -> f32 {
+    let position = position.clamp(0.0, 1.0) * (STEPS - 1) as f32;
+    let first = (position as usize).min(STEPS - 2);
     let way = position - first as f32;
     let eased = way * way * (3.0 - 2.0 * way);
-    FM_RATIOS[first] + eased * (FM_RATIOS[first + 1] - FM_RATIOS[first])
+    steps[first] + eased * (steps[first + 1] - steps[first])
+}
+
+/// Peak of a blow at anything but a string.
+fn blow_level(contact_seconds: f32) -> f32 {
+    F32(BLOW_REFERENCE_SECONDS / contact_seconds)
+        .sqrt()
+        .as_f32()
 }
 
 /// Seconds from one key to the next.
@@ -496,9 +646,9 @@ mod tests {
     fn shape_goes_through_the_ratios_of_the_fm_operators() {
         for (step, ratio) in FM_RATIOS.into_iter().enumerate() {
             let shape = step as f32 / (FM_RATIOS.len() - 1) as f32;
-            assert_eq!(fm_ratio(shape), ratio);
+            assert_eq!(between_steps(&FM_RATIOS, shape), ratio);
             // It dwells there.
-            assert!((fm_ratio(shape + 0.01) - ratio).abs() < 0.02);
+            assert!((between_steps(&FM_RATIOS, shape + 0.01) - ratio).abs() < 0.02);
         }
     }
 
@@ -548,6 +698,98 @@ mod tests {
         );
         assert!(released.ring_seconds < 0.1 * held.ring_seconds);
         assert_eq!(released.driven_ring_seconds, held.ring_seconds);
+    }
+
+    #[test]
+    fn structure_takes_the_second_filter_over_the_harmonics() {
+        let ratio = |structure, frequency_hz| {
+            let macros = Macros {
+                structure,
+                ..macros()
+            };
+            let [note, peak] = macros
+                .filter(frequency_hz, false, ExciterEngine::Saw)
+                .peaks
+                .map(|peak| peak.frequency_hz);
+            assert_eq!(note, frequency_hz);
+            peak / note
+        };
+        let [lowest, middle, highest] = [0.0, 0.5, 1.0].map(|structure| ratio(structure, 110.0));
+        assert!((lowest / PEAK_RATIO.0 - 1.0).abs() < 0.01, "{lowest}");
+        assert!((highest / PEAK_RATIO.1 - 1.0).abs() < 0.01, "{highest}");
+        assert!(middle > 2.0 * lowest && highest > 2.0 * middle, "{middle}");
+        // A high note has no room for all of them.
+        assert!(ratio(1.0, 3_500.0) < 4.1);
+    }
+
+    #[test]
+    fn brightness_makes_the_second_filter_louder_longer_and_less_steep() {
+        let steps = [0.0, 0.25, 0.5, 0.75, 1.0].map(|brightness| {
+            let macros = Macros {
+                brightness,
+                ..macros()
+            };
+            macros.filter(220.0, false, ExciterEngine::Mallet)
+        });
+        for pair in steps.windows(2) {
+            let [dull, bright] = [0, 1].map(|index| pair[index].peaks[1]);
+            assert!(bright.level > 1.3 * dull.level);
+            assert!(bright.ring_seconds > 1.5 * dull.ring_seconds);
+            assert!(pair[1].treble > pair[0].treble);
+            assert_eq!(pair[0].peaks[0], pair[1].peaks[0]);
+        }
+    }
+
+    #[test]
+    fn damping_takes_the_second_filter_to_a_plain_lowpass() {
+        let damped = Macros {
+            damping: 1.0,
+            brightness: 1.0,
+            ..macros()
+        };
+        let peak = damped.filter(220.0, false, ExciterEngine::Saw).peaks[1];
+        let quality =
+            core::f32::consts::PI * peak.frequency_hz * peak.ring_seconds / SIXTY_DECIBELS;
+        assert!((quality - PEAK_QUALITY.1).abs() < 0.05, "{quality}");
+    }
+
+    #[test]
+    fn structure_goes_through_the_intervals_of_the_comb_and_the_bores_of_the_tube() {
+        let at = |step: usize, steps: usize| Macros {
+            structure: step as f32 / (steps - 1) as f32,
+            ..macros()
+        };
+        for (step, ratio) in COMB_RATIOS.into_iter().enumerate() {
+            let comb = at(step, COMB_RATIOS.len()).comb(220.0, false, ExciterEngine::Saw);
+            assert_eq!(comb.ratio, ratio);
+        }
+        for (step, flare) in TUBE_FLARES.into_iter().enumerate() {
+            let tube = at(step, TUBE_FLARES.len()).tube(220.0, false, ExciterEngine::Saw);
+            assert!((tube.flare - flare).abs() < 1e-6, "{}", tube.flare);
+        }
+        // The octave of a high note would be too high.
+        let high = at(4, 5).comb(10_000.0, false, ExciterEngine::Saw);
+        assert!((high.ratio * 10_000.0 - HIGHEST_COMB_HZ).abs() < 1.0);
+    }
+
+    #[test]
+    fn a_wave_scrapes_a_tube_and_only_held_noise_blows_it() {
+        for structure in [0.0, 1.0] {
+            let macros = Macros {
+                structure,
+                stiffness: stiffness_position(structure),
+                ..macros()
+            };
+            assert_eq!(macros.saw(220.0, BodyEngine::Tube).scrape, TUBE_BREATH);
+            assert_eq!(macros.saw(220.0, BodyEngine::Filter).scrape, 0.0);
+            assert_eq!(macros.saw(220.0, BodyEngine::Comb).scrape, structure);
+        }
+        for exciter in ExciterEngine::ALL {
+            let reed = |released| macros().tube(220.0, released, exciter).reed;
+            let blown = exciter == ExciterEngine::Noise;
+            assert_eq!(reed(false), f32::from(u8::from(blown)), "{exciter:?}");
+            assert_eq!(reed(true), 0.0, "{exciter:?}");
+        }
     }
 
     fn macros() -> Macros {

@@ -290,6 +290,22 @@ mod tests {
     }
 
     #[test]
+    fn a_narrow_window_shows_every_body() {
+        for width in [520.0, 600.0, SCREEN.x] {
+            let mut panel = Panel::new();
+            panel.screen.x = width;
+            panel.frame(Vec::new());
+            panel.frame(Vec::new());
+            for engine in BodyEngine::ALL {
+                let at = panel.find(engine.name(), 0);
+                assert!(at.x < width, "{engine:?} at {width}: {at:?}");
+                panel.drag(at, egui::Vec2::ZERO);
+                assert_eq!(panel.engine.patch().body.engine, engine);
+            }
+        }
+    }
+
+    #[test]
     fn the_selectors_reach_the_engine() {
         let mut panel = Panel::new();
         for name in ["Saw", "Modal"] {

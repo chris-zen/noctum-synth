@@ -8,41 +8,23 @@ use crate::{
         effects::{DelayLine, DelayLineState},
         exciter::Excitation,
         linear_ramp::LinearRamp,
-        resonator::{ring_factor, rotation},
+        resonator::{
+            feedback_loop::{
+                InputGains, LENGTH_FADE_SECONDS, LoopLowpass, MAX_FREQUENCY, MAX_GLIDE,
+                MIN_DELAY_SAMPLES, READ_MARGIN, SHORT_PERIOD_SAMPLES, delay_with_allpass,
+                interpolated_delay, loop_feedback,
+            },
+            rotation,
+        },
         soft_limit,
     },
-    math::{F32, TAU},
+    math::F32,
 };
 
 const STAGES: usize = 4;
-/// Samples the interpolation reads beyond the delay, and one to spare.
-const READ_MARGIN: usize = 4;
-const MIN_DELAY_SAMPLES: f32 = 2.0;
 /// The allpasses hold a wave back by at most a period over this: half of it in
 /// all.
 const STIFF_PERIOD_SHARE: f32 = 2.0 * STAGES as f32;
-/// Shorter periods have little room for stiffness. One allpass then sets the
-/// fraction of the delay, since interpolation would soon damp such high notes.
-const SHORT_PERIOD_SAMPLES: f32 = 12.0;
-/// Highest note, as a share of the sample rate: three samples per period.
-const MAX_FREQUENCY: f32 = 0.33;
-const INPUT_GAIN: f32 = 0.7;
-/// A larger change of the delay, as a ratio, fades from one length to the other
-/// instead of gliding, which would sweep the wave through all in between.
-const MAX_GLIDE: f32 = 0.03;
-const LENGTH_FADE_SECONDS: f32 = 0.004;
-/// The interpolation delays waves of a shorter period, in samples, by an amount
-/// worth correcting.
-const CORRECTED_PERIOD: f32 = 64.0;
-/// The most that a constant offset in the loop may outlast the note: the
-/// lowpass does not damp it, unlike every partial.
-const MAX_OFFSET_RING: f32 = 2.0;
-/// Keeps the loop stable however long the ring.
-const MAX_FEEDBACK: f32 = 0.999_95;
-/// A burst much shorter than a period is not made up for beyond this.
-const MAX_BURST_GAIN: f32 = 2.5;
-/// Loss per period below which a held input is not turned down further.
-const MIN_LOSS: f32 = 0.001;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WaveguideStringSettings {
@@ -136,19 +118,8 @@ impl WaveguideString {
         let (sin, cos, angle) = rotation(frequency, self.sample_rate);
 
         let is_short = period < SHORT_PERIOD_SAMPLES;
-        let half_sin = F32(0.5 * angle).accurate_sin_cos().0.as_f32();
-        let lowpass_coefficient = -libm::expm1f(-TAU * settings.cutoff_hz / self.sample_rate);
-        // Its response at the fundamental, with `turn` for `1 - cos`: without a
-        // difference of nearly equal numbers when the corner is low.
-        let pole = 1.0 - lowpass_coefficient;
-        let turn = 2.0 * half_sin * half_sin;
-        let lowpass_gain = lowpass_coefficient
-            / F32(lowpass_coefficient * lowpass_coefficient + 2.0 * pole * turn)
-                .sqrt()
-                .as_f32();
-        let lowpass_delay = libm::atan2f(pole * sin, lowpass_coefficient + pole * turn) / angle;
-
-        let around = period - lowpass_delay;
+        let lowpass = LoopLowpass::new(settings.cutoff_hz, self.sample_rate, sin, angle);
+        let around = period - lowpass.delay;
         let (stages, stiffness, delay) = if !is_short {
             let longest = period / STIFF_PERIOD_SHARE;
             let held_back = (settings.dispersion_seconds * self.sample_rate)
@@ -158,17 +129,10 @@ impl WaveguideString {
             // At the fundamental, a little less than at 0 Hz.
             let allpass_delay = 1.0 - 2.0 * libm::atan2f(c * sin, 1.0 + c * cos) / angle;
             let delay = around - STAGES as f32 * allpass_delay;
-            let delay = if period < CORRECTED_PERIOD {
-                hermite_setting(delay, angle)
-            } else {
-                delay
-            };
-            (STAGES, c, delay)
+            (STAGES, c, interpolated_delay(delay, period, angle))
         } else {
-            let delay = (around - 0.5) as u32 as f32;
-            let fraction = around - delay;
-            let sine = |turn: f32| F32(0.5 * turn * angle).accurate_sin_cos().0.as_f32();
-            (1, sine(1.0 - fraction) / sine(1.0 + fraction), delay)
+            let (delay, c) = delay_with_allpass(around, angle);
+            (1, c, delay)
         };
         let delay = delay.max(MIN_DELAY_SAMPLES);
         if self.stages != stages {
@@ -176,13 +140,8 @@ impl WaveguideString {
             self.allpasses = [0.0; STAGES];
         }
 
-        // Make up the loss of the lowpass at the fundamental, so it rings as asked.
-        let feedback_for = |ring_seconds: f32| {
-            let per_period = ring_factor(1.0 / frequency, ring_seconds);
-            (per_period / lowpass_gain)
-                .min(ring_factor(1.0 / frequency, MAX_OFFSET_RING * ring_seconds))
-                .min(MAX_FEEDBACK)
-        };
+        let feedback_for =
+            |ring_seconds| loop_feedback(1.0 / frequency, ring_seconds, lowpass.gain);
         let feedback = feedback_for(settings.ring_seconds);
 
         let position = settings.strike_position.clamp(0.0, 0.5);
@@ -209,21 +168,14 @@ impl WaveguideString {
             self.echo_delay.set_target(echo_delay, ramp_samples);
         }
         self.lowpass_coefficient
-            .set_target(lowpass_coefficient, ramp_samples);
+            .set_target(lowpass.coefficient, ramp_samples);
         self.stiffness.set_target(stiffness, ramp_samples);
         self.feedback.set_target(feedback, ramp_samples);
 
-        // What a wave of this level settles at, or peaks at for a burst, is about
-        // the same for all four: noise adds up by power and a held input until it
-        // makes up for the loss.
-        let loss = (1.0 - feedback_for(settings.driven_ring_seconds)).max(MIN_LOSS);
-        let burst_loss = loss + 1.0 / (settings.burst_seconds * frequency);
-        let gains = InputGains {
-            tonal_burst: burst_loss.min(MAX_BURST_GAIN),
-            tonal_held: loss,
-            noise_burst: F32((2.0 * burst_loss).min(MAX_BURST_GAIN)).sqrt().as_f32(),
-            noise_held: F32(loss).sqrt().as_f32(),
-        };
+        let gains = InputGains::new(
+            1.0 - feedback_for(settings.driven_ring_seconds),
+            settings.burst_seconds * frequency,
+        );
         self.gains.set_target(&gains, ramp_samples);
     }
 
@@ -237,16 +189,13 @@ impl WaveguideString {
 
     /// Renders one sample. `memory` must be the same on every call until
     /// [`Self::clear`]; without enough of it the input passes unchanged.
+    // Out of line, or a caller that cannot be marked for fast memory, as a
+    // closure, takes it along to slow memory.
+    #[inline(never)]
     #[audio_rate]
     pub fn next(&mut self, excitation: Excitation, memory: &mut [f32]) -> f32 {
         let feedback = self.feedback.next();
-        let gains = self.gains.next();
-        let Excitation { tonal, noise } = excitation;
-        let input = INPUT_GAIN
-            * (gains.tonal_burst * tonal.burst
-                + gains.tonal_held * tonal.held
-                + gains.noise_burst * noise.burst
-                + gains.noise_held * noise.held);
+        let input = self.gains.next().of(excitation);
 
         let Some(mut line) = DelayLine::new(memory, &mut self.line) else {
             return soft_limit(input);
@@ -276,75 +225,18 @@ impl WaveguideString {
     }
 }
 
-/// How much of each part of the excitation enters the string.
-#[derive(Default)]
-struct InputGains<T> {
-    tonal_burst: T,
-    tonal_held: T,
-    noise_burst: T,
-    noise_held: T,
-}
-
-impl InputGains<LinearRamp> {
-    fn set_target(&mut self, gains: &InputGains<f32>, samples: u32) {
-        self.tonal_burst.set_target(gains.tonal_burst, samples);
-        self.tonal_held.set_target(gains.tonal_held, samples);
-        self.noise_burst.set_target(gains.noise_burst, samples);
-        self.noise_held.set_target(gains.noise_held, samples);
-    }
-
-    #[inline]
-    fn next(&mut self) -> InputGains<f32> {
-        InputGains {
-            tonal_burst: self.tonal_burst.next(),
-            tonal_held: self.tonal_held.next(),
-            noise_burst: self.noise_burst.next(),
-            noise_held: self.noise_held.next(),
-        }
-    }
-}
-
-/// The delay to ask of [`DelayLine::read_hermite`] so that a wave that turns by
-/// `angle` per sample is held back by `delay` samples.
-fn hermite_setting(delay: f32, angle: f32) -> f32 {
-    let (sin, cos) = F32(angle).accurate_sin_cos();
-    let (sin, cos) = (sin.as_f32(), cos.as_f32());
-    let (sin2, cos2) = (2.0 * sin * cos, 2.0 * cos * cos - 1.0);
-    let actual = |setting: f32| {
-        let whole = setting as u32 as f32;
-        let t = setting - whole;
-        let (t2, t3) = (t * t, t * t * t);
-        // Weights of the four samples, the first one ahead of `whole`.
-        let w0 = -0.5 * t + t2 - 0.5 * t3;
-        let w1 = 1.0 - 2.5 * t2 + 1.5 * t3;
-        let w2 = 0.5 * t + 2.0 * t2 - 1.5 * t3;
-        let w3 = 0.5 * (t3 - t2);
-        let real = (w0 + w2) * cos + w1 + w3 * cos2;
-        let lag = (w2 - w0) * sin + w3 * sin2;
-        whole + libm::atan2f(lag, real) / angle
-    };
-    // It grows with the setting, steeply in places, so halve the range.
-    let (mut low, mut high) = (delay - 0.5, delay + 0.5);
-    for _ in 0..12 {
-        let middle = 0.5 * (low + high);
-        if actual(middle) < delay {
-            low = middle;
-        } else {
-            high = middle;
-        }
-    }
-    0.5 * (low + high)
-}
-
 #[cfg(test)]
 mod tests {
     extern crate std;
 
     use std::vec;
 
-    use crate::dsp::{
-        exciter::Drive,
-        resonator::testing::{SAMPLE_RATES, cents_off, strike},
+    use crate::{
+        dsp::{
+            exciter::Drive,
+            resonator::testing::{SAMPLE_RATES, cents_off, strike},
+        },
+        math::TAU,
     };
 
     use super::*;

@@ -23,13 +23,13 @@ voice-block-2 = ["synth-core/voice-block-2"]
 voice-block-1 = ["synth-core/voice-block-1"]
 fast-math = ["synth-core/fast-math"]
 oscillator-polyblep = ["synth-core/oscillator-polyblep"]
-# synth-core needs a filter model, although no engine here uses one yet.
+# The filter body needs the first of these in any case.
 filter-ota-lite = ["synth-core/filter-ota-lite"]
 filter-all = ["synth-core/filter-all"]
 
 [dependencies]
 synth-placement = { path = "../synth-placement" }
-synth-core = { path = "../synth-core", version = "0.1.0", default-features = false }
+synth-core = { path = "../synth-core", version = "0.1.0", default-features = false, features = ["filter-ota-lite"] }
 libm = "0.2"
 serde = { version = "1", features = ["derive"], optional = true, default-features = false }
 

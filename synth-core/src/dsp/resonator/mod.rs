@@ -5,20 +5,31 @@
 //! takes to fall by 60 dB. One that needs delay memory borrows it on every
 //! call, as the [effects](crate::dsp::effects) do.
 
+mod comb;
+mod feedback_loop;
+#[cfg(feature = "filter-ota-lite")]
+mod filter;
 mod modal;
 mod string;
+mod tube;
 
+pub use comb::{CombResonator, CombSettings};
+#[cfg(feature = "filter-ota-lite")]
+pub use filter::{FilterPeak, FilterResonator, FilterResonatorSettings};
 pub use modal::{ModalObject, ModalResonator, ModalSettings};
 pub use string::{WaveguideString, WaveguideStringSettings};
+pub use tube::{TubeResonator, TubeSettings};
 
 use crate::math::{F32, TAU};
+
+/// 60 dB as a natural logarithm of an amplitude.
+const SIXTY_DECIBELS: f32 = 3.0 * core::f32::consts::LN_10;
 
 /// Factor after `seconds` of a sound that falls by 60 dB in `ring_seconds`.
 ///
 /// Computed in full precision in every build: a resonator multiplies by it
 /// thousands of times.
 fn ring_factor(seconds: f32, ring_seconds: f32) -> f32 {
-    const SIXTY_DECIBELS: f32 = 3.0 * core::f32::consts::LN_10;
     libm::expf(-SIXTY_DECIBELS * seconds / ring_seconds.max(1e-3))
 }
 

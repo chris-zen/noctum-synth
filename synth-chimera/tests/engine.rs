@@ -66,7 +66,7 @@ fn bodies_play_in_tune_at_every_sample_rate_with_additive() {
 
 fn check_tuning(exciter: ExciterEngine, shape: f32) {
     for sample_rate in SAMPLE_RATES {
-        for body in [BodyEngine::String, BodyEngine::Modal] {
+        for body in ringing_bodies() {
             for structure in [0.0, 0.5, 1.0] {
                 for note in [24, 36, 57, 81, 96, 108, 115, 120, 123, 125, 127] {
                     let mut patch = patch(exciter, body);
@@ -89,11 +89,86 @@ fn check_tuning(exciter: ExciterEngine, shape: f32) {
     }
 }
 
+/// A tube with noise for breath sounds by itself, so its pitch is its own.
+#[test]
+fn a_blown_tube_speaks_in_tune_at_every_sample_rate() {
+    for sample_rate in SAMPLE_RATES {
+        for structure in [0.0, 0.5, 1.0] {
+            for (brightness, damping) in [(0.2, 0.35), (0.6, 0.35), (1.0, 0.0), (0.6, 0.5)] {
+                for note in [36, 48, 60, 72, 84, 96, 108, 120, 127] {
+                    let mut patch = patch(ExciterEngine::Noise, BodyEngine::Tube);
+                    patch.exciter.contour = 1.0;
+                    patch.body.structure = structure;
+                    patch.body.brightness = brightness;
+                    patch.body.damping = damping;
+                    let mut engine = engine(sample_rate, &patch);
+                    engine.note_on(note, 1.0);
+                    render(&mut engine, 0.5);
+                    let samples = render(&mut engine, 1.5);
+                    let cents = cents_off(&samples, midi_to_hz(note), sample_rate);
+                    assert!(
+                        cents.abs() <= 6.0,
+                        "{structure} {brightness} {damping} note {note} at {sample_rate} Hz: \
+                         {cents} cents"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The breath rings every partial of a tube and the reed makes more of them, by
+/// chance and most in a high note, whose few partials all ring long. The note
+/// must stay the one that is heard.
+#[test]
+fn a_blown_tube_does_not_jump_to_another_partial() {
+    for (sample_rate, structure, brightness, damping, notes) in [
+        (44_100.0, 0.0, 1.0, 0.6, [94, 97, 98, 102]),
+        (48_000.0, 0.5, 1.0, 0.6, [96, 97, 99, 104]),
+        (48_000.0, 0.5, 0.6, 0.1, [113, 116, 124, 127]),
+        (48_000.0, 0.0, 1.0, 0.0, [111, 120, 122, 124]),
+        (96_000.0, 0.5, 1.0, 0.0, [112, 118, 120, 124]),
+    ] {
+        for note in notes {
+            let mut patch = patch(ExciterEngine::Noise, BodyEngine::Tube);
+            patch.exciter.contour = 1.0;
+            patch.body.structure = structure;
+            patch.body.brightness = brightness;
+            patch.body.damping = damping;
+            patch.play.damper = 1.0;
+            let mut engine = engine(sample_rate, &patch);
+            for strike in 0..20 {
+                engine.note_on(note, 1.0);
+                render(&mut engine, 0.7);
+                let samples = render(&mut engine, 0.3);
+                engine.note_off(note);
+                render(&mut engine, 0.5);
+                let hertz = midi_to_hz(note);
+                let own = band_level(&samples, hertz, sample_rate);
+                // Those of a bore that is not straight lie elsewhere too, and
+                // short stretches hear what is near.
+                for step in 6..=24 {
+                    let other = 0.25 * step as f32 * hertz;
+                    if other > 0.45 * sample_rate {
+                        break;
+                    }
+                    let level = band_level(&samples, other, sample_rate);
+                    assert!(
+                        level < own + 6.0,
+                        "{structure} {brightness} {damping} note {note} at {sample_rate} Hz, \
+                         strike {strike}: {level} dB at {other} Hz, {own} dB at the note"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// The pitch wheel takes the lowest and the highest note further out.
 #[test]
 fn the_outermost_notes_bend_in_tune_at_every_sample_rate() {
     for sample_rate in SAMPLE_RATES {
-        for body in [BodyEngine::String, BodyEngine::Modal] {
+        for body in ringing_bodies() {
             let notes = [(0, -1.0), (127, 1.0)];
             for (exciter, (note, bend)) in ExciterEngine::ALL
                 .into_iter()
@@ -171,14 +246,38 @@ fn a_long_random_performance_stays_bounded() {
     }
 }
 
+/// Every pair of engines, played for long with notes, bends and macros that jump
+/// and with no time to settle.
+#[test]
+fn long_random_runs_do_not_blow_up_any_pair_of_engines() {
+    let mut random = Random(7);
+    for (exciter, body) in combinations() {
+        for sample_rate in SAMPLE_RATES {
+            random_run(exciter, body, sample_rate, 600, &mut random);
+        }
+    }
+}
+
+/// The only body that makes a sound by itself: almost two minutes with each
+/// exciter at each rate.
+#[test]
+fn a_tube_does_not_blow_up_in_very_long_random_runs() {
+    let mut random = Random(11);
+    for exciter in ExciterEngine::ALL {
+        for sample_rate in SAMPLE_RATES {
+            random_run(exciter, BodyEngine::Tube, sample_rate, 4_000, &mut random);
+        }
+    }
+}
+
 #[test]
 fn every_strike_of_the_shortest_burst_is_heard() {
-    for (exciter, note) in ExciterEngine::ALL
-        .into_iter()
-        .flat_map(|exciter| [36, 60, 96].map(|note| (exciter, note)))
+    for ((exciter, body), note) in combinations()
+        .filter(|(_, body)| *body != BodyEngine::Dry)
+        .flat_map(|pair| [36, 60, 96].map(|note| (pair, note)))
     {
         // Sparse dust, a rough head.
-        let mut patch = patch(exciter, BodyEngine::String);
+        let mut patch = patch(exciter, body);
         patch.exciter.shape = 0.0;
         patch.exciter.contour = 0.0;
         patch.body.damping = 1.0;
@@ -196,14 +295,14 @@ fn every_strike_of_the_shortest_burst_is_heard() {
         let weakest = peaks.iter().copied().fold(f32::INFINITY, f32::min);
         assert!(
             weakest > 0.05 * loudest,
-            "{exciter:?} note {note}: {weakest} of {loudest}"
+            "{exciter:?} {body:?} note {note}: {weakest} of {loudest}"
         );
     }
 }
 
 #[test]
 fn a_rough_mallet_is_about_as_loud_from_strike_to_strike() {
-    for body in [BodyEngine::String, BodyEngine::Modal] {
+    for body in ringing_bodies() {
         for note in [36, 60, 84] {
             let mut patch = patch(ExciterEngine::Mallet, body);
             patch.exciter.colour = 0.7;
@@ -308,7 +407,7 @@ fn damping_does_not_make_a_bowed_modal_body_louder() {
 #[test]
 fn a_choked_note_is_never_louder_than_the_held_one_and_ends_soon() {
     for exciter in ExciterEngine::ALL {
-        for body in [BodyEngine::String, BodyEngine::Modal] {
+        for body in ringing_bodies() {
             for contour in [0.65, 1.0] {
                 for (note, damping) in [(24, 0.0), (36, 0.35), (60, 0.0)] {
                     let mut patch = patch(exciter, body);
@@ -361,6 +460,34 @@ fn a_damper_does_not_click() {
     }
 }
 
+/// Every quarter of the two macros that shape a body is heard, also after a
+/// strike. `chimera_loudness` in `synth-tools` reports this in detail.
+#[test]
+fn structure_and_brightness_change_a_struck_note_all_along() {
+    for exciter in [ExciterEngine::Mallet, ExciterEngine::Noise] {
+        for body in ringing_bodies() {
+            for id in [ParamId::BodyStructure, ParamId::BodyBrightness] {
+                let notes = [0.0, 0.25, 0.5, 0.75, 1.0].map(|value| {
+                    let mut patch = patch(exciter, body);
+                    patch.set_param(id, value);
+                    let mut engine = engine(SAMPLE_RATE, &patch);
+                    engine.note_on(48, 0.8);
+                    render(&mut engine, 0.25)
+                });
+                for (quarter, pair) in notes.windows(2).enumerate() {
+                    let difference: Vec<f32> =
+                        pair[0].iter().zip(&pair[1]).map(|(a, b)| a - b).collect();
+                    let change = level(&difference) - level(&pair[0]).max(level(&pair[1]));
+                    assert!(
+                        change > -25.0,
+                        "{exciter:?} {body:?} {id:?} quarter {quarter}: {change} dB"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// A saw has no partial at the second mode of a bar, but its scrape reaches it.
 #[test]
 fn a_bowed_bar_sounds_its_own_modes() {
@@ -406,6 +533,8 @@ fn jumps_of_the_controls_do_not_click() {
             if body == BodyEngine::Modal && id == ParamId::BodyStructure {
                 continue;
             }
+            // So does the second resonance of the filter.
+            let sweeps = body == BodyEngine::Filter && id == ParamId::BodyStructure;
             for (from, to) in [(0.0, 1.0), (1.0, 0.0)] {
                 // A smooth sound, where a click would stand out.
                 let mut patch = patch(exciter, body);
@@ -418,6 +547,11 @@ fn jumps_of_the_controls_do_not_click() {
                 let before = roughness(&samples[24_000..]);
                 engine.set_param(id, to);
                 samples.extend(render(&mut engine, 0.05));
+                if sweeps {
+                    let name = || format!("{exciter:?} {body:?} {id:?} to {to}");
+                    assert_no_spike(&samples[47_000..], SAMPLE_RATE, name);
+                    continue;
+                }
                 // With the last samples before the change, to see a step at it.
                 let change = roughness(&samples[47_998..]);
                 let after = roughness(&render(&mut engine, 1.0)[24_000..]);
@@ -460,6 +594,69 @@ fn any_change_of_exciter_does_not_click() {
             engine.set_param(ParamId::PlayDamper, 1.0);
             render(&mut engine, 1.5);
             assert!(!engine.is_sounding(), "{from:?} to {to:?} into {body:?}");
+        }
+    }
+}
+
+/// The same for the bodies, on a low note, whose wave fills their memory.
+#[test]
+fn any_change_of_body_does_not_click() {
+    for (exciter, from) in combinations().filter(|(exciter, _)| is_periodic(*exciter)) {
+        for (index, to) in BodyEngine::ALL.into_iter().enumerate() {
+            // Single blows with silence between them are not a steady sound.
+            if exciter == ExciterEngine::Mallet {
+                continue;
+            }
+            let mut patch = patch(exciter, from);
+            patch.exciter.colour = 0.0;
+            patch.exciter.contour = 1.0;
+            let mut engine = engine(SAMPLE_RATE, &patch);
+            engine.note_on(24, 1.0);
+            let mut samples = render(&mut engine, 1.0);
+            let before = roughness(&samples[24_000..]);
+            engine.set_param(ParamId::BodyEngine, index as f32);
+            samples.extend(render(&mut engine, 0.05));
+            let change = roughness(&samples[47_998..]);
+            let after = roughness(&render(&mut engine, 1.0)[24_000..]);
+            let limit = 1.5 * before.max(after) + 0.01 * peak(&samples);
+            assert!(
+                change <= limit,
+                "{exciter:?} into {from:?} to {to:?}: {change} between {before} and {after}"
+            );
+            engine.note_off(24);
+            engine.set_param(ParamId::PlayDamper, 1.0);
+            render(&mut engine, 1.5);
+            assert!(!engine.is_sounding(), "{exciter:?} into {from:?} to {to:?}");
+        }
+    }
+}
+
+/// The bend takes the note, and in the comb also the second one, through the
+/// lengths at which a body changes how it is built.
+#[test]
+fn a_high_note_bends_without_a_click() {
+    for body in [BodyEngine::Comb, BodyEngine::Tube] {
+        for sample_rate in SAMPLE_RATES {
+            for structure in [0.0, 0.5, 0.75, 1.0] {
+                for note in (90..=122).step_by(4) {
+                    let mut patch = patch(ExciterEngine::Mallet, body);
+                    patch.exciter.colour = 0.5;
+                    patch.body.structure = structure;
+                    patch.body.damping = 0.0;
+                    let mut engine = engine(sample_rate, &patch);
+                    engine.pitch_bend(-1.0);
+                    engine.note_on(note, 1.0);
+                    render(&mut engine, 0.3);
+                    let mut samples = Vec::new();
+                    for step in 0..500 {
+                        engine.pitch_bend(step as f32 / 250.0 - 1.0);
+                        samples.extend(render(&mut engine, 0.001));
+                    }
+                    assert_no_spike(&samples, sample_rate, || {
+                        format!("{body:?} {structure} note {note} at {sample_rate} Hz")
+                    });
+                }
+            }
         }
     }
 }
@@ -771,7 +968,7 @@ fn playing_controls_do_not_click() {
 
 #[test]
 fn a_released_body_rings_as_long_as_the_damper_lets_it() {
-    for body in [BodyEngine::String, BodyEngine::Modal] {
+    for body in ringing_bodies() {
         let mut levels = [0.0, 0.62, 1.0].map(|damper| {
             let mut patch = patch(ExciterEngine::Noise, body);
             patch.play.damper = damper;
@@ -914,10 +1111,57 @@ fn is_periodic(exciter: ExciterEngine) -> bool {
     exciter != ExciterEngine::Noise
 }
 
+/// Notes, bends and macros by chance, for 25 ms per step on average.
+fn random_run(
+    exciter: ExciterEngine,
+    body: BodyEngine,
+    sample_rate: f32,
+    steps: usize,
+    random: &mut Random,
+) {
+    let mut patch = patch(exciter, body);
+    // The longest ring there is, held or released.
+    patch.body.damping = 0.0;
+    patch.play.damper = 0.0;
+    let mut engine = engine(sample_rate, &patch);
+    for step in 0..steps {
+        let name = || format!("{exciter:?} {body:?} at {sample_rate} Hz, step {step}");
+        let note = (random.next() * 128.0) as u8;
+        match (random.next() * 8.0) as u32 {
+            0..3 => engine.note_on(note, random.next()),
+            3 => engine.handle_control(ControlMessage::AllNotesOff),
+            4 => engine.pitch_bend(2.0 * random.next() - 1.0),
+            _ => {
+                let id = MACROS[(random.next() * MACROS.len() as f32) as usize];
+                // Often at an end, where the most happens.
+                engine.set_param(id, (2.0 * random.next() - 0.5).clamp(0.0, 1.0));
+            }
+        }
+        let samples = render(&mut engine, 0.05 * random.next());
+        assert!(
+            samples.iter().all(|sample| sample.is_finite()),
+            "{}",
+            name()
+        );
+        assert!(peak(&samples) <= 1.0, "{}: {}", name(), peak(&samples));
+    }
+    engine.handle_control(ControlMessage::AllNotesOff);
+    engine.set_param(ParamId::PlayDamper, 1.0);
+    render(&mut engine, 2.0);
+    assert!(!engine.is_sounding(), "{exciter:?} {body:?} still sounds");
+}
+
 fn combinations() -> impl Iterator<Item = (ExciterEngine, BodyEngine)> {
     ExciterEngine::ALL
         .into_iter()
         .flat_map(|exciter| BodyEngine::ALL.into_iter().map(move |body| (exciter, body)))
+}
+
+/// The bodies that have a pitch of their own.
+fn ringing_bodies() -> impl Iterator<Item = BodyEngine> {
+    BodyEngine::ALL
+        .into_iter()
+        .filter(|body| *body != BodyEngine::Dry)
 }
 
 fn patch(exciter: ExciterEngine, body: BodyEngine) -> Patch {
@@ -980,6 +1224,29 @@ fn level(samples: &[f32]) -> f32 {
     10.0 * (power / samples.len() as f32).max(1e-12).log10()
 }
 
+/// Power in dB around `hertz`, within about an eighth of it.
+fn band_level(samples: &[f32], hertz: f32, sample_rate: f32) -> f32 {
+    let length = (8.0 * sample_rate / hertz) as usize;
+    let step = std::f32::consts::TAU * hertz / sample_rate;
+    let window = std::f32::consts::TAU / length as f32;
+    let stretches = samples.chunks_exact(length);
+    let count = stretches.len() as f32;
+    let power: f32 = stretches
+        .map(|stretch| {
+            let (mut real, mut imaginary) = (0.0, 0.0);
+            for (index, sample) in stretch.iter().enumerate() {
+                let index = index as f32;
+                let level = sample * (1.0 - (window * index).cos());
+                let (sin, cos) = (step * index).sin_cos();
+                real += level * cos;
+                imaginary += level * sin;
+            }
+            (real * real + imaginary * imaginary) / (length * length) as f32
+        })
+        .sum();
+    10.0 * (power / count).max(1e-12).log10()
+}
+
 /// Frequency of a wave that rises through zero once per period.
 fn average_hz(samples: &[f32], sample_rate: f32) -> f32 {
     let periods = samples
@@ -1003,6 +1270,24 @@ fn roughness(samples: &[f32]) -> f32 {
         .windows(3)
         .map(|s| (s[0] - 2.0 * s[1] + s[2]).abs())
         .fold(0.0, f32::max)
+}
+
+/// Fails if a stretch of 2 ms is much rougher than those a little before and after
+/// it, as a click is and a sweep is not.
+fn assert_no_spike(samples: &[f32], sample_rate: f32, name: impl Fn() -> String) {
+    let largest = peak(samples);
+    let stretch = (0.002 * sample_rate) as usize;
+    let parts: Vec<f32> = samples.chunks_exact(stretch).map(roughness).collect();
+    for around in parts.windows(7) {
+        let steady = [0, 1, 5, 6].map(|index| around[index]);
+        let steady = steady.into_iter().fold(0.0, f32::max);
+        assert!(
+            around[3] < 2.0 * steady + 0.02 * largest,
+            "{}: {} next to {steady}",
+            name(),
+            around[3]
+        );
+    }
 }
 
 /// Cents from `expected` to the strongest frequency within a semitone.

@@ -199,16 +199,32 @@ pub enum BodyEngine {
     Dry,
     String,
     Modal,
+    /// Two OTA low-pass filters that ring: one at the note, one above it.
+    Filter,
+    Comb,
+    /// A blown bore of two cylinders.
+    Tube,
 }
 
 impl BodyEngine {
-    pub const ALL: [Self; 3] = [Self::Dry, Self::String, Self::Modal];
+    /// A new engine goes at the end: a parameter value is a place in this list.
+    pub const ALL: [Self; 6] = [
+        Self::Dry,
+        Self::String,
+        Self::Modal,
+        Self::Filter,
+        Self::Comb,
+        Self::Tube,
+    ];
 
     pub const fn name(self) -> &'static str {
         match self {
             Self::Dry => "Dry",
             Self::String => "String",
             Self::Modal => "Modal",
+            Self::Filter => "Filter",
+            Self::Comb => "Comb",
+            Self::Tube => "Tube",
         }
     }
 }
@@ -293,7 +309,7 @@ mod tests {
     fn values_are_brought_into_range_and_nan_is_ignored() {
         let mut patch = Patch::default();
         patch.set_param(ParamId::BodyEngine, f32::INFINITY);
-        assert_eq!(patch.body.engine, BodyEngine::Modal);
+        assert_eq!(patch.body.engine, *BodyEngine::ALL.last().unwrap());
         patch.set_param(ParamId::BodyDamping, -3.0);
         assert_eq!(patch.body.damping, 0.0);
         patch.set_param(ParamId::BodyDamping, f32::NAN);
@@ -323,6 +339,12 @@ mod tests {
             patch.set_param(ParamId::ExciterEngine, value as f32);
             assert_eq!(patch.exciter.engine.name(), engine);
         }
+        let names: [_; BodyEngine::ALL.len()] =
+            ["Dry", "String", "Modal", "Filter", "Comb", "Tube"];
+        for (value, engine) in names.into_iter().enumerate() {
+            patch.set_param(ParamId::BodyEngine, value as f32);
+            assert_eq!(patch.body.engine.name(), engine);
+        }
     }
 
     #[cfg(feature = "serde")]
@@ -332,6 +354,12 @@ mod tests {
         let names: [_; ExciterEngine::ALL.len()] =
             ["saw", "noise", "mallet", "fm", "wavetable", "additive"];
         for (engine, name) in ExciterEngine::ALL.into_iter().zip(names) {
+            let json = serde_json::to_string(&engine).unwrap();
+            assert_eq!(json, serde_json::to_string(name).unwrap());
+        }
+        let names: [_; BodyEngine::ALL.len()] =
+            ["dry", "string", "modal", "filter", "comb", "tube"];
+        for (engine, name) in BodyEngine::ALL.into_iter().zip(names) {
             let json = serde_json::to_string(&engine).unwrap();
             assert_eq!(json, serde_json::to_string(name).unwrap());
         }
