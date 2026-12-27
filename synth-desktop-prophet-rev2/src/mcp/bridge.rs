@@ -1,19 +1,16 @@
-//! Request queue from the MCP server thread to the UI thread.
+//! What the tools ask of the UI thread.
 //!
 //! The UI thread owns the authoritative [`Program`], so every read or edit of the
-//! live synth travels as an [`McpRequest`] and is answered through a oneshot
-//! channel once `Rev2::tick` has handled it.
+//! live synth travels as an [`McpOp`], and is answered when `Rev2::tick` handles
+//! it.
 
-use std::{sync::mpsc::Sender, time::Duration};
-
-use eframe::egui;
 use serde_json::Value;
-use tokio::sync::oneshot;
 
 use synth_core::{
     MeasuredBankId,
     dsp::{BandlimitingMethod, FilterOversampling, FilterType},
 };
+use synth_desktop_core::mcp::manager;
 use synth_prophet::rev2::{
     LayerId, LayerMode, ModDestination, ModRoute, ModSource, ParamId, Program, ReverbAlgorithm,
     SourceEngineKind,
@@ -21,56 +18,23 @@ use synth_prophet::rev2::{
 
 use crate::{mcp::sequence::SequenceEdit, render_threads::RenderThreads};
 
-/// How long a tool waits for the UI thread before reporting it unresponsive.
-const UI_TIMEOUT: Duration = Duration::from_secs(5);
+/// The server's end of the queue to the UI thread.
+pub type McpBridge = manager::McpBridge<McpOp, McpReply>;
 
-/// Sends [`McpOp`]s to the UI thread and waits for the reply.
-#[derive(Clone)]
-pub struct McpBridge {
-    sender: Sender<McpRequest>,
-    ctx: egui::Context,
-}
-
-impl McpBridge {
-    pub fn new(sender: Sender<McpRequest>, ctx: egui::Context) -> Self {
-        Self { sender, ctx }
-    }
-
-    /// Queues `op` for the UI thread and waits for its reply.
-    pub async fn call(&self, op: McpOp) -> Result<McpReply, String> {
-        let (reply, receiver) = oneshot::channel();
-        self.sender
-            .send(McpRequest { op, reply })
-            .map_err(|_| "The synth app is shutting down".to_owned())?;
-        self.ctx.request_repaint();
-        match tokio::time::timeout(UI_TIMEOUT, receiver).await {
-            Ok(Ok(result)) => result,
-            Ok(Err(_)) => Err("The synth app dropped the request".into()),
-            Err(_) => Err("The synth app UI did not respond; is the window open?".into()),
-        }
-    }
-
-    /// Like [`Self::call`] for operations that answer with JSON.
-    pub async fn call_json(&self, op: McpOp) -> Result<Value, String> {
-        match self.call(op).await? {
-            McpReply::Json(value) => Ok(value),
-            McpReply::Snapshot(_) => Err("Unexpected snapshot reply".into()),
-        }
-    }
-
-    /// Fetches the live patch and engine settings for an offline render.
-    pub async fn snapshot(&self, source: PatchSource) -> Result<RenderSnapshot, String> {
-        match self.call(McpOp::Snapshot { source }).await? {
-            McpReply::Snapshot(snapshot) => Ok(*snapshot),
-            McpReply::Json(_) => Err("Unexpected JSON reply".into()),
-        }
+/// Asks for an operation that answers with JSON.
+pub async fn call_json(bridge: &McpBridge, op: McpOp) -> Result<Value, String> {
+    match bridge.call(op).await? {
+        McpReply::Json(value) => Ok(value),
+        McpReply::Snapshot(_) => Err("Unexpected snapshot reply".into()),
     }
 }
 
-/// One queued operation and the channel its answer goes back on.
-pub struct McpRequest {
-    pub op: McpOp,
-    pub reply: oneshot::Sender<Result<McpReply, String>>,
+/// Fetches the live patch and engine settings for an offline render.
+pub async fn snapshot(bridge: &McpBridge, source: PatchSource) -> Result<RenderSnapshot, String> {
+    match bridge.call(McpOp::Snapshot { source }).await? {
+        McpReply::Snapshot(snapshot) => Ok(*snapshot),
+        McpReply::Json(_) => Err("Unexpected JSON reply".into()),
+    }
 }
 
 /// Layer addressed by a tool call.

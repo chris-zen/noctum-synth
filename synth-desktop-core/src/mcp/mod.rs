@@ -2,10 +2,12 @@
 //!
 //! [`start`] binds the port and serves any [`rmcp::ServerHandler`] over MCP
 //! Streamable HTTP on a small tokio runtime of its own, with an optional bearer
-//! token. The tools themselves belong to the instrument app.
+//! token. [`manager`] owns it on the UI thread, with the queue through which tools
+//! ask that thread. The tools themselves belong to the app.
 
 pub mod analysis;
 pub mod captures;
+pub mod manager;
 pub mod notes;
 pub mod profile;
 pub mod references;

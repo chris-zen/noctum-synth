@@ -4,7 +4,7 @@
 //! change the live synth go through [`McpBridge`] to the UI thread; describing
 //! the parameter catalogue and offline renders need no UI round trip.
 
-use std::{io, path::PathBuf, time::Duration};
+use std::{path::PathBuf, time::Duration};
 
 use rmcp::{
     ErrorData, ServerHandler,
@@ -26,26 +26,31 @@ use synth_core::dsp::FilterType;
 use synth_prophet::rev2::{LayerId, LayerMode, ModDestination, ModSource};
 
 use synth_desktop_core::mcp::{
-    McpSettings, RunningServer,
     analysis::{analyse, base64, spectrogram_png},
+    captures::save_wav,
     notes::{note_name, parse_note},
 };
 
-use crate::mcp::{
-    bridge::{
-        BufferFrom, LayerChoice, LayerSetup, McpBridge, McpOp, PatchSource, TransportCommand,
+use crate::{
+    mcp::{
+        bridge::{
+            BufferFrom, LayerChoice, LayerSetup, McpBridge, McpOp, PatchSource, TransportCommand,
+            call_json, snapshot,
+        },
+        matching::Matching,
+        params::{
+            catalogue, parse_groups, parse_mod_destination, parse_mod_source, parse_params,
+            parse_route,
+        },
+        render::{RenderNote, RenderRequest, render_async},
+        schema::{NoteSchema, ParamValueSchema, SlotSchema},
+        semantics::{SEMANTICS_GUIDE, SEMANTICS_URI, semantics},
+        sequence::{
+            GatedTrackInput, PolyStepInput, SequenceEdit, build_gated_tracks, build_poly,
+            parse_gated_mode,
+        },
     },
-    matching::Matching,
-    params::{
-        catalogue, parse_groups, parse_mod_destination, parse_mod_source, parse_params, parse_route,
-    },
-    render::{RenderNote, RenderRequest, render_async, save_wav},
-    schema::{NoteSchema, ParamValueSchema, SlotSchema},
-    semantics::{SEMANTICS_GUIDE, SEMANTICS_URI, semantics},
-    sequence::{
-        GatedTrackInput, PolyStepInput, SequenceEdit, build_gated_tracks, build_poly,
-        parse_gated_mode,
-    },
+    patch_store::patch_filename,
 };
 
 /// Git revision this app was built from (with `-dirty` for uncommitted changes).
@@ -91,20 +96,6 @@ Notes are MIDI numbers or names with C3 = middle C = MIDI 60 (an octave below C4
 pass numbers if unsure). Layer arguments are \"A\", \"B\", or omitted for the layer \
 selected in the app. Guides: synth://guide/semantics, synth://guide/sound-design.";
 
-/// Binds the port now (so errors reach Settings) and serves the tools on a
-/// background thread.
-pub fn start(
-    settings: &McpSettings,
-    bridge: McpBridge,
-    matching: Matching,
-    captures: PathBuf,
-) -> io::Result<RunningServer> {
-    synth_desktop_core::mcp::start(
-        settings,
-        NoctumTools::new(bridge, settings.render_limit_seconds(), matching, captures),
-    )
-}
-
 /// The MCP tool surface.
 #[derive(Clone)]
 pub struct NoctumTools {
@@ -128,7 +119,8 @@ fn for_buffer(buffer: &Option<String>, op: McpOp) -> McpOp {
 }
 
 impl NoctumTools {
-    fn new(
+    /// `captures` is the folder for WAV files of renders.
+    pub fn new(
         bridge: McpBridge,
         max_render_seconds: f32,
         matching: Matching,
@@ -144,7 +136,7 @@ impl NoctumTools {
     }
 
     async fn run(&self, op: McpOp) -> Result<CallToolResult, ErrorData> {
-        Ok(reply(self.bridge.call_json(op).await))
+        Ok(reply(call_json(&self.bridge, op).await))
     }
 }
 
@@ -497,7 +489,7 @@ impl NoctumTools {
             None | Some("") | Some("current") => PatchSource::Current,
             Some(name) => PatchSource::Named(name.to_owned()),
         };
-        let snapshot = match self.bridge.snapshot(source).await {
+        let snapshot = match snapshot(&self.bridge, source).await {
             Ok(snapshot) => snapshot,
             Err(error) => return Ok(error_result(error)),
         };
@@ -515,7 +507,7 @@ impl NoctumTools {
                 .then(|| spectrogram_png(&rendered.mono(), rendered.sample_rate as f32))
                 .flatten();
             if save {
-                report["wav_file"] = match save_wav(&rendered, &captures, &name) {
+                report["wav_file"] = match save_wav(&rendered, &captures, &patch_filename(&name)) {
                     Ok(path) => json!(path.display().to_string()),
                     Err(error) => json!(format!("not saved: {error}")),
                 };
@@ -638,10 +630,11 @@ impl NoctumTools {
             .map(|value| value.id.spec().key)
             .collect();
         let values = parsed.iter().map(|value| (value.id, value.value)).collect();
-        let mut result = match self
-            .bridge
-            .call_json(for_buffer(&args.buffer, McpOp::SetParams { layer, values }))
-            .await
+        let mut result = match call_json(
+            &self.bridge,
+            for_buffer(&args.buffer, McpOp::SetParams { layer, values }),
+        )
+        .await
         {
             Ok(value) => value,
             Err(error) => return Ok(error_result(error)),
@@ -804,16 +797,17 @@ impl NoctumTools {
             Ok(layer) => layer,
             Err(error) => return Ok(error_result(error)),
         };
-        let patch = match self
-            .bridge
-            .call_json(for_buffer(
+        let patch = match call_json(
+            &self.bridge,
+            for_buffer(
                 &args.buffer,
                 McpOp::GetPatch {
                     layer: Some(layer),
                     groups: None,
                 },
-            ))
-            .await
+            ),
+        )
+        .await
         {
             Ok(patch) => patch,
             Err(error) => return Ok(error_result(error)),
@@ -925,10 +919,11 @@ impl NoctumTools {
                 Err(error) => return Ok(error_result(error)),
             };
             let values = parsed.iter().map(|value| (value.id, value.value)).collect();
-            if let Err(error) = self
-                .bridge
-                .call_json(for_buffer(&args.buffer, McpOp::SetParams { layer, values }))
-                .await
+            if let Err(error) = call_json(
+                &self.bridge,
+                for_buffer(&args.buffer, McpOp::SetParams { layer, values }),
+            )
+            .await
             {
                 return Ok(error_result(error));
             }
@@ -1050,17 +1045,13 @@ impl NoctumTools {
         let velocity = f32::from(args.velocity.unwrap_or(100).clamp(1, 127)) / 127.0;
         let duration = args.duration_ms.unwrap_or(DEFAULT_NOTE_MS).min(MAX_NOTE_MS);
         for &note in &notes {
-            if let Err(error) = self
-                .bridge
-                .call_json(McpOp::NoteOn { note, velocity })
-                .await
-            {
+            if let Err(error) = call_json(&self.bridge, McpOp::NoteOn { note, velocity }).await {
                 return Ok(error_result(error));
             }
         }
         tokio::time::sleep(Duration::from_millis(duration)).await;
         for &note in &notes {
-            if let Err(error) = self.bridge.call_json(McpOp::NoteOff { note }).await {
+            if let Err(error) = call_json(&self.bridge, McpOp::NoteOff { note }).await {
                 return Ok(error_result(error));
             }
         }
@@ -1112,13 +1103,14 @@ impl NoctumTools {
         description = "Which build of the app answers: revision, interface version, the tools it has and the program being edited. Call it first after a reconnect or restart; a tool the client lists but this does not (for example load_reference) belongs to another build, so refresh the client's tool list."
     )]
     async fn get_status(&self) -> Result<CallToolResult, ErrorData> {
-        let program = match self
-            .bridge
-            .call_json(McpOp::GetPatch {
+        let program = match call_json(
+            &self.bridge,
+            McpOp::GetPatch {
                 layer: None,
                 groups: Some(Vec::new()),
-            })
-            .await
+            },
+        )
+        .await
         {
             Ok(patch) => json!({
                 "name": patch["name"],
@@ -1220,14 +1212,15 @@ impl ServerHandler for NoctumTools {
             GUIDE_URI => (SOUND_DESIGN_GUIDE.to_owned(), "text/markdown"),
             PARAMETERS_URI => (pretty(&catalogue(None)), "application/json"),
             CURRENT_PATCH_URI => {
-                let patch = self
-                    .bridge
-                    .call_json(McpOp::GetPatch {
+                let patch = call_json(
+                    &self.bridge,
+                    McpOp::GetPatch {
                         layer: None,
                         groups: None,
-                    })
-                    .await
-                    .map_err(|error| ErrorData::internal_error(error, None))?;
+                    },
+                )
+                .await
+                .map_err(|error| ErrorData::internal_error(error, None))?;
                 (pretty(&patch), "application/json")
             }
             other => {
@@ -1526,389 +1519,15 @@ pub(crate) fn error_result(message: impl Into<String>) -> CallToolResult {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        collections::BTreeSet,
-        io::{Read, Write},
-        net::TcpStream,
-        path::PathBuf,
-        sync::mpsc,
-    };
+    use serde_json::json;
 
-    use eframe::egui;
-    use serde_json::{Value, json};
-
-    use synth_analysis::{audio::Audio, load::wav::write_wav};
-    use synth_core::dsp::{FilterOversampling, FilterType};
-    use synth_desktop_core::mcp::McpSettings;
-    use synth_prophet::rev2::{LayerId, Patch, Program};
-
-    use crate::{
-        engine::create_synth_engine_bridge,
-        mcp::{
-            bridge::{LayerChoice, McpBridge, McpRequest, RenderSnapshot},
-            dispatch::{McpContext, handle},
-            matching::Matching,
-            params::parse_params,
-            render::{RenderNote, RenderRequest, render},
-            semantics::SEMANTICS_VERSION,
-            server::{
-                BUILD_REVISION, INSTRUCTIONS, INTERFACE_VERSION, LayerSetupArgs, RenderNoteArgs,
-                RenderPreviewArgs, SOUND_DESIGN_GUIDE, layer_setup, parse_layer, render_request,
-                start,
-            },
+    use crate::mcp::{
+        bridge::LayerChoice,
+        server::{
+            INSTRUCTIONS, LayerSetupArgs, RenderNoteArgs, RenderPreviewArgs, SOUND_DESIGN_GUIDE,
+            layer_setup, parse_layer, render_request,
         },
-        patch_store,
-        render_threads::RenderThreads,
-        ui::params::ParamsState,
     };
-
-    #[test]
-    fn http_clients_can_list_and_call_tools() {
-        let (sender, requests) = mpsc::channel::<McpRequest>();
-        let ui = std::thread::spawn(move || fake_ui_thread(requests));
-        let settings = McpSettings {
-            enabled: true,
-            port: free_port(),
-            ..McpSettings::default()
-        };
-        let server = start(
-            &settings,
-            McpBridge::new(sender, egui::Context::default()),
-            Matching::new(Default::default(), None, false),
-            PathBuf::new(),
-        )
-        .unwrap();
-        let port = server.address().port();
-
-        let (headers, body) = post(
-            port,
-            None,
-            &json!({
-                "jsonrpc": "2.0", "id": 1, "method": "initialize",
-                "params": {
-                    "protocolVersion": "2025-06-18",
-                    "capabilities": {},
-                    "clientInfo": {"name": "test", "version": "1"}
-                }
-            }),
-        );
-        assert_eq!(body["result"]["serverInfo"]["name"], "noctum-synth");
-        assert!(
-            body["result"]["instructions"]
-                .as_str()
-                .unwrap()
-                .contains("C3 = middle C")
-        );
-        let session = header(&headers, "mcp-session-id").expect("session id");
-        post_notification(
-            port,
-            &session,
-            &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
-        );
-
-        let (_, tools) = post(
-            port,
-            Some(&session),
-            &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
-        );
-        let names: Vec<&str> = tools["result"]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|tool| tool["name"].as_str().unwrap())
-            .collect();
-        for expected in [
-            "describe_synth",
-            "set_params",
-            "save_patch",
-            "create_folder",
-            "move_patch",
-            "delete_patch",
-            "set_sequence",
-            "render_preview",
-        ] {
-            assert!(
-                names.contains(&expected),
-                "{expected} missing from {names:?}"
-            );
-        }
-
-        // No argument may be left without a type: clients guess one (a note list
-        // was once declared as strings).
-        for tool in tools["result"]["tools"].as_array().unwrap() {
-            let schema = tool["inputSchema"].to_string();
-            let untyped = schema.contains("\":true") || schema.contains("\"items\":{}");
-            assert!(
-                !untyped,
-                "{} has an untyped argument: {schema}",
-                tool["name"]
-            );
-        }
-        let play = tools["result"]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|tool| tool["name"] == "play_note")
-            .unwrap();
-        let notes = play["inputSchema"]["$defs"]["NoteSchema"].to_string();
-        assert!(
-            play["inputSchema"]["properties"]["notes"]["items"]["$ref"]
-                .as_str()
-                .unwrap()
-                .ends_with("NoteSchema")
-        );
-        assert!(
-            notes.contains("integer") && notes.contains("string"),
-            "play_note notes: {notes}"
-        );
-
-        let (_, guide) = post(
-            port,
-            Some(&session),
-            &json!({
-                "jsonrpc": "2.0", "id": 5, "method": "resources/read",
-                "params": {"uri": "synth://guide/sound-design"}
-            }),
-        );
-        let guide_text = guide["result"]["contents"][0]["text"].as_str().unwrap();
-        assert!(guide_text.contains("Berlin-school pluck"));
-        let (_, rules) = post(
-            port,
-            Some(&session),
-            &json!({
-                "jsonrpc": "2.0", "id": 7, "method": "resources/read",
-                "params": {"uri": "synth://guide/semantics"}
-            }),
-        );
-        let rules_text = rules["result"]["contents"][0]["text"].as_str().unwrap();
-        assert!(rules_text.contains("127 semitones"), "{rules_text}");
-        let (_, described) = post(
-            port,
-            Some(&session),
-            &json!({
-                "jsonrpc": "2.0", "id": 8, "method": "tools/call",
-                "params": {"name": "describe_synth", "arguments": {}}
-            }),
-        );
-        let described: Value =
-            serde_json::from_str(described["result"]["content"][0]["text"].as_str().unwrap())
-                .unwrap();
-        assert_eq!(described["semantics"]["version"], SEMANTICS_VERSION);
-        for section in ["lfos", "effects", "sequencers", "init_patch", "modulation"] {
-            assert!(
-                described["semantics"][section].is_object(),
-                "{section} missing"
-            );
-        }
-        assert!(
-            described["start_here"]
-                .as_str()
-                .unwrap()
-                .contains("semantics")
-        );
-        for kept in [
-            "parameters",
-            "modulation_sources",
-            "modulation_destinations",
-            "dedicated_modulation_slots",
-            "layer_modes",
-            "filter_models",
-            "notes",
-        ] {
-            assert!(!described[kept].is_null(), "{kept} missing");
-        }
-        let (_, status) = post(
-            port,
-            Some(&session),
-            &json!({
-                "jsonrpc": "2.0", "id": 9, "method": "tools/call",
-                "params": {"name": "get_status", "arguments": {}}
-            }),
-        );
-        let status = &status["result"]["structuredContent"];
-        assert_eq!(status["revision"], BUILD_REVISION, "{status}");
-        assert_eq!(status["interface_version"], INTERFACE_VERSION);
-        assert_eq!(status["reference_matching"], json!(true));
-        assert!(
-            status["tools"]
-                .as_array()
-                .unwrap()
-                .contains(&json!("get_status"))
-        );
-        assert!(status["program"]["name"].is_string(), "{status}");
-        assert!(
-            body["result"]["serverInfo"]["version"]
-                .as_str()
-                .unwrap()
-                .ends_with(BUILD_REVISION)
-        );
-        let descriptions: Vec<(&str, &str)> = tools["result"]["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|tool| {
-                (
-                    tool["name"].as_str().unwrap(),
-                    tool["description"].as_str().unwrap(),
-                )
-            })
-            .collect();
-        for (tool, phrases) in [
-            (
-                "set_sequence",
-                &[
-                    "half a step",
-                    "never glide",
-                    "{} for a rest",
-                    "stacked voice",
-                ][..],
-            ),
-            (
-                "set_gated_sequence",
-                &[
-                    "tracks 2 and 4 only",
-                    "half a semitone",
-                    "while a key is held",
-                ][..],
-            ),
-            (
-                "render_preview",
-                &[
-                    "whole render as one event",
-                    "strongest_partials",
-                    "program_volume",
-                ][..],
-            ),
-            (
-                "set_modulation",
-                &[
-                    "63.5 semitones",
-                    "127 semitones",
-                    "negative amount inverts",
-                    "always produce zero",
-                ][..],
-            ),
-            ("init_patch", &["oscillator 2 off"][..]),
-            ("set_layer_setup", &["program_volume"][..]),
-            ("get_sequence", &["{\"rest\": true}"][..]),
-        ] {
-            let description = descriptions
-                .iter()
-                .find(|(name, _)| *name == tool)
-                .unwrap_or_else(|| panic!("{tool} missing"))
-                .1;
-            for phrase in phrases {
-                assert!(
-                    description.contains(phrase),
-                    "{tool} description lacks {phrase:?}: {description}"
-                );
-            }
-        }
-        let (_, prompt) = post(
-            port,
-            Some(&session),
-            &json!({
-                "jsonrpc": "2.0", "id": 6, "method": "prompts/get",
-                "params": {"name": "design_sound", "arguments": {"brief": "a deep bass"}}
-            }),
-        );
-        let prompt_text = prompt["result"]["messages"][0]["content"]["text"]
-            .as_str()
-            .unwrap();
-        assert!(prompt_text.contains("a deep bass"), "{prompt_text}");
-
-        let (_, set) = post(
-            port,
-            Some(&session),
-            &json!({
-                "jsonrpc": "2.0", "id": 3, "method": "tools/call",
-                "params": {"name": "set_params", "arguments": {"params": {"filter_cutoff": 99999}}}
-            }),
-        );
-        let text = set["result"]["content"][0]["text"].as_str().unwrap();
-        assert!(text.contains("\"clamped\""), "{text}");
-        assert_ne!(set["result"]["isError"], json!(true));
-
-        let (_, bad) = post(
-            port,
-            Some(&session),
-            &json!({
-                "jsonrpc": "2.0", "id": 4, "method": "tools/call",
-                "params": {"name": "set_params", "arguments": {"params": {"filter_cutof": 1}}}
-            }),
-        );
-        assert_eq!(bad["result"]["isError"], json!(true));
-
-        drop(server);
-        ui.join().unwrap();
-    }
-
-    #[test]
-    fn a_rendered_patch_is_matched_over_http() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("example.wav");
-        write_example(&path, &[("filter_cutoff", json!(1500))]);
-        let (sender, requests) = mpsc::channel::<McpRequest>();
-        let _ui = std::thread::spawn(move || fake_ui_thread(requests));
-        let settings = McpSettings {
-            enabled: true,
-            port: free_port(),
-            ..McpSettings::default()
-        };
-        let server = start(
-            &settings,
-            McpBridge::new(sender, egui::Context::default()),
-            Matching::new(Default::default(), Some(folder.path().to_path_buf()), true),
-            PathBuf::new(),
-        )
-        .unwrap();
-        let client = Client::connect(server.address().port());
-
-        let loaded = client.call("load_reference", json!({"path": "example.wav"}));
-        assert_eq!(loaded["reference"], "ref1", "{loaded}");
-        assert_eq!(loaded["notes"].as_array().unwrap().len(), 1, "{loaded}");
-        assert_eq!(loaded["notes"][0]["note"], "C2", "{loaded}");
-        let described = client.call("describe_audio", json!({"reference": "ref1"}));
-        assert!(
-            described["note"]["envelope"]["attack_s"].is_number(),
-            "{described}"
-        );
-
-        client.call("set_params", json!({"params": {"filter_cutoff": 1500}}));
-        let same = client.call("compare", json!({"label": "same"}));
-        // Not yet 100: the note-off heard in the reference is a little off, which
-        // reads as a different sustain.
-        assert!(same["score"].as_f64().unwrap() >= 90.0, "{same}");
-
-        client.call("set_params", json!({"params": {"filter_cutoff": 250}}));
-        let dark = client.call("compare", json!({"label": "closed", "spectrogram": false}));
-        assert!(dark["score"].as_f64().unwrap() < 80.0, "{dark}");
-        let words: Vec<&str> = dark["differences"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|difference| difference["candidate_is"].as_str().unwrap())
-            .collect();
-        assert!(
-            words
-                .iter()
-                .take(2)
-                .any(|word| ["darker", "less_high", "less_mid"].contains(word)),
-            "{dark}"
-        );
-        assert!(dark.to_string().contains("raise filter_cutoff"), "{dark}");
-        assert_eq!(dark["best_before"]["attempt"], "try1");
-
-        let between = client.call("list_attempts", json!({"between": ["try1", "try2"]}));
-        assert_eq!(between["changed"][0]["param"], "filter_cutoff", "{between}");
-
-        client.call("apply_attempt", json!({"attempt": "try1"}));
-        let patch = client.call("get_patch", json!({"layer": "A", "groups": ["filter"]}));
-        let cutoff = patch["layers"]["A"]["params"]["filter_cutoff"]
-            .as_f64()
-            .unwrap();
-        assert!((cutoff - 1500.0).abs() < 1.0, "{patch}");
-    }
 
     #[test]
     fn the_guide_states_the_rules_agents_got_wrong() {
@@ -1949,334 +1568,6 @@ mod tests {
             "{} characters: clients may repeat them in every tool entry",
             INSTRUCTIONS.len()
         );
-    }
-
-    #[test]
-    fn a_session_from_before_a_restart_is_refused_so_clients_start_again() {
-        let (sender, _requests) = mpsc::channel::<McpRequest>();
-        let settings = McpSettings {
-            enabled: true,
-            port: free_port(),
-            ..McpSettings::default()
-        };
-        let launch = || {
-            start(
-                &settings,
-                McpBridge::new(sender.clone(), egui::Context::default()),
-                Matching::new(Default::default(), None, false),
-                PathBuf::new(),
-            )
-            .unwrap()
-        };
-        let first = launch();
-        let (headers, _) = post(
-            settings.port,
-            None,
-            &json!({
-                "jsonrpc": "2.0", "id": 1, "method": "initialize",
-                "params": {
-                    "protocolVersion": "2025-06-18",
-                    "capabilities": {},
-                    "clientInfo": {"name": "test", "version": "1"}
-                }
-            }),
-        );
-        let session = header(&headers, "mcp-session-id").expect("session id");
-        drop(first);
-        let _second = launch();
-        let session_header = format!("Mcp-Session-Id: {session}");
-        let (head, _) = raw_post(
-            settings.port,
-            &[&session_header],
-            &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
-        );
-        // The MCP rules: an unknown session is 404, and the client then initialises again.
-        assert!(head.starts_with("HTTP/1.1 404"), "{head}");
-    }
-
-    #[test]
-    fn a_configured_token_is_required() {
-        let (sender, _requests) = mpsc::channel::<McpRequest>();
-        let settings = McpSettings {
-            enabled: true,
-            port: free_port(),
-            auth_token: "secret-token".into(),
-            ..McpSettings::default()
-        };
-        let server = start(
-            &settings,
-            McpBridge::new(sender, egui::Context::default()),
-            Matching::new(Default::default(), None, false),
-            PathBuf::new(),
-        )
-        .unwrap();
-        let request = json!({"jsonrpc": "2.0", "id": 1, "method": "ping"});
-        let (status, _) = raw_post(server.address().port(), &[], &request);
-        assert!(status.starts_with("HTTP/1.1 401"), "{status}");
-    }
-
-    /// Answers bridge requests with real dispatch against a private patch.
-    /// A client that has completed the handshake.
-    struct Client {
-        port: u16,
-        session: String,
-        next_id: std::cell::Cell<u32>,
-    }
-
-    impl Client {
-        fn connect(port: u16) -> Self {
-            let (headers, _) = post(
-                port,
-                None,
-                &json!({
-                    "jsonrpc": "2.0", "id": 1, "method": "initialize",
-                    "params": {
-                        "protocolVersion": "2025-06-18",
-                        "capabilities": {},
-                        "clientInfo": {"name": "test", "version": "1"}
-                    }
-                }),
-            );
-            let session = header(&headers, "mcp-session-id").expect("session id");
-            post_notification(
-                port,
-                &session,
-                &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
-            );
-            Self {
-                port,
-                session,
-                next_id: std::cell::Cell::new(2),
-            }
-        }
-
-        /// Calls a tool that is expected to succeed and returns its JSON.
-        fn call(&self, tool: &str, arguments: Value) -> Value {
-            let id = self.next_id.replace(self.next_id.get() + 1);
-            let (_, body) = post(
-                self.port,
-                Some(&self.session),
-                &json!({
-                    "jsonrpc": "2.0", "id": id, "method": "tools/call",
-                    "params": {"name": tool, "arguments": arguments}
-                }),
-            );
-            let result = &body["result"];
-            assert_ne!(result["isError"], json!(true), "{tool}: {body}");
-            let text = result["content"][0]["text"].as_str().expect("text content");
-            serde_json::from_str(text).expect("JSON content")
-        }
-    }
-
-    /// Renders a low C on the patch `fake_ui_thread` starts with, changed by
-    /// `params`, and writes it to `path`.
-    fn write_example(path: &std::path::Path, params: &[(&str, Value)]) {
-        let mut patch = Patch::default();
-        let params = params
-            .iter()
-            .map(|(key, value)| ((*key).to_owned(), value.clone()))
-            .collect();
-        for parsed in parse_params(&params).unwrap() {
-            patch
-                .layer_mut(LayerId::A)
-                .set_param(parsed.id, parsed.value);
-        }
-        let params_state = ParamsState::default();
-        let snapshot = RenderSnapshot {
-            patch: patch.into(),
-            name: "example".into(),
-            edit_layer: LayerId::A,
-            filter_type: FilterType::default(),
-            filter_oversampling: FilterOversampling::Auto,
-            reverb_algorithm: Default::default(),
-            source_engine: params_state.source_engine,
-            blep_method: params_state.blep_method,
-            measured_bank: params_state.measured_bank,
-            sample_rate: 48_000,
-            render_threads: RenderThreads::AUTO,
-        };
-        let request = RenderRequest {
-            notes: vec![RenderNote {
-                note: 48,
-                velocity: 100.0 / 127.0,
-                start_s: 0.2,
-                length_s: 1.0,
-            }],
-            duration_s: 2.0,
-            run_sequencer: false,
-        };
-        let rendered = std::thread::Builder::new()
-            .stack_size(32 * 1024 * 1024)
-            .spawn(move || render(&snapshot, &request).unwrap())
-            .unwrap()
-            .join()
-            .unwrap();
-        let audio = Audio::stereo_from(rendered.sample_rate, rendered.left, rendered.right);
-        write_wav(path, &audio).unwrap();
-    }
-
-    fn fake_ui_thread(requests: mpsc::Receiver<McpRequest>) {
-        let (_audio, bridge) = create_synth_engine_bridge(8);
-        let dir = tempfile::tempdir().unwrap();
-        let mut patch = Program::default();
-        let mut edit_layer = LayerId::A;
-        let mut patch_mgr = patch_store::open_at(dir.path());
-        let mut params_state = ParamsState::default();
-        let mut filter_type = FilterType::default();
-        let mut master_volume = 1.0;
-        let mut created = BTreeSet::new();
-        let mut buffers = crate::mcp::buffers::Buffers::default();
-        for McpRequest { op, reply } in requests {
-            let mut ctx = McpContext {
-                patch: &mut patch,
-                edit_layer: &mut edit_layer,
-                patch_mgr: &mut patch_mgr,
-                engine: &bridge.control,
-                params_state: &mut params_state,
-                filter_type: &mut filter_type,
-                master_volume: &mut master_volume,
-                muted: false,
-                filter_oversampling: FilterOversampling::Auto,
-                reverb_algorithm: Default::default(),
-                sample_rate: 48_000,
-                render_threads: RenderThreads::AUTO,
-                allow_overwrite: false,
-                created_patches: &mut created,
-                buffers: &mut buffers,
-                changes: &mut Vec::new(),
-                live: true,
-            };
-            let _ = reply.send(handle(&mut ctx, op));
-        }
-    }
-
-    fn post(port: u16, session: Option<&str>, body: &Value) -> (String, Value) {
-        let session_header = session.map(|id| format!("Mcp-Session-Id: {id}"));
-        let headers: Vec<&str> = session_header.iter().map(String::as_str).collect();
-        let (head, payload) = raw_post(port, &headers, body);
-        assert!(head.starts_with("HTTP/1.1 200"), "{head}\n{payload}");
-        let json_text = payload
-            .lines()
-            .filter_map(|line| line.strip_prefix("data:"))
-            .map(str::trim)
-            .find(|data| data.starts_with('{'))
-            .map_or(payload.trim().to_owned(), str::to_owned);
-        (head, serde_json::from_str(&json_text).unwrap())
-    }
-
-    fn post_notification(port: u16, session: &str, body: &Value) {
-        let header = format!("Mcp-Session-Id: {session}");
-        let (head, _) = raw_post(port, &[&header], body);
-        assert!(head.starts_with("HTTP/1.1 202"), "{head}");
-    }
-
-    /// Long enough for a heavy tool call (rendering and matching audio) in a debug
-    /// build on a slow CI runner.
-    const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
-
-    fn is_timeout(error: &std::io::Error) -> bool {
-        matches!(
-            error.kind(),
-            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-        )
-    }
-
-    /// Minimal HTTP/1.1 POST; returns the status line plus headers, and the body.
-    fn raw_post(port: u16, extra_headers: &[&str], body: &Value) -> (String, String) {
-        let body = body.to_string();
-        let mut request = format!(
-            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\n\
-             Accept: application/json, text/event-stream\r\nMCP-Protocol-Version: 2025-06-18\r\n\
-             Connection: close\r\nContent-Length: {}\r\n",
-            body.len()
-        );
-        for header in extra_headers {
-            request.push_str(header);
-            request.push_str("\r\n");
-        }
-        request.push_str("\r\n");
-        request.push_str(&body);
-        let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        stream.set_read_timeout(Some(READ_TIMEOUT)).unwrap();
-        stream.write_all(request.as_bytes()).unwrap();
-        let mut response = Vec::new();
-        let mut chunk = [0u8; 4096];
-        // SSE responses stay open after the reply; stop once a whole message arrived.
-        loop {
-            match stream.read(&mut chunk) {
-                Ok(0) => break,
-                Err(error) if is_timeout(&error) => panic!(
-                    "no complete reply within {READ_TIMEOUT:?}; got so far: {}",
-                    String::from_utf8_lossy(&response)
-                ),
-                Err(_) => break,
-                Ok(read) => {
-                    response.extend_from_slice(&chunk[..read]);
-                    let text = String::from_utf8_lossy(&response).into_owned();
-                    let Some((head, rest)) = text.split_once("\r\n\r\n") else {
-                        continue;
-                    };
-                    if !head.starts_with("HTTP/1.1 200") {
-                        break;
-                    }
-                    let body = decode_body(head, rest);
-                    let complete = if head.to_ascii_lowercase().contains("text/event-stream") {
-                        body.lines()
-                            .any(|line| line.starts_with("data:") && line.contains("\"jsonrpc\""))
-                            && body.contains("}\n\n")
-                    } else {
-                        serde_json::from_str::<Value>(body.trim()).is_ok()
-                    };
-                    if complete {
-                        break;
-                    }
-                }
-            }
-        }
-        let text = String::from_utf8_lossy(&response).into_owned();
-        let (head, rest) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
-        (head.to_owned(), decode_body(head, rest))
-    }
-
-    /// Undoes chunked transfer encoding of a (possibly partial) body.
-    fn decode_body(head: &str, rest: &str) -> String {
-        if !head
-            .to_ascii_lowercase()
-            .contains("transfer-encoding: chunked")
-        {
-            return rest.to_owned();
-        }
-        let mut body = String::new();
-        let mut remaining = rest;
-        while let Some((size_line, after)) = remaining.split_once("\r\n") {
-            let Ok(size) = usize::from_str_radix(size_line.trim(), 16) else {
-                break;
-            };
-            if size == 0 || after.len() < size {
-                body.push_str(&after[..after.len().min(size)]);
-                break;
-            }
-            body.push_str(&after[..size]);
-            remaining = after[size..].strip_prefix("\r\n").unwrap_or(&after[size..]);
-        }
-        body
-    }
-
-    fn header(head: &str, name: &str) -> Option<String> {
-        head.lines().find_map(|line| {
-            let (key, value) = line.split_once(':')?;
-            key.trim()
-                .eq_ignore_ascii_case(name)
-                .then(|| value.trim().to_owned())
-        })
-    }
-
-    fn free_port() -> u16 {
-        std::net::TcpListener::bind(("127.0.0.1", 0))
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port()
     }
 
     #[test]

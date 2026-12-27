@@ -34,7 +34,7 @@ use synth_desktop_core::mcp::{
 use synth_prophet::rev2::LayerId;
 
 use crate::mcp::{
-    bridge::{McpOp, PatchSource, RenderSnapshot},
+    bridge::{McpOp, PatchSource, RenderSnapshot, call_json, snapshot},
     hints::hints,
     params::{layer_params, modulation_routes},
     render::{RenderNote, RenderRequest, render_async},
@@ -303,7 +303,7 @@ impl NoctumTools {
                 filter_type: attempt.patch.filter_type,
             });
         match found {
-            Ok(op) => match self.bridge.call_json(op).await {
+            Ok(op) => match call_json(&self.bridge, op).await {
                 Ok(summary) => Ok(json_result(&summary)),
                 Err(error) => Ok(error_result(error)),
             },
@@ -319,7 +319,7 @@ impl NoctumTools {
             None | Some("") | Some("current") => PatchSource::Current,
             Some(name) => PatchSource::Named(name.to_owned()),
         };
-        let mut snapshot = self.bridge.snapshot(source).await?;
+        let mut snapshot = snapshot(&self.bridge, source).await?;
         snapshot.sample_rate = ANALYSIS_RATE;
         let choice = NoteChoice::new(&args, &reference)?;
         let plan = Playback::new(

@@ -85,6 +85,220 @@ fn every_tool_answers_as_before() {
 }
 
 #[test]
+fn clients_can_list_and_call_tools() {
+    with_client(&folder_with(json!({})), check_tools);
+}
+
+fn check_tools(client: &Client) {
+    let greeting = &client.greeting["result"];
+    assert_eq!(greeting["serverInfo"]["name"], "noctum-synth");
+    let instructions = greeting["instructions"].as_str().unwrap();
+    assert!(instructions.contains("C3 = middle C"));
+
+    let tools = client.request("tools/list", json!({}))["result"]["tools"].take();
+    let tools = tools.as_array().unwrap();
+    let find = |name: &str| {
+        let tool = tools.iter().find(|tool| tool["name"] == name);
+        tool.unwrap_or_else(|| panic!("{name} missing"))
+    };
+    for expected in [
+        "describe_synth",
+        "set_params",
+        "save_patch",
+        "create_folder",
+        "move_patch",
+        "delete_patch",
+        "set_sequence",
+        "render_preview",
+    ] {
+        find(expected);
+    }
+
+    // No argument may be left without a type: clients guess one (a note list
+    // was once declared as strings).
+    for tool in tools {
+        let schema = tool["inputSchema"].to_string();
+        let untyped = schema.contains("\":true") || schema.contains("\"items\":{}");
+        assert!(
+            !untyped,
+            "{} has an untyped argument: {schema}",
+            tool["name"]
+        );
+    }
+    let schema = &find("play_note")["inputSchema"];
+    let notes = schema["$defs"]["NoteSchema"].to_string();
+    let item = &schema["properties"]["notes"]["items"]["$ref"];
+    assert!(item.as_str().unwrap().ends_with("NoteSchema"));
+    assert!(
+        notes.contains("integer") && notes.contains("string"),
+        "play_note notes: {notes}"
+    );
+
+    let guide = client.resource("synth://guide/sound-design");
+    assert!(guide.contains("Berlin-school pluck"));
+    let rules = client.resource("synth://guide/semantics");
+    assert!(rules.contains("127 semitones"), "{rules}");
+
+    let described = client.call("describe_synth", json!({}));
+    assert!(described["semantics"]["version"].is_u64());
+    for section in ["lfos", "effects", "sequencers", "init_patch", "modulation"] {
+        assert!(
+            described["semantics"][section].is_object(),
+            "{section} missing"
+        );
+    }
+    let start_here = described["start_here"].as_str().unwrap();
+    assert!(start_here.contains("semantics"));
+    for kept in [
+        "parameters",
+        "modulation_sources",
+        "modulation_destinations",
+        "dedicated_modulation_slots",
+        "layer_modes",
+        "filter_models",
+        "notes",
+    ] {
+        assert!(!described[kept].is_null(), "{kept} missing");
+    }
+
+    let status = client.call("get_status", json!({}));
+    let revision = status["revision"].as_str().unwrap();
+    assert!(!revision.is_empty());
+    let version = greeting["serverInfo"]["version"].as_str().unwrap();
+    assert!(version.ends_with(revision), "{version}, {revision}");
+    assert_eq!(status["interface_version"], 1);
+    assert_eq!(status["reference_matching"], json!(true));
+    let listed = status["tools"].as_array().unwrap();
+    assert!(listed.contains(&json!("get_status")));
+    assert!(status["program"]["name"].is_string(), "{status}");
+
+    for (tool, phrases) in [
+        (
+            "set_sequence",
+            &[
+                "half a step",
+                "never glide",
+                "{} for a rest",
+                "stacked voice",
+            ][..],
+        ),
+        (
+            "set_gated_sequence",
+            &[
+                "tracks 2 and 4 only",
+                "half a semitone",
+                "while a key is held",
+            ][..],
+        ),
+        (
+            "render_preview",
+            &[
+                "whole render as one event",
+                "strongest_partials",
+                "program_volume",
+            ][..],
+        ),
+        (
+            "set_modulation",
+            &[
+                "63.5 semitones",
+                "127 semitones",
+                "negative amount inverts",
+                "always produce zero",
+            ][..],
+        ),
+        ("init_patch", &["oscillator 2 off"][..]),
+        ("set_layer_setup", &["program_volume"][..]),
+        ("get_sequence", &["{\"rest\": true}"][..]),
+    ] {
+        let description = find(tool)["description"].as_str().unwrap();
+        for phrase in phrases {
+            assert!(
+                description.contains(phrase),
+                "{tool} description lacks {phrase:?}: {description}"
+            );
+        }
+    }
+
+    let prompt = json!({ "name": "design_sound", "arguments": { "brief": "a deep bass" } });
+    let prompt = client.request("prompts/get", prompt);
+    let text = &prompt["result"]["messages"][0]["content"]["text"];
+    assert!(text.as_str().unwrap().contains("a deep bass"), "{text}");
+
+    let set = client.call(
+        "set_params",
+        json!({ "params": { "filter_cutoff": 99999 } }),
+    );
+    assert_eq!(set["clamped"], json!(["filter_cutoff"]));
+    let bad = client.answer("set_params", json!({ "params": { "filter_cutof": 1 } }));
+    assert!(bad.starts_with("  failed "), "{bad}");
+}
+
+#[test]
+fn a_rendered_patch_is_matched() {
+    let dir = folder_with(json!({}));
+    let folder = dir.path().join("prophet-rev2");
+    with_client(&dir, |client| {
+        client.call("set_params", json!({ "params": { "filter_cutoff": 1500 } }));
+        let note = json!({ "note": "C2", "start_s": 0.2, "length_s": 1.0 });
+        let example = json!({ "notes": [note], "duration_s": 2.0, "save_wav": true });
+        let example = client.call("render_preview", example);
+        let written = Path::new(example["wav_file"].as_str().unwrap());
+        assert_eq!(written.parent(), Some(folder.join("captures").as_path()));
+        fs::create_dir(folder.join("references")).unwrap();
+        fs::rename(written, folder.join("references/example.wav")).unwrap();
+        client.call("init_patch", json!({}));
+
+        let loaded = client.call("load_reference", json!({ "path": "example.wav" }));
+        assert_eq!(loaded["reference"], "ref1", "{loaded}");
+        assert_eq!(loaded["notes"].as_array().unwrap().len(), 1, "{loaded}");
+        assert_eq!(loaded["notes"][0]["note"], "C2", "{loaded}");
+        let described = client.call("describe_audio", json!({ "reference": "ref1" }));
+        assert!(
+            described["note"]["envelope"]["attack_s"].is_number(),
+            "{described}"
+        );
+
+        client.call("set_params", json!({ "params": { "filter_cutoff": 1500 } }));
+        let same = client.call("compare", json!({ "label": "same" }));
+        // Not yet 100: the note-off heard in the reference is a little off, which
+        // reads as a different sustain.
+        assert!(same["score"].as_f64().unwrap() >= 90.0, "{same}");
+
+        client.call("set_params", json!({ "params": { "filter_cutoff": 250 } }));
+        let closed = json!({ "label": "closed", "spectrogram": false });
+        let dark = client.call("compare", closed);
+        assert!(dark["score"].as_f64().unwrap() < 80.0, "{dark}");
+        let differences = dark["differences"].as_array().unwrap();
+        let words = differences.iter().map(|found| &found["candidate_is"]);
+        let darker = [json!("darker"), json!("less_high"), json!("less_mid")];
+        assert!(words.take(2).any(|word| darker.contains(word)), "{dark}");
+        assert!(dark.to_string().contains("raise filter_cutoff"), "{dark}");
+        assert_eq!(dark["best_before"]["attempt"], "try1");
+
+        let between = client.call("list_attempts", json!({ "between": ["try1", "try2"] }));
+        assert_eq!(between["changed"][0]["param"], "filter_cutoff", "{between}");
+
+        client.call("apply_attempt", json!({ "attempt": "try1" }));
+        let patch = client.call("get_patch", json!({ "layer": "A", "groups": ["filter"] }));
+        let cutoff = patch["layers"]["A"]["params"]["filter_cutoff"].as_f64();
+        assert!((cutoff.unwrap() - 1500.0).abs() < 1.0, "{patch}");
+    });
+}
+
+#[test]
+fn a_session_from_before_a_restart_is_refused_so_clients_start_again() {
+    let dir = folder_with(json!({}));
+    let session = with_client(&dir, |client| client.session.clone());
+    let request = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" });
+    let head = with_app(dir.path(), |port| {
+        raw_post(port, &[&format!("Mcp-Session-Id: {session}")], &request).0
+    });
+    // The MCP rules: an unknown session is 404, and the client then initialises again.
+    assert!(head.starts_with("HTTP/1.1 404"), "{head}");
+}
+
+#[test]
 fn a_token_is_asked_for() {
     let token = "only-for-this-test";
     let dir = folder_with(json!({ "auth_token": token }));
@@ -235,6 +449,22 @@ impl Client {
             "jsonrpc": "2.0", "id": id, "method": method, "params": params
         });
         post(self.port, Some(&self.session), &request).1
+    }
+
+    /// Calls a tool that is expected to succeed and returns its JSON.
+    fn call(&self, tool: &str, arguments: Value) -> Value {
+        let arguments = json!({ "name": tool, "arguments": arguments });
+        let answer = self.request("tools/call", arguments);
+        let result = &answer["result"];
+        assert_ne!(result["isError"], json!(true), "{tool}: {answer}");
+        let text = result["content"][0]["text"].as_str().expect("text content");
+        serde_json::from_str(text).expect("JSON content")
+    }
+
+    fn resource(&self, uri: &str) -> String {
+        let answer = self.request("resources/read", json!({ "uri": uri }));
+        let text = &answer["result"]["contents"][0]["text"];
+        text.as_str().unwrap().to_owned()
     }
 
     /// What a tool says, as one line for each part. `resources/read` and

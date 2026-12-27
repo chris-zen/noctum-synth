@@ -17,6 +17,7 @@ use synth_desktop_core::{
     config::MidiSettings,
     host::{EngineStatus, HostState, InstrumentInfo, NewSession, Tab},
     library::{ItemKind, LibraryPath},
+    mcp::manager::McpRequest,
     patches::history::Source,
     settings::{McpState, MidiState},
 };
@@ -26,8 +27,7 @@ use crate::{
     config::{Config, INSTRUMENT, Rev2Config},
     engine::{MidiUiUpdate, SequencerPlaybackStatus, SynthEngineBridge},
     mcp::{
-        McpServerManager,
-        bridge::McpRequest,
+        McpServer,
         buffers::Buffers,
         dispatch::{self, McpContext},
     },
@@ -67,7 +67,7 @@ pub struct Rev2 {
     /// Render threads of the audio session, which change with the next one.
     threads_in_use: RenderThreads,
     midi_input: MidiInput,
-    mcp: McpServerManager,
+    mcp: McpServer,
     /// Patches the MCP server created this session; it may save them again.
     mcp_created_patches: BTreeSet<String>,
     /// Working copies the AI edits and compares before applying one.
@@ -123,7 +123,7 @@ impl Rev2 {
             threads_in_use: config.settings.render_threads,
             midi_input: MidiInput::new(engine.control.clone(), dir),
             engine,
-            mcp: McpServerManager::new(dir),
+            mcp: McpServer::new(dir),
             config,
             mcp_created_patches: BTreeSet::new(),
             mcp_buffers: Buffers::default(),
@@ -437,10 +437,7 @@ impl Rev2 {
     }
 
     pub fn mcp_state(&self, host: &HostState) -> McpState {
-        McpState {
-            status: self.mcp.status().clone(),
-            pending: self.mcp.is_pending(&host.desktop.mcp),
-        }
+        self.mcp.state(&host.desktop.mcp)
     }
 
     /// Starts, restarts or stops the MCP server, by the app's settings.
