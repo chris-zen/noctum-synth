@@ -69,10 +69,12 @@ impl App {
         cc: &eframe::CreationContext<'_>,
         instrument: Instrument,
         midi_inputs: MidiInputs,
-        host: HostState,
+        mut host: HostState,
         audio_manager: AudioManager<RenderOptions>,
         render: RenderBridge,
     ) -> Self {
+        // Before the first keys are taken for the tab.
+        host.fit_tab(instrument.info());
         let window = &host.desktop.window;
         let theme_dark = host.desktop.dark_theme;
         cc.egui_ctx.set_visuals(visuals(theme_dark));
@@ -129,7 +131,7 @@ impl App {
     fn persist(&mut self) {
         let analysis = self.analysis.lock();
         self.host.desktop.window = WindowSettings {
-            tab: self.host.tab,
+            tab: self.host.tab_to_save(),
             main_viewport: self.main_viewport.geometry(),
             analysis_open: self.analysis_viewport.open,
             analysis_viewport: self.analysis_viewport.geometry(),

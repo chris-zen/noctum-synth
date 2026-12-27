@@ -98,6 +98,10 @@ fn an_instrument_without_a_sequencer_has_no_tab_for_it() {
     screen.settle(|ui| bars.show(ui));
     assert!(screen.texts().iter().all(|(text, _)| text != "Sequencer"));
     assert_eq!(bars.host.tab, Tab::Sound);
+    assert_eq!(bars.host.tab_to_save(), Tab::Sequencer);
+    screen.click("Settings", |ui| bars.show(ui));
+    screen.click("Sound", |ui| bars.show(ui));
+    assert_eq!(bars.host.tab_to_save(), Tab::Sound);
 }
 
 #[test]

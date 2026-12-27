@@ -73,7 +73,11 @@ pub struct HostState {
     /// Set it to start the audio again with the present settings. The app does
     /// so when the page is drawn.
     pub restart_audio: bool,
+    /// The tab that is open, always one that the instrument has:
+    /// [`Self::fit_tab`].
     pub tab: Tab,
+    /// The tab that was asked for and that the instrument does not have.
+    missing_tab: Option<Tab>,
     /// What the speakers play. An instrument asks [`Self::synth_muted`].
     pub monitor: Monitor,
     /// From 0 to 1, one for all instruments. An instrument sets it when it
@@ -88,11 +92,31 @@ impl HostState {
         Self {
             audio_in_use: desktop.audio_config(()),
             tab: desktop.window.tab,
+            missing_tab: None,
             monitor: desktop.window.monitor,
             master_volume: desktop.master_volume,
             desktop,
             audio: AppliedAudioConfig::default(),
             restart_audio: false,
+        }
+    }
+
+    /// Opens [`Tab::Sound`] in place of a tab that the instrument does not have.
+    pub fn fit_tab(&mut self, info: &InstrumentInfo) {
+        if self.tab == Tab::Sequencer && !info.sequencer {
+            self.missing_tab = Some(self.tab);
+            self.tab = Tab::Sound;
+        } else if self.tab != Tab::Sound {
+            self.missing_tab = None;
+        }
+    }
+
+    /// The tab to open the next time. One that the instrument lacks stays saved
+    /// until the user opens another.
+    pub fn tab_to_save(&self) -> Tab {
+        match self.tab {
+            Tab::Sound => self.missing_tab.unwrap_or(Tab::Sound),
+            tab => tab,
         }
     }
 
@@ -162,7 +186,7 @@ mod tests {
     use crate::{
         audio::AppliedAudioConfig,
         config::{DesktopSettings, SettingsFile},
-        host::{HostState, NewSession, Tab},
+        host::{HostState, InstrumentInfo, NewSession, Tab},
     };
 
     #[test]
@@ -174,6 +198,30 @@ mod tests {
             let saved = serde_json::to_string(&tab).unwrap();
             assert_eq!(serde_json::from_str::<Tab>(&saved).unwrap(), tab);
         }
+    }
+
+    #[test]
+    fn a_tab_that_is_not_there_opens_sound_and_stays_saved() {
+        let without = info(false);
+        let mut host = host();
+        host.tab = Tab::Sequencer;
+        for _ in 0..2 {
+            host.fit_tab(&without);
+            assert_eq!(host.tab, Tab::Sound);
+            assert_eq!(host.tab_to_save(), Tab::Sequencer);
+        }
+
+        // Until the user goes somewhere else.
+        for chosen in [Tab::Settings, Tab::Sound] {
+            host.tab = chosen;
+            host.fit_tab(&without);
+            assert_eq!((host.tab, host.tab_to_save()), (chosen, chosen));
+        }
+
+        host.tab = Tab::Sequencer;
+        host.fit_tab(&info(true));
+        assert_eq!(host.tab, Tab::Sequencer);
+        assert_eq!(host.tab_to_save(), Tab::Sequencer);
     }
 
     #[test]
@@ -226,6 +274,15 @@ mod tests {
             applying: false,
             error: error.map(str::to_owned),
             generation,
+        }
+    }
+
+    fn info(sequencer: bool) -> InstrumentInfo {
+        InstrumentInfo {
+            name: "Synth",
+            folder: "synth",
+            sequencer,
+            analysis_tabs: &[],
         }
     }
 

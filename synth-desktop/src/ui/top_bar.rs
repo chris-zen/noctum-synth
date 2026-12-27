@@ -33,6 +33,7 @@ pub fn top_bar(
     analysis_open: &mut bool,
     keyboard: &mut ComputerKeyboard,
 ) -> Used {
+    host.fit_tab(info);
     let mut used = Used::default();
     egui::Panel::top("top_bar").show_inside(ui, |ui| {
         ui.add_space(4.0);
@@ -70,9 +71,6 @@ fn row<R>(ui: &mut egui::Ui, contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
 }
 
 fn tabs(ui: &mut egui::Ui, info: &InstrumentInfo, tab: &mut Tab) {
-    if *tab == Tab::Sequencer && !info.sequencer {
-        *tab = Tab::Sound;
-    }
     ui.selectable_value(tab, Tab::Sound, "Sound");
     if info.sequencer {
         ui.selectable_value(tab, Tab::Sequencer, "Sequencer");
