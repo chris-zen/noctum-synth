@@ -31,7 +31,7 @@ use rmcp::{
         StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
     },
 };
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de::Error as _};
 use tokio_util::sync::CancellationToken;
 
 /// How long shutdown waits for open connections before dropping them.
@@ -57,6 +57,7 @@ pub struct McpSettings {
     /// Listen on every interface instead of loopback only; requires a token.
     pub allow_lan: bool,
     /// Bearer token clients must send; empty disables the check (loopback only).
+    #[serde(deserialize_with = "read_token")]
     pub auth_token: String,
     /// Lets `save_patch` replace an existing user patch when the call asks to.
     pub allow_overwrite_patches: bool,
@@ -106,6 +107,11 @@ impl McpSettings {
     pub fn render_limit_seconds(&self) -> f32 {
         self.max_render_seconds.clamp(1, MAX_RENDER_SECONDS_LIMIT) as f32
     }
+}
+
+/// The error of serde quotes what it could not read, and is printed.
+fn read_token<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    String::deserialize(deserializer).map_err(|_| D::Error::custom("the access token is no text"))
 }
 
 /// Generates a random 32-character access token from OS randomness.
@@ -286,6 +292,15 @@ mod tests {
         settings.auth_token = generate_token();
         assert_eq!(settings.validation_error(), None);
         assert!(settings.bind_address().ip().is_unspecified());
+    }
+
+    #[test]
+    fn a_token_that_cannot_be_read_is_not_in_the_error() {
+        let read = |json: &str| serde_json::from_str::<McpSettings>(json);
+        assert!(read(r#"{ "auth_token": "abc" }"#).unwrap().auth_token == "abc");
+        assert!(read("{}").unwrap().auth_token.is_empty());
+        let error = read(r#"{ "auth_token": 123456 }"#).unwrap_err().to_string();
+        assert!(!error.contains("123456"));
     }
 
     #[test]
