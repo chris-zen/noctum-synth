@@ -876,13 +876,19 @@ impl NoctumTools {
         };
         let velocity = f32::from(args.velocity.unwrap_or(100).clamp(1, 127)) / 127.0;
         let duration = args.duration_ms.unwrap_or(DEFAULT_NOTE_MS).min(MAX_NOTE_MS);
+        let mut held = HeldNotes {
+            bridge: &self.bridge,
+            notes: Vec::with_capacity(notes.len()),
+        };
         for &note in &notes {
+            held.notes.push(note);
             if let Err(error) = self.ask(McpOp::NoteOn { note, velocity }).await {
                 return Ok(error_result(error));
             }
         }
         tokio::time::sleep(Duration::from_millis(duration)).await;
         for &note in &notes {
+            held.notes.retain(|&other| other != note);
             if let Err(error) = self.ask(McpOp::NoteOff { note }).await {
                 return Ok(error_result(error));
             }
@@ -1106,6 +1112,21 @@ impl ServerHandler for NoctumTools {
         let mut result = GetPromptResult::new(vec![PromptMessage::new_text(Role::User, text)]);
         result.description = Some(prompt.description.to_owned());
         Ok(result.into())
+    }
+}
+
+/// Notes that `play_note` started. Those left when it ends are released: it may
+/// fail, and a server that stops ends it at any point.
+struct HeldNotes<'a> {
+    bridge: &'a McpBridge,
+    notes: Vec<u8>,
+}
+
+impl Drop for HeldNotes<'_> {
+    fn drop(&mut self) {
+        for note in self.notes.drain(..) {
+            self.bridge.post(AppOp::Instrument(McpOp::NoteOff { note }));
+        }
     }
 }
 

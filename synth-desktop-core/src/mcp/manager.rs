@@ -136,18 +136,31 @@ impl<Op, Reply> Clone for McpBridge<Op, Reply> {
 }
 
 impl<Op, Reply> McpBridge<Op, Reply> {
-    /// Queues `op` for the UI thread and waits for its reply.
+    /// Queues `op` for the UI thread and waits for its reply. If the caller stops
+    /// waiting, the operation is still done.
     pub async fn call(&self, op: Op) -> Result<Reply, String> {
-        let (reply, receiver) = oneshot::channel();
-        self.sender
-            .send(McpRequest { op, reply })
-            .map_err(|_| "The synth app is shutting down".to_owned())?;
-        self.ctx.request_repaint();
+        let receiver = self
+            .queue(op)
+            .ok_or_else(|| "The synth app is shutting down".to_owned())?;
         match tokio::time::timeout(UI_TIMEOUT, receiver).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err("The synth app dropped the request".into()),
             Err(_) => Err("The synth app UI did not respond; is the window open?".into()),
         }
+    }
+
+    /// Queues `op` where nobody can wait for a reply. It outlives the server that
+    /// asks, but not the app.
+    pub fn post(&self, op: Op) {
+        let _ = self.queue(op);
+    }
+
+    /// `None` if the UI thread is gone.
+    fn queue(&self, op: Op) -> Option<oneshot::Receiver<Result<Reply, String>>> {
+        let (reply, receiver) = oneshot::channel();
+        self.sender.send(McpRequest { op, reply }).ok()?;
+        self.ctx.request_repaint();
+        Some(receiver)
     }
 }
 

@@ -331,15 +331,7 @@ fn a_call_that_waits_ends_when_the_app_closes() {
     let noctum = Noctum::open(dir.path());
     let port = noctum.port;
     let (body, took) = scope(|threads| {
-        let client = threads.spawn(move || {
-            let client = Client::connect(port);
-            let session = format!("Mcp-Session-Id: {}", client.session);
-            let call = json!({
-                "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                "params": { "name": "get_patch", "arguments": {} }
-            });
-            raw_post(port, &[&session], &call).1
-        });
+        let client = threads.spawn(move || Client::connect(port).send("get_patch", json!({})));
         // Long enough for the call to arrive. No frame is drawn, so it waits.
         sleep(Duration::from_millis(500));
         assert!(!client.is_finished());
@@ -428,7 +420,7 @@ pub struct Client {
 }
 
 impl Client {
-    fn connect(port: u16) -> Self {
+    pub fn connect(port: u16) -> Self {
         let (headers, greeting) = post(port, None, &greeting());
         let session = header(&headers, "mcp-session-id").expect("session id");
         let ready = json!({ "jsonrpc": "2.0", "method": "notifications/initialized" });
@@ -440,6 +432,16 @@ impl Client {
             greeting,
             next_id: AtomicU32::new(2),
         }
+    }
+
+    /// Calls a tool whose answer may not come, and returns what did.
+    pub fn send(&self, tool: &str, arguments: Value) -> String {
+        let session = format!("Mcp-Session-Id: {}", self.session);
+        let call = json!({
+            "jsonrpc": "2.0", "id": 0, "method": "tools/call",
+            "params": { "name": tool, "arguments": arguments }
+        });
+        raw_post(self.port, &[&session], &call).1
     }
 
     /// The whole answer, an error included.
@@ -648,7 +650,7 @@ pub fn folder_with(extra: Value) -> TempDir {
     dir
 }
 
-fn free_port() -> u16 {
+pub fn free_port() -> u16 {
     let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
     listener.local_addr().unwrap().port()
 }
