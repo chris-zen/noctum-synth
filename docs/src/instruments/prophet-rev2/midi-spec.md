@@ -119,6 +119,19 @@ Normal/Stack/Split topology directly, as do Micro 4 and Micro 6; Micro 1
 preserves the same program but uses its one render pipeline for the selected
 layer and reports degraded status for Stack/Split.
 
+#### Program Change on the desktop
+
+The desktop app loads from the factory banks of its library, on every input with
+**Patches** on. It has no user banks, so Bank Select 0 to 3 and 4 to 7 both choose
+`Factory/Prophet-Rev2/Bank 1` to `Bank 4`. Each input starts at bank 0.
+
+- An empty slot changes nothing and is reported in the patch bar.
+- Of several Program Changes that arrive together, the last one is loaded.
+- Reading the patch takes a few milliseconds. Send the message a little before the notes and
+  controllers that need the new program: a parameter change that arrives before
+  the program has loaded is replaced by it.
+- Nothing is sent to the MIDI output, apart from what an input forwards.
+
 ## Performance Messages
 
 Standard channel voice messages are supported:
@@ -145,11 +158,10 @@ does not.
 - CC and NRPN edits change the layer of their channel. NRPNs with a Layer B
   number keep their layer.
 - All Notes Off ends the notes of its channel's layer only.
-
-The engine can load a program into one layer, as a Prophet Rev2 does for a Program
-Change in Multi Mode: layer A of the program goes to the channel's layer. The Mini does so,
-with a Bank Select of its own on each channel; the desktop app does not answer the message
-yet.
+- A Program Change loads layer A of the program into the layer of its channel, as
+  on a Prophet Rev2. The other layer and the keyboard mode stay. Each channel has
+  its own bank. The desktop app and the Mini do this; see [Program Change on the
+  desktop](#program-change-on-the-desktop).
 
 ## Special CC Handlers
 
@@ -158,6 +170,7 @@ before any parameter decoding:
 
 | CC | Function |
 |---|---|
+| 0, 32 | Bank Select for the next Program Change |
 | 1  | Mod Wheel (0–127 → 0%–100%) |
 | 64 | Sustain Pedal (64–127 = on, 0–63 = off) |
 | 120, 123 | All Notes Off |

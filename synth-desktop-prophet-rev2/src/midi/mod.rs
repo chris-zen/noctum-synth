@@ -5,7 +5,9 @@
 //! port (NRPN, CC, SysEx and clock decoding into engine control messages) and
 //! the outbound state for the Rev2 (NRPN encoding and the cached patch).
 
-use std::collections::HashMap;
+mod program_change;
+
+use std::{collections::HashMap, sync::mpsc::Sender};
 use wmidi::MidiMessage;
 
 use synth_core::{
@@ -27,14 +29,18 @@ use synth_prophet::{
     program::ProgramData,
     prophet_08::midi as p08,
     rev2::{
-        AmpParam, ControlMessage, LayerId, LayerMode, LayerParam, LayerSequence, LayerTarget,
-        ModDestination, ModRoute, ModSource, ModulationParam, ParamId, Patch, Program,
+        AmpParam, ControlMessage, LayerId, LayerMode, LayerParam, LayerPatch, LayerSequence,
+        LayerTarget, ModDestination, ModRoute, ModSource, ModulationParam, ParamId, Patch, Program,
         ProgramSequences, SequenceUpdate, SequencerType, StoredProgram, midi as rev2,
         sequencer::convert::{pattern_of, replace_sequence, rev2_sequence, write_pattern},
     },
 };
 
-use crate::{engine::SynthEngineControl, patch_store};
+use crate::{
+    engine::SynthEngineControl,
+    midi::program_change::{ProgramInput, chooses_program, start_loader},
+    patch_store,
+};
 
 /// The Rev2's side of the MIDI output: how values are encoded and what the
 /// device was last told.
@@ -353,9 +359,31 @@ impl MidiOutputHandle {
     pub fn cache_program(&self, program: &Program, sequences: ProgramSequences) {
         let mut state = self.port.lock();
         sync_encoder_from_patch(&mut state, program);
+        // The values sent before are not the device's any more.
+        state.ext.last_nrpn_values.clear();
         state.ext.sequences = device_sequences(&sequences);
         state.ext.desired_program = Some(program.clone());
         state.ext.selected_layer = LayerId::A;
+    }
+
+    /// Records that the device already has layer A of `program` in `layer`.
+    pub fn cache_layer_program(&self, layer: LayerId, program: &Program) {
+        let mut state = self.port.lock();
+        let Some(cached) = state.ext.desired_program.as_mut() else {
+            return;
+        };
+        cached.layer_mut(layer).clone_from(&program.layer_a);
+        cached
+            .patterns
+            .layer_mut(layer)
+            .clone_from(&program.patterns.layer_a);
+        sync_encoder_layer(&mut state, layer, &program.layer_a);
+        state.ext.last_nrpn_values.clear();
+        *state.ext.sequences.layer_mut(layer) =
+            device_sequence(&program.to_stored().0.sequences.layer_a);
+        if layer == state.ext.selected_layer {
+            state.master_bpm = program.layer_a.bpm.clamp(30.0, 250.0);
+        }
     }
 
     pub fn cache_edit_layer(&self, layer: LayerId) {
@@ -443,12 +471,14 @@ pub struct MidiInputManager {
     ports: MidiInputPorts,
     control: SynthEngineControl,
     output: MidiOutputHandle,
+    program_loader: Sender<rev2::ProgramChange>,
 }
 
 impl MidiInputManager {
     pub fn new(control: SynthEngineControl, output: MidiOutputHandle) -> Self {
         Self {
             ports: MidiInputPorts::new(),
+            program_loader: start_loader(control.clone()),
             control,
             output,
         }
@@ -460,12 +490,8 @@ impl MidiInputManager {
         clock_source: Option<&str>,
         clock_mode: MidiClockMode,
     ) {
-        let (control, output) = (self.control.clone(), self.output.clone());
-        let channel_changed = self
-            .ports
-            .sync(entries, clock_source, clock_mode, |context| {
-                input_handler(context, control.clone(), output.clone())
-            });
+        let connect = self.connector();
+        let channel_changed = self.ports.sync(entries, clock_source, clock_mode, connect);
         if channel_changed {
             // Notes held on the old channel would never see their note off.
             self.control.all_notes_off();
@@ -473,9 +499,23 @@ impl MidiInputManager {
     }
 
     pub fn tick(&mut self) {
+        let connect = self.connector();
+        self.ports.tick(connect);
+    }
+
+    /// Makes the handler of a port that connects.
+    fn connector(&self) -> impl Fn(InputContext) -> InputHandler + use<> {
         let (control, output) = (self.control.clone(), self.output.clone());
-        self.ports
-            .tick(|context| input_handler(context, control.clone(), output.clone()));
+        let loader = self.program_loader.clone();
+        move |context| {
+            let programs = ProgramInput::new(loader.clone());
+            Box::new(input_handler(
+                context,
+                control.clone(),
+                output.clone(),
+                programs,
+            ))
+        }
     }
 
     pub fn connection_state(&self, port: &str) -> PortConnectionState {
@@ -487,11 +527,14 @@ impl MidiInputManager {
     }
 }
 
+type InputHandler = Box<dyn FnMut(u64, &[u8]) + Send>;
+
 /// The closure that runs on a port's callback thread for every raw message.
 fn input_handler(
     context: InputContext,
     control: SynthEngineControl,
     output: MidiOutputHandle,
+    mut programs: ProgramInput,
 ) -> impl FnMut(u64, &[u8]) + Send + 'static {
     let mut decoder = rev2::ControllerDecoder::default();
     move |timestamp, message| {
@@ -502,6 +545,7 @@ fn input_handler(
             &context.port,
             &control,
             &mut decoder,
+            &mut programs,
             &output,
             &context.clock_mode,
         );
@@ -516,6 +560,7 @@ fn handle_message(
     input_port: &str,
     control: &SynthEngineControl,
     decoder: &mut rev2::ControllerDecoder,
+    programs: &mut ProgramInput,
     output: &MidiOutputHandle,
     clock_mode: &SharedMidiClockMode,
 ) {
@@ -558,15 +603,20 @@ fn handle_message(
         return;
     }
 
-    if !flags.control() {
-        return;
-    }
     // Multi Mode says itself which channels play, on every input.
-    let heard = match control.multi_mode() {
+    let multi_mode = control.multi_mode();
+    let heard = match multi_mode {
         Some(_) => layer_of(message, control).is_some(),
         None => flags.accepts_channel(message),
     };
-    if heard {
+    if !heard {
+        return;
+    }
+    if chooses_program(message) {
+        if flags.patches() {
+            programs.receive(message, multi_mode);
+        }
+    } else if flags.control() {
         handle_midi_control(message, control, decoder);
     }
 }
@@ -747,15 +797,19 @@ fn send_selected_layer(state: &mut OutputState) {
 }
 
 fn sync_encoder_from_patch(state: &mut OutputState, patch: &Patch) {
-    let channel = state.channel();
     for layer in [LayerId::A, LayerId::B] {
-        patch.layer(layer).for_each_param(|param, value| {
-            let _ = state
-                .ext
-                .encoder
-                .param_for_layer(channel, layer, param, value, |_| {});
-        });
+        sync_encoder_layer(state, layer, patch.layer(layer));
     }
+}
+
+fn sync_encoder_layer(state: &mut OutputState, layer: LayerId, patch: &LayerPatch) {
+    let channel = state.channel();
+    patch.for_each_param(|param, value| {
+        let _ = state
+            .ext
+            .encoder
+            .param_for_layer(channel, layer, param, value, |_| {});
+    });
 }
 
 fn send_output_clock_mode(state: &mut OutputState) -> bool {
@@ -1013,7 +1067,7 @@ fn send_changed_nrpn_messages(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
+    use std::sync::{Arc, mpsc::channel};
 
     use synth_core::sequencer::{NoteStep, PatternEdit};
 
@@ -1326,6 +1380,7 @@ mod tests {
                 "clock source",
                 &bridge.control,
                 &mut decoder,
+                &mut ProgramInput::new(channel().0),
                 &output,
                 &shared_clock_mode(mode),
             );
@@ -1356,6 +1411,7 @@ mod tests {
                 "Arturia MiniLab mkII",
                 &bridge.control,
                 &mut decoder,
+                &mut ProgramInput::new(channel().0),
                 &output,
                 &shared_clock_mode(MidiClockMode::Off),
             );
@@ -1398,6 +1454,7 @@ mod tests {
             "loopback",
             &bridge.control,
             &mut decoder,
+            &mut ProgramInput::new(channel().0),
             &output,
             &shared_clock_mode(MidiClockMode::Off),
         );
@@ -1662,6 +1719,7 @@ mod tests {
             "test input",
             &bridge.control,
             &mut decoder,
+            &mut ProgramInput::new(channel().0),
             &MidiOutputHandle::default(),
             &shared_clock_mode(MidiClockMode::Off),
         );
@@ -1687,6 +1745,7 @@ mod tests {
             "test input",
             &bridge.control,
             &mut decoder,
+            &mut ProgramInput::new(channel().0),
             &MidiOutputHandle::default(),
             &clock,
         );
@@ -1706,6 +1765,7 @@ mod tests {
             "test input",
             &bridge.control,
             &mut decoder,
+            &mut ProgramInput::new(channel().0),
             &MidiOutputHandle::default(),
             &clock,
         );
@@ -1736,6 +1796,7 @@ mod tests {
             "test input",
             &bridge.control,
             &mut decoder,
+            &mut ProgramInput::new(channel().0),
             &MidiOutputHandle::default(),
             &shared_clock_mode(MidiClockMode::Off),
         );
@@ -1763,6 +1824,7 @@ mod tests {
             "test input",
             &bridge.control,
             &mut decoder,
+            &mut ProgramInput::new(channel().0),
             &MidiOutputHandle::default(),
             &shared_clock_mode(MidiClockMode::Off),
         );
@@ -1804,6 +1866,7 @@ mod tests {
             "test input",
             &bridge.control,
             &mut decoder,
+            &mut ProgramInput::new(channel().0),
             &output,
             &shared_clock_mode(MidiClockMode::Off),
         );
@@ -1836,6 +1899,7 @@ mod tests {
                 "test input",
                 &bridge.control,
                 &mut decoder,
+                &mut ProgramInput::new(channel().0),
                 &MidiOutputHandle::default(),
                 &shared_clock_mode(MidiClockMode::Off),
             );

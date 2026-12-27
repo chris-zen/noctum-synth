@@ -167,6 +167,12 @@ impl Renderer {
                     self.engine_audio.feedback.return_patterns(used);
                 }
             }
+            AudioCommand::LayerProgram(layer, patch, patterns) => {
+                self.engine.change_layer_program(layer, &patch, patterns);
+                while let Some(used) = self.engine.take_used_patterns() {
+                    self.engine_audio.feedback.return_patterns(used);
+                }
+            }
             AudioCommand::Control(message) => match GlobalParam::from_message(&message) {
                 Some(GlobalParam::FilterOversampling(oversampling)) => {
                     pending_oversampling = Some(oversampling);
@@ -347,12 +353,19 @@ mod tests {
     use rtrb::RingBuffer;
 
     use synth_core::dsp::{FilterOversampling, FilterType};
-    use synth_desktop_core::audio::{AudioBuffers, MAX_AUDIO_BUF, RenderSetup};
-    use synth_prophet::rev2::stress::{Torture, TortureMode};
+    use synth_desktop_core::{
+        audio::{AudioBuffers, MAX_AUDIO_BUF, RenderSetup},
+        library::LibraryPath,
+    };
+    use synth_prophet::rev2::{
+        LayerId, Program,
+        midi::ProgramTarget,
+        stress::{Torture, TortureMode},
+    };
 
     use crate::{
         audio_render::{EngineOptions, Renderer},
-        engine::create_synth_engine_bridge,
+        engine::{MidiProgram, create_synth_engine_bridge},
         render_threads::RenderThreads,
     };
 
@@ -436,6 +449,31 @@ mod tests {
         for threads in 2..=4 {
             assert!(play(threads) == serial, "{threads} threads");
         }
+    }
+
+    #[test]
+    fn a_layer_program_returns_its_patterns_and_leaves_the_other_layer() {
+        let (audio, bridge) = create_synth_engine_bridge(16);
+        let mut renderer = Renderer::new(audio, &setup(), &options()).unwrap();
+        let mut output = [0.0_f32; 96];
+        let mut start = Program::default();
+        start.layer_a.filter.resonance = 0.3;
+        bridge.control.load_program_unsent(&start);
+        render(&mut renderer, &mut output, 2, (0, 1), None);
+
+        let mut program = Program::default();
+        program.layer_a.filter.resonance = 0.9;
+        bridge.control.load_midi_program(MidiProgram {
+            target: ProgramTarget::Layer(LayerId::B),
+            path: LibraryPath::root(),
+            program,
+        });
+        render(&mut renderer, &mut output, 2, (0, 1), None);
+
+        let patch = renderer.engine.patch();
+        assert_eq!(patch.layer_a.filter.resonance, 0.3);
+        assert_eq!(patch.layer_b.filter.resonance, 0.9);
+        assert!(renderer.engine.take_used_patterns().is_none());
     }
 
     #[test]

@@ -18,15 +18,15 @@ use synth_core::{
 use synth_prophet::{
     program::ProgramData,
     rev2::{
-        ChordMemory, ControlMessage, GlobalParam, LayerId, LayerMode, LayerParam,
+        ChordMemory, ControlMessage, GlobalParam, LayerId, LayerMode, LayerParam, LayerPatch,
         LayerPlaybackStatus, LayerTarget, ModDestination, ModMatrixSlot, ModRoute, ModSource,
         ModulationParam, MultiMode, ParamId, Patch, Program, ProgramPatterns, RecordedKey,
         ReverbAlgorithm, SequenceUpdate, SourceEngineKind, StoredProgram, TransportCommand,
-        is_layer_setup,
+        is_layer_setup, midi::ProgramTarget,
     },
 };
 
-use synth_desktop_core::audio::AudioBlock;
+use synth_desktop_core::{audio::AudioBlock, library::LibraryPath};
 
 use crate::midi::MidiOutputHandle;
 
@@ -63,6 +63,17 @@ pub enum MidiUiUpdate {
     SplitPoint(u8),
     EditLayer(LayerId),
     Program(Box<Program>),
+    ProgramChange(Box<MidiProgram>),
+    /// Why a Program Change loaded nothing.
+    ProgramChangeFailed(String),
+}
+
+/// A patch of the library that a MIDI Program Change loads.
+#[derive(Debug, Clone)]
+pub struct MidiProgram {
+    pub target: ProgramTarget,
+    pub path: LibraryPath,
+    pub program: Program,
 }
 
 /// Snapshot of audio-thread timing metrics, reported roughly once per second.
@@ -265,6 +276,9 @@ pub enum AudioCommand {
     /// The audio thread sends the patterns back with
     /// [`SynthEngineFeedback::return_patterns`], as it must not free them.
     Program(Patch, Box<ProgramPatterns>),
+    /// Layer A of a program, for one layer. Its patterns are layer A's, and all
+    /// of them come back as with [`Self::Program`].
+    LayerProgram(LayerId, LayerPatch, Box<ProgramPatterns>),
 }
 
 type ControlProducer = rtrb::Producer<AudioCommand>;
@@ -812,6 +826,38 @@ impl SynthEngineControl {
         self.send_midi_ui(MidiUiUpdate::Program(Box::new(program)));
     }
 
+    /// Loads what a MIDI Program Change chose, without echoing it to MIDI output.
+    pub fn load_midi_program(&self, loaded: MidiProgram) {
+        let program = &loaded.program;
+        match loaded.target {
+            ProgramTarget::Whole => {
+                self.edit_layer.store(0, Ordering::Relaxed);
+                self.midi_output.set_master_bpm(program.layer_a.bpm);
+                self.midi_output
+                    .cache_program(program, program.to_stored().0.sequences);
+                self.send_program(program.clone());
+            }
+            ProgramTarget::Layer(layer) => {
+                self.midi_output.cache_layer_program(layer, program);
+                let mut patterns = program.patterns.clone();
+                // The audio thread must neither free memory nor allocate it.
+                patterns.layer_b.clear();
+                patterns.reserve();
+                self.send_loaded(AudioCommand::LayerProgram(
+                    layer,
+                    program.layer_a.clone(),
+                    Box::new(patterns),
+                ));
+            }
+        }
+        self.send_midi_ui(MidiUiUpdate::ProgramChange(Box::new(loaded)));
+    }
+
+    pub fn report_midi_program_error(&self, error: String) {
+        eprintln!("{error}");
+        self.send_midi_ui(MidiUiUpdate::ProgramChangeFailed(error));
+    }
+
     pub fn mute_all_layers(&self) {
         self.set_output_muted(true);
     }
@@ -869,7 +915,12 @@ impl SynthEngineControl {
         } = program;
         // The audio thread must not allocate memory for an edit.
         patterns.reserve();
-        let mut pending = AudioCommand::Program(patch, Box::new(patterns));
+        self.send_loaded(AudioCommand::Program(patch, Box::new(patterns)));
+    }
+
+    /// Sends a program, waiting for room in the queue.
+    fn send_loaded(&self, command: AudioCommand) {
+        let mut pending = command;
         loop {
             let result = {
                 let mut sender = self.sender.lock();
@@ -893,6 +944,8 @@ impl SynthEngineControl {
                 | MidiUiUpdate::EditLayer(_)
                 | MidiUiUpdate::Patterns { .. }
                 | MidiUiUpdate::Program(_)
+                | MidiUiUpdate::ProgramChange(_)
+                | MidiUiUpdate::ProgramChangeFailed(_)
         );
         let mut pending = update;
         loop {

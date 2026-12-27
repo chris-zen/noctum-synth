@@ -19,7 +19,7 @@ const FACTORY_BANK_MAX: u8 = 6;
 const FACTORY_PROGRAM_MIN: u8 = 1;
 const FACTORY_PROGRAM_MAX: u8 = 128;
 /// Banks F1 to F4 are the Rev2's; F5 and F6 are the Prophet '08's two.
-const REV2_FACTORY_BANKS: u8 = 4;
+pub(crate) const REV2_FACTORY_BANKS: u8 = 4;
 const REV2_FACTORY_FOLDER: &str = "Factory/Prophet-Rev2";
 const P08_FACTORY_FOLDER: &str = "Factory/Prophet-08";
 /// Where received programs without a factory slot go.
@@ -35,7 +35,7 @@ pub struct PatchManager {
     /// The list the loaded patch was picked from, for stepping to the next.
     browse_list: Vec<LibraryPath>,
     config_dir: PathBuf,
-    /// Why the last patch chosen in the app did not load.
+    /// Why the last patch chosen in the app or by MIDI did not load.
     pub load_error: Option<String>,
 }
 
@@ -79,7 +79,9 @@ impl PatchManager {
         // Autosaves from before folders name a patch without its path.
         let found = self.snapshot.resolve(loaded_name).ok();
         self.loaded_name = found.map(LibraryPath::to_string).unwrap_or_default();
-        self.baseline = baseline.filter(|_| !self.loaded_name.is_empty());
+        // A mix of two patches has no name, but was modified.
+        let known = !self.loaded_name.is_empty() || loaded_name.is_empty();
+        self.baseline = baseline.filter(|_| known);
     }
 
     /// Puts back the preset name that went with a program from the history. The
@@ -98,6 +100,15 @@ impl PatchManager {
         self.loaded_name = path.to_string();
         self.load_error = None;
         self.baseline = (!path.is_empty()).then(|| patch.clone());
+    }
+
+    /// Notes that a layer of `before` was replaced by one of another patch. The
+    /// mix is an unsaved program, so that Save asks for a name, and counts as
+    /// modified.
+    pub fn set_mixed(&mut self, before: Program) {
+        self.loaded_name.clear();
+        self.load_error = None;
+        self.baseline.get_or_insert(before);
     }
 
     pub fn loaded_path(&self) -> Option<LibraryPath> {
@@ -120,11 +131,9 @@ impl PatchManager {
     }
 
     pub fn is_program_modified(&self, current: &Program) -> bool {
-        !self.loaded_name.is_empty()
-            && self
-                .baseline
-                .as_ref()
-                .is_some_and(|baseline| !patches_equal(baseline, current))
+        self.baseline
+            .as_ref()
+            .is_some_and(|baseline| !patches_equal(baseline, current))
     }
 
     /// The patch of that path, however its case is written.
@@ -408,16 +417,41 @@ fn sanitize_filename(name: &str) -> String {
 }
 
 pub(crate) fn load_factory_slot(bank: u8, program: u8) -> Option<Program> {
-    load_factory_slot_from_dir(&app_dir()?, bank, program)
+    let (_, patch) = read_factory_slot(bank, program).ok()?;
+    Some(patch)
+}
+
+/// The patch in a factory slot and its path, or why there is none. `bank` and
+/// `program` count from 1.
+pub(crate) fn read_factory_slot(bank: u8, program: u8) -> Result<(LibraryPath, Program), String> {
+    let config_dir = app_dir().ok_or("there is no folder for the library")?;
+    read_factory_slot_from_dir(&config_dir, bank, program)
 }
 
 /// Reads the folder alone, so the MIDI thread needs no scan of the library.
-fn load_factory_slot_from_dir(config_dir: &Path, bank: u8, program: u8) -> Option<Program> {
-    let slug = factory_slot_slug(bank, program)?;
-    let prefix = format!("{slug}-");
+fn read_factory_slot_from_dir(
+    config_dir: &Path,
+    bank: u8,
+    program: u8,
+) -> Result<(LibraryPath, Program), String> {
+    let slug = factory_slot_slug(bank, program)
+        .ok_or_else(|| format!("there is no factory bank {bank} program {program}"))?;
+    let path = find_factory_slot(config_dir, bank, &slug)
+        .ok_or_else(|| format!("the library has no patch {slug}"))?;
     let library = LibraryStore::open(config_dir, PATCH_EXTENSION);
-    let folder = library.file_path(ItemKind::Folder, &factory_folder(bank)?);
-    let path = std::fs::read_dir(folder)
+    let patch = library
+        .read(&path)
+        .map_err(|error| error.to_string())
+        .and_then(|contents| parse_patch(&contents))
+        .map_err(|reason| format!("patch {path} could not be read: {reason}"))?;
+    Ok((path, patch))
+}
+
+fn find_factory_slot(config_dir: &Path, bank: u8, slug: &str) -> Option<LibraryPath> {
+    let prefix = format!("{slug}-");
+    let folder = factory_folder(bank)?;
+    let library = LibraryStore::open(config_dir, PATCH_EXTENSION);
+    std::fs::read_dir(library.file_path(ItemKind::Folder, &folder))
         .ok()?
         .flatten()
         .find_map(|entry| {
@@ -425,9 +459,8 @@ fn load_factory_slot_from_dir(config_dir: &Path, bank: u8, program: u8) -> Optio
             let stem = path.file_stem()?.to_str()?;
             (path.extension().and_then(|ext| ext.to_str()) == Some(PATCH_EXTENSION)
                 && (stem == slug || stem.starts_with(&prefix)))
-            .then_some(path)
-        })?;
-    parse_patch(&std::fs::read_to_string(path).ok()?).ok()
+            .then(|| folder.join(stem).ok())?
+        })
 }
 
 fn patch_json(patch: &Program) -> Result<String, LibraryError> {
@@ -458,8 +491,8 @@ mod tests {
     use synth_prophet::rev2::{LayerMode, Patch, Program};
 
     use crate::patch_store::{
-        PatchManager, factory_name_bank, factory_patch_path, load_factory_slot_from_dir,
-        patch_filename, patches_equal,
+        PatchManager, factory_name_bank, factory_patch_path, patch_filename, patches_equal,
+        read_factory_slot_from_dir,
     };
 
     #[test]
@@ -630,10 +663,10 @@ mod tests {
         });
         let slot = factory_patch_path(1, 1, "Init").unwrap();
         manager.import(&slot, &patch).unwrap();
-        assert_eq!(
-            load_factory_slot_from_dir(root.path(), 1, 1).unwrap().mode,
-            LayerMode::Stack
-        );
+        let (found, stored) = read_factory_slot_from_dir(root.path(), 1, 1).unwrap();
+        assert_eq!(found, slot);
+        assert_eq!(stored.mode, LayerMode::Stack);
+        assert!(read_factory_slot_from_dir(root.path(), 1, 2).is_err());
         assert_eq!(patch_filename(""), "Patch");
         assert_eq!(factory_name_bank("F6-128"), Some(6));
         assert_eq!(factory_name_bank("F7-001-x"), None);
