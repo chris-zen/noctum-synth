@@ -7,7 +7,7 @@ use crate::{
         exciter::{Excitation, REFERENCE_SAMPLE_RATE},
         resonator::{ring_factor, rotation},
     },
-    math::{F32, PI, TAU},
+    math::{F32, PI, PowerBase, TAU},
 };
 
 /// Enough for the partials of a low string to reach 1.3 kHz.
@@ -101,6 +101,9 @@ pub struct ModalResonator {
     settings: Option<ModalSettings>,
     /// Samples until the input gains reach those of the settings.
     ramp_remaining: u32,
+    /// The settings that the modes' [`Shape`]s are for.
+    shaped_for: Option<ShapeSettings>,
+    shapes: [Shape; MODES],
     modes: [Mode; MODES],
 }
 
@@ -111,6 +114,8 @@ impl ModalResonator {
             sample_rate,
             settings: None,
             ramp_remaining: 0,
+            shaped_for: None,
+            shapes: [Shape::default(); MODES],
             modes: [Mode::default(); MODES],
         }
     }
@@ -125,12 +130,7 @@ impl ModalResonator {
         }
         let ramp_samples = self.settings.map_or(0, |_| ramp_samples);
         self.settings = Some(*settings);
-        let last = ModalObject::ALL.len() - 1;
-        let object = settings.object.clamp(0.0, last as f32);
-        let first = (object as usize).min(last - 1);
-        let blend = object - first as f32;
-        let lower = ModalObject::ALL[first].ratios();
-        let upper = ModalObject::ALL[first + 1].ratios();
+        self.shape(settings);
         let rate = REFERENCE_SAMPLE_RATE / self.sample_rate;
         let burst_loss = 1.0 / (settings.burst_seconds * self.sample_rate);
         // Radians per sample between the modes of a string.
@@ -144,13 +144,15 @@ impl ModalResonator {
                 &mut heard,
             );
         }
+        let highest = 0.45 * self.sample_rate;
+        let is_damped = settings.driven_ring_seconds != settings.ring_seconds;
 
-        for (index, mode) in self.modes.iter_mut().enumerate() {
-            let ratio = lower[index] * F32(upper[index] / lower[index]).powf(F32(blend)).as_f32();
-            let highest = 0.45 * self.sample_rate;
+        let shapes = self.shapes.iter().zip(heard);
+        for (mode, (shape, heard)) in self.modes.iter_mut().zip(shapes) {
+            let Shape { ratio, base, swing } = *shape;
             let is_audible = settings.frequency_hz * ratio < highest;
             let frequency = (settings.frequency_hz * ratio).min(highest);
-            let shortening = F32(ratio).powf(F32(settings.damping_slope)).0;
+            let shortening = base.powf(settings.damping_slope);
             let mut ring = settings.ring_seconds / shortening;
             if !is_audible {
                 // It takes nothing in, and a cut would click.
@@ -160,18 +162,19 @@ impl ModalResonator {
             let (sin, cos, _) = rotation(frequency, self.sample_rate);
             mode.cos = radius * cos;
             mode.sin = radius * sin;
+            if !is_audible {
+                mode.target = InputGains::default();
+                continue;
+            }
 
-            let swing = F32(PI * settings.strike_position * (index + 1) as f32)
-                .sin()
-                .as_f32()
-                .abs();
-            let gain = if is_audible {
-                heard[index] * (MIN_STRIKE + swing) / F32(ratio).powf(F32(settings.gain_slope)).0
+            let gain = heard * (MIN_STRIKE + swing) / base.powf(settings.gain_slope);
+            let driven_radius = if is_damped {
+                let driven_ring = settings.driven_ring_seconds / shortening;
+                ring_factor(1.0 / self.sample_rate, driven_ring)
             } else {
-                0.0
+                radius
             };
-            let driven_ring = settings.driven_ring_seconds / shortening;
-            let loss = 1.0 - ring_factor(1.0 / self.sample_rate, driven_ring);
+            let loss = 1.0 - driven_radius;
             noise_power += gain * gain;
             // The partials of a saw fall like this.
             tonal_power += (gain / ratio) * (gain / ratio);
@@ -212,6 +215,41 @@ impl ModalResonator {
         self.ramp_remaining = ramp_samples;
     }
 
+    /// Computes what of the modes stays the same while the object and the place
+    /// of the strike do.
+    #[control_rate]
+    fn shape(&mut self, settings: &ModalSettings) {
+        let ShapeSettings {
+            object,
+            strike_position,
+        } = ShapeSettings::of(settings);
+        let before = self.shaped_for.replace(ShapeSettings {
+            object,
+            strike_position,
+        });
+        if before.is_none_or(|before| before.object != object) {
+            let last = ModalObject::ALL.len() - 1;
+            let position = object.clamp(0.0, last as f32);
+            let first = (position as usize).min(last - 1);
+            let blend = position - first as f32;
+            let lower = ModalObject::ALL[first].ratios();
+            let upper = ModalObject::ALL[first + 1].ratios();
+            for (shape, (lower, upper)) in self.shapes.iter_mut().zip(lower.iter().zip(upper)) {
+                let ratio = lower * F32(upper / lower).powf(F32(blend)).as_f32();
+                shape.ratio = ratio;
+                shape.base = PowerBase::new(ratio);
+            }
+        }
+        if before.is_none_or(|before| before.strike_position != strike_position) {
+            for (index, shape) in self.shapes.iter_mut().enumerate() {
+                shape.swing = F32(PI * strike_position * (index + 1) as f32)
+                    .sin()
+                    .as_f32()
+                    .abs();
+            }
+        }
+    }
+
     pub fn clear(&mut self) {
         for mode in &mut self.modes {
             mode.real = 0.0;
@@ -219,51 +257,83 @@ impl ModalResonator {
         }
     }
 
-    #[audio_rate]
-    fn ramp_gains(&mut self) {
-        let is_last = self.ramp_remaining == 0;
-        for mode in &mut self.modes {
-            let Mode {
-                gains,
-                gain_step: step,
-                target,
-                ..
-            } = mode;
-            if is_last {
-                *gains = *target;
-            } else {
-                gains.tonal_burst += step.tonal_burst;
-                gains.tonal_held += step.tonal_held;
-                gains.noise_burst += step.noise_burst;
-                gains.noise_held += step.noise_held;
-            }
-        }
+    /// Renders one sample.
+    pub fn next(&mut self, excitation: Excitation) -> f32 {
+        let mut output = [0.0];
+        self.render(&[excitation], &mut output);
+        output[0]
     }
 
+    /// Renders a sample for each of `excitation` into `output`, two modes at a time:
+    /// what those are made of stays in registers, and one computes while the other
+    /// waits for a result.
     // Out of line, or a caller that cannot be marked for fast memory, as a
     // closure, takes it along to slow memory.
     #[inline(never)]
     #[audio_rate]
-    pub fn next(&mut self, excitation: Excitation) -> f32 {
-        if self.ramp_remaining > 0 {
-            self.ramp_remaining -= 1;
-            self.ramp_gains();
+    pub fn render(&mut self, excitation: &[Excitation], output: &mut [f32]) {
+        let samples = excitation.len().min(output.len());
+        let (excitation, output) = (&excitation[..samples], &mut output[..samples]);
+        output.fill(0.0);
+        // The last sample of a ramp has the gains of the settings as they are, and
+        // so do those after it.
+        let steps = (self.ramp_remaining.saturating_sub(1) as usize).min(samples);
+        let (ramped, steady) = excitation.split_at(steps);
+        let (ramped_output, steady_output) = output.split_at_mut(steps);
+        let arrives = self.ramp_remaining > 0 && steps < samples;
+        self.ramp_remaining = self.ramp_remaining.saturating_sub(samples as u32);
+        const { assert!(MODES.is_multiple_of(2), "each mode is in a pair") };
+        let (pairs, _) = self.modes.as_chunks_mut::<2>();
+        for pair in pairs {
+            let [mut first, mut second] = *pair;
+            for (excitation, output) in ramped.iter().zip(ramped_output.iter_mut()) {
+                first.gains.advance(&first.gain_step);
+                second.gains.advance(&second.gain_step);
+                *output = *output + first.next(excitation) + second.next(excitation);
+            }
+            if arrives {
+                first.gains = first.target;
+                second.gains = second.target;
+            }
+            for (excitation, output) in steady.iter().zip(steady_output.iter_mut()) {
+                *output = *output + first.next(excitation) + second.next(excitation);
+            }
+            for (mode, now) in pair.iter_mut().zip([first, second]) {
+                mode.gains = now.gains;
+                mode.real = now.real;
+                mode.imaginary = now.imaginary;
+            }
         }
-        let Excitation { tonal, noise } = excitation;
-        let mut output = 0.0;
-        for mode in &mut self.modes {
-            let gains = mode.gains;
-            let input = gains.tonal_burst * tonal.burst
-                + gains.tonal_held * tonal.held
-                + gains.noise_burst * noise.burst
-                + gains.noise_held * noise.held;
-            let real = mode.cos * mode.real - mode.sin * mode.imaginary + input;
-            mode.imaginary = mode.sin * mode.real + mode.cos * mode.imaginary;
-            mode.real = real;
-            output += mode.imaginary;
+        for output in output {
+            *output *= OUTPUT_GAIN;
         }
-        OUTPUT_GAIN * output
     }
+}
+
+/// The settings that a [`Shape`] depends on.
+#[derive(Clone, Copy)]
+struct ShapeSettings {
+    object: f32,
+    strike_position: f32,
+}
+
+impl ShapeSettings {
+    const fn of(settings: &ModalSettings) -> Self {
+        Self {
+            object: settings.object,
+            strike_position: settings.strike_position,
+        }
+    }
+}
+
+/// What a mode is by the object and the place of the strike alone.
+#[derive(Clone, Copy, Default)]
+struct Shape {
+    /// Frequency over that of the first mode, and the same to take powers of.
+    ratio: f32,
+    base: PowerBase,
+    /// How far the mode moves where the object is struck.
+    swing: f32,
 }
 
 /// A point that turns at the mode's frequency and falls towards the centre.
@@ -279,13 +349,43 @@ struct Mode {
     imaginary: f32,
 }
 
+impl Mode {
+    #[inline(always)]
+    fn next(&mut self, excitation: &Excitation) -> f32 {
+        let input = self.gains.of(excitation);
+        let real = self.cos * self.real - self.sin * self.imaginary + input;
+        self.imaginary = self.sin * self.real + self.cos * self.imaginary;
+        self.real = real;
+        self.imaginary
+    }
+}
+
 /// How much of each part of the excitation enters a mode.
-#[derive(Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct InputGains {
     tonal_burst: f32,
     tonal_held: f32,
     noise_burst: f32,
     noise_held: f32,
+}
+
+impl InputGains {
+    #[inline(always)]
+    fn advance(&mut self, step: &Self) {
+        self.tonal_burst += step.tonal_burst;
+        self.tonal_held += step.tonal_held;
+        self.noise_burst += step.noise_burst;
+        self.noise_held += step.noise_held;
+    }
+
+    #[inline(always)]
+    fn of(&self, excitation: &Excitation) -> f32 {
+        let Excitation { tonal, noise } = excitation;
+        self.tonal_burst * tonal.burst
+            + self.tonal_held * tonal.held
+            + self.noise_burst * noise.burst
+            + self.noise_held * noise.held
+    }
 }
 
 /// How much of each mode a pickup at `position` hears, as far as it takes the
@@ -305,7 +405,14 @@ fn listen_at(position: f32, share: f32, heard: &mut [f32; MODES]) {
 
 #[cfg(test)]
 mod tests {
-    use crate::dsp::resonator::testing::{SAMPLE_RATES, cents_off, strike};
+    extern crate std;
+
+    use std::vec::Vec;
+
+    use crate::dsp::{
+        exciter::Drive,
+        resonator::testing::{SAMPLE_RATES, cents_off, strike},
+    };
 
     use super::*;
 
@@ -431,6 +538,63 @@ mod tests {
             modal.next(Excitation::default());
         }
         assert!(level(&modal) < 1e-5 * before);
+    }
+
+    #[test]
+    fn what_stays_the_same_is_kept_to_the_last_bit() {
+        let steps = [
+            (0.4, 0.28, 0.6),
+            (0.4, 0.28, 0.9),
+            (1.7, 0.28, 0.9),
+            (1.7, 0.1, 0.2),
+        ];
+        let mut kept = ModalResonator::new(48_000.0);
+        for (object, strike_position, damping_slope) in steps {
+            let settings = ModalSettings {
+                object,
+                strike_position,
+                damping_slope,
+                ..SETTINGS
+            };
+            kept.set(&settings, 0);
+            let mut fresh = ModalResonator::new(48_000.0);
+            fresh.set(&settings, 0);
+            for (kept, fresh) in kept.modes.iter().zip(&fresh.modes) {
+                assert_eq!(
+                    (kept.cos, kept.sin, kept.target),
+                    (fresh.cos, fresh.sin, fresh.target)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_run_is_the_samples_one_by_one_to_the_last_bit() {
+        for run in [2, 7, 32, 100] {
+            let mut resonators = [(); 2].map(|()| ModalResonator::new(48_000.0));
+            let [by_run, by_sample] = &mut resonators;
+            // Ramps that end within a run, at its end and after it.
+            for (step, ramp_samples) in [0, 32, 40, 5, 1].into_iter().enumerate() {
+                let settings = ModalSettings {
+                    object: 0.5 * step as f32,
+                    ..SETTINGS
+                };
+                by_run.set(&settings, ramp_samples);
+                by_sample.set(&settings, ramp_samples);
+                let drive = Drive {
+                    burst: 0.7,
+                    held: 0.2,
+                };
+                let excitation: Vec<Excitation> = (0..run)
+                    .map(|n| Excitation::noise(n as f32 / run as f32 - 0.3, drive))
+                    .collect();
+                let mut output = std::vec![0.0; run];
+                by_run.render(&excitation, &mut output);
+                for (excitation, output) in excitation.into_iter().zip(output) {
+                    assert_eq!(by_sample.next(excitation), output, "{run} {step}");
+                }
+            }
+        }
     }
 
     #[test]

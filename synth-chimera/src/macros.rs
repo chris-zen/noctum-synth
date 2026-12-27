@@ -15,6 +15,7 @@ use synth_core::{
     },
     math::F32,
 };
+use synth_placement::control_rate;
 
 use crate::{
     LOWEST_HZ,
@@ -380,6 +381,7 @@ impl Macros {
     }
 
     /// `resonator` is the engine that the mallet strikes.
+    #[control_rate]
     pub(crate) fn mallet(
         &self,
         frequency_hz: f32,
@@ -465,6 +467,7 @@ impl Macros {
     /// A blow is a burst of its own, as long as it touches. The resonator does not
     /// change how long that is.
     #[inline(never)]
+    #[control_rate]
     fn mallet_burst_seconds(&self, frequency_hz: f32) -> f32 {
         self.mallet(frequency_hz, ResonatorEngine::Modal)
             .contact_at(self.velocity)

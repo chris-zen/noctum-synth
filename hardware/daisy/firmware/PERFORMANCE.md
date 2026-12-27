@@ -70,6 +70,12 @@ make -C hardware/daisy bench-dsp-profile-micro-4 BENCH_CONTROL_DIVISOR=2
 [Chimera](../../../synth-chimera) engine, in cycles per sample, with its delay
 memory in SDRAM: with its delay and reverb off, then on, then with the settings
 of every engine turned up too; and each effect and each setting by itself.
+`NOCTUM_BENCH_ONLY=Saw,Modal,sdram+fx` (compile-time) runs only the cases that
+have all of those words: an exciter, a resonator, a place, `setting`, or `effect`
+and `none`, `delay`, `reverb` or `both`. Each case ends with a `hash` of all that it
+rendered: when it is the same before and after a change, so is the sound on the
+board, to the last bit. If one case differs, run it again before looking for the reason in the
+code: the SDRAM of the board that was measured flips a bit [now and then](#bit-errors-in-sdram).
 
 `micro-1` targets are also available. These commands run the ELF on the connected
 board using the configured runner. For direct Cargo use, from `hardware/daisy/`:
@@ -196,52 +202,111 @@ firmware README, and the Daisy hardware guide intact.
 
 ## Chimera firmware
 
-`make -C hardware/daisy self-test-chimera`, 2026-12-26, Daisy Seed 1.1. Whole
-block of the audio task: queue, engine with effects, copy to the codec and USB
-audio, with interrupts above it. The budget is 320,000 cycles. Each factory patch
-plays a note and then three keys with wheel, pressure and bend.
+`make -C hardware/daisy self-test-chimera`, 2026-12-27, Daisy Seed 1.1, with the
+screen drawing. Whole block of the audio task: queue, engine with effects, copy to
+the codec, USB audio and screen, with interrupts above it. The budget is 320,000 cycles, of
+which the task is to take 256,000 at most (`MOST_CYCLES`): 8,000 a sample. Before
+and after the optimisation of the same day (step H3):
 
-| | Average | Slowest block |
+| | Average | Slowest block | Slowest block before |
+| --- | --- | --- | --- |
+| Factory patches, the lightest (Rubber Bass) | 9% | 15% | 21% |
+| Factory patches, the heaviest (Glass Steps) | 24% | 38% | 54% |
+| 20,000 MIDI messages in 650 ms | 23% | 33% | 41% |
+| The same under an arpeggio, in 550 ms | 43% | 49% | not tested |
+| 150 saves under Glass Steps, the last eight with an erase of 300 ms | 27% | 44% | 68% |
+| Two program changes among 192 notes and knobs at once, after 4 s of Rubber Bass | 28% | 68% | 95% |
+| A new program every 20 ms, all ten knobs jumping every 5 ms, a note each time | 36% | 67% | 89% |
+| Every view and tab under Glass Steps, 770 frames | 22% | 62% | 79% |
+
+No block was late, before or after. The slowest of all took 218,299 cycles, or 6,822 a
+sample, in four runs; before it was 303,650. The self-test fails when one takes more than
+`MOST_CYCLES`.
+
+What rendering alone takes, by `bench-chimera-micro-1`
+([all cases](../../../synth-chimera/README.md#cost-on-the-daisy)):
+
+| Cycles a sample, slowest block | Before | After |
 | --- | --- | --- |
-| Idle | 1.0% | 1.2% |
-| Factory patches, the lightest (Rubber Bass) | 11% | 21% |
-| Factory patches, the heaviest (Glass Steps, Bowed Glass) | 34% | 54% |
-| 20,000 MIDI messages in 369 ms | 39% | 48% |
-| 150 saves in 3.1 s under Glass Steps, the last eight with an erase of 300 ms | 36% | 66% |
-| Two program changes among 192 notes and knobs at once, after 4 s of Rubber Bass | 38% | 89% |
-| A new program every 20 ms, all ten knobs jumping every 5 ms, a note each time | 48% | 95% |
+| Voice alone, both engines changing | 6,256 | 4,746 |
+| With both effects | 7,881 | 5,828 |
+| ... and their knobs moving | 8,271 | 6,315 |
+| ... and the engines at their dearest settings, the worst there is | 8,874 | 6,906 |
+| The same with the arpeggiator on: voice alone, knobs moving, dearest settings | not measured | 4,809, 6,402, 6,780 |
+| Both effects, their knobs still | 1,867 | 1,409 |
+| ... moving | 2,101 | 1,631 |
+| Exciter alone: noise, saw, mallet | 679, 1,097, 883 | 570, 765, 657 |
+| Exciter alone: FM, wavetable, additive | 951, 1,059, 1,043 | 740, 838, 875 |
+| ... with every route and four notes in each block, the same three | 1,034, 1,146, 1,207 | 825, 924, 1,032 |
+| Resonator adds: modal | 3,288 | 2,410 |
+| Resonator adds: string, filter, comb, tube | 957, 639, 1,322, 1,302 | 830, 483, 1,079, 1,089 |
 
-No block was late. The last row is the limit to watch: 17,000 cycles are left.
+A step of the arpeggiator had the voice compute its coefficients a second time when it fell
+within a block. While engines and knobs changed, that took rendering to 8,498 cycles a
+sample on the board, over the 8,000. So steps now fall on the start of a control
+period, up to 0.7 ms early, and cost no more than any other note.
 
-A block takes events for 20,000 cycles at most and one more, and a program change only as
-its first; events that do not fit wait for the next block. It was 45,000 when the
-table was measured, so a flood of messages takes longer now. What is left, 300,000
-cycles, is for the dearest rendering and the copies to codec and USB. A
+A block takes events for 26,000 cycles at most and one more, and a program change only as
+its first; events that do not fit wait for the next block. The rest of the 256,000,
+`WORST_RENDER_CYCLES` in [`chimera/audio.rs`](src/chimera/audio.rs), is for the
+dearest rendering and the copies. Set it anew by the bench and the self-test when an
+engine becomes dearer. A
 budget from what recent blocks took, as the Rev2 firmware has it, let the bursts run
 to 113%: after a light program it does not see that this very block will be dearer.
 
-**With the screen**, 2026-12-27, the same test on a build with the `screen`
-feature: the factory patches average 12% to 35% and are at most 54% in their
-slowest block, saving 67%, the new-program test 81% and the bursts 93%. A walk
-through every view and tab under Glass Steps, drawing 748 frames, averages 31% and
-is at most 79%. No block was late. The stack peak was 39.7 kB of 99.8 kB at
-start-up and 8.8 kB while playing.
+**With a USB cable**, playing `micro-stress` into it while it streams its audio: 57%
+at most (183,199 cycles), at changes between six factory programs with a note after each,
+and 45% in floods, with an arpeggio or without. No block was late. Programs that change
+every 20 ms while all knobs jump were timed only without the cable: the 67% above. The flood
+under an arpeggio made blocks of up to 313%
+until it was fixed on the same day: keys that went down and up within one block each
+left the arpeggiator a step, and it played all of them at once with the next key. The
+self-test had no such flood, and has it now.
 
-The times of the table above are from before the engines had settings of their own. Those take the
-dearest rendering from 8,148 cycles a sample to an estimated 9,200 at the very most
-([estimate](../../../synth-chimera/README.md#cost-on-the-daisy)), which is
-294,000 a block. Run `bench-chimera-micro-1` and the self-test again, and set
-`WORST_RENDER_CYCLES` in [`chimera/audio.rs`](src/chimera/audio.rs) by what they say.
+What made it faster, with the same output to the last bit:
+
+- Exciter, resonator, delay and reverb render up to 32 samples each before the next
+  part, instead of one sample through all of them. Their state stays in registers.
+- The modal resonator keeps what depends on Structure and Strike alone while they
+  stand still, and raises one base to many powers with one logarithm.
+- The reverb reads and writes the pieces of its lines without a test per sample of
+  where the ring ends.
+- `expf`, `expm1f`, `atanf` and `atan2f` of `libm` run from ITCM in Chimera's
+  builds ([`build.rs`](build.rs)), and so do the modulation and the mallet's macros.
+  `make layout-chimera` now lists only panics outside.
+
+Tried without a gain: the state of two samples of the additive exciter side by side,
+and no buffer for the fading note's drive. The effects' block functions in ITCM do not fit: 4.5 kB too
+much.
 
 | Memory | Used |
 | --- | --- |
-| AXI SRAM, code and tables | 330 kB with the ITCM code's copy, of 512 KiB; 87 kB of it the wavetables |
-| ITCM | 56 KiB of 64 KiB |
-| DTCM, statics | 25 kB of 128 KiB, 12 kB of it the engine |
-| Stack, the rest of DTCM | 39 kB of 105 kB at start, 6.7 kB while playing |
+| AXI SRAM, code and tables | 363 kB with the ITCM code's copy, of 512 KiB; 87 kB of it the wavetables |
+| ITCM | 60 KiB of 64 KiB |
+| DTCM, statics | 31 kB of 128 KiB, 13 kB of it the player with the engine |
+| Stack, the rest of DTCM | 43 kB of 98 kB at start, 9 kB while playing: 57% stays free |
 | SDRAM | 514 kB of 64 MiB for delays, about 30 kB for user patches |
 
 The stack's peak is building the engine, before audio starts.
 
 The voice's 53 kB of delay memory was also tried in DTCM. Factory patches
 changed by 3% at most either way and the slowest blocks not at all, so it stays in SDRAM.
+
+### Bit errors in SDRAM
+
+Found on 2026-12-27 by the hashes of `bench-chimera`: in two runs of the same binary one
+case of 145 had another hash, not the same case each time. A test with no synth in it,
+which writes and reads rings in SDRAM as fast as it can, found a wrong word twice in 22
+minutes, with bit 22 or bits 22 and 23 wrong, and still wrong when read again. So this
+board does it without the engine.
+
+A test that repeats 6 s of Chimera had a sample that differed in five of its repeats in
+27 minutes, by 0.00024 or less where each began. The code from before step H3 had none in
+27 minutes. That the SDRAM is the cause there too is likely but not shown, and the
+present code, which writes in runs, seems to meet it more often. On the host the same code
+always gives the same output, with old memory full of NaN too.
+
+The SDRAM runs at 120 MHz, half of the bus clock (`embassy-daisy/src/clocks.rs` sets no
+clock of its own for it). At 100 MHz the test without a synth found nothing in 18
+minutes, which is too short to be sure. The clock is the Rev2 firmware's too, so it has
+not been changed.

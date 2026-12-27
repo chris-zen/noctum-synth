@@ -15,21 +15,24 @@ pub(crate) use block::VoiceBlock;
 
 use synth_core::{
     dsp::{
-        dc_blocker::DcBlocker, linear_ramp::LinearRamp, parameter_smoother::ParameterSmoother,
-        soft_limit,
+        dc_blocker::DcBlocker, exciter::Excitation, linear_ramp::LinearRamp,
+        parameter_smoother::ParameterSmoother, soft_limit,
     },
     math::vector::Vectorised,
-    profiling::RenderContext,
     voice::NoteStart,
 };
 use synth_placement::{audio_rate, control_rate};
 
 use crate::{
+    CONTROL_PERIOD,
     macros::{MacroSmoother, filter_knock, glide_seconds},
     patch::{ExciterPatch, ModDestination, Patch},
     voice::{exciter::ExciterSection, modulation::Modulator, resonator::ResonatorSection},
 };
 
+/// Most samples that the parts of a voice render at a time, each for all of them
+/// before the next. The settings stay the same for so long.
+const MAX_RUN: usize = CONTROL_PERIOD;
 const LEVEL_SMOOTHING_SECONDS: f32 = 0.005;
 /// Rounds off the steps of a MIDI wheel.
 const BEND_SMOOTHING_SECONDS: f32 = 0.01;
@@ -239,46 +242,81 @@ impl Voice {
         self.silent = true;
     }
 
-    /// Lets one sample pass in which the voice is silent.
+    /// Lets `samples` pass in which the voice is silent.
     #[audio_rate]
-    pub(crate) fn rest(&mut self) {
-        if self.until_control == 0 {
-            self.until_control = self.control_period;
-            self.modulator.rest(&self.patch);
+    fn rest(&mut self, mut samples: usize) {
+        while samples > 0 {
+            if self.until_control == 0 {
+                self.until_control = self.control_period;
+                self.modulator.rest(&self.patch);
+            }
+            let run = samples.min(self.until_control as usize);
+            self.until_control -= run as u32;
+            samples -= run;
         }
-        self.until_control -= 1;
     }
 
-    /// Renders one sample of a voice that is not silent. `memory` must be the
-    /// same [`Self::memory_len`] samples on every call.
+    /// Adds the voice to `output`. `memory` must be the same
+    /// [`Self::memory_len`] samples on every call.
     #[audio_rate]
-    pub(crate) fn render(&mut self, memory: &mut [f32], ctx: &mut RenderContext<'_>) -> f32 {
-        if self.until_control == 0 {
-            self.until_control = self.control_period;
-            self.macros.advance(&self.patch);
-            self.pitch.next();
-            self.bend.next_toward(self.bend_target);
-            self.modulator.advance(&self.patch, self.velocity);
-            self.level_gain = self.modulator.level_gain();
-            self.exciter.request(self.patch.exciter.engine);
-            self.resonator.request(self.patch.resonator.engine);
-            self.schedule_apply(self.control_period);
+    pub(crate) fn render(&mut self, mut output: &mut [f32], memory: &mut [f32]) {
+        while !output.is_empty() {
+            if self.silent {
+                self.rest(output.len());
+                return;
+            }
+            if self.until_control == 0 {
+                self.until_control = self.control_period;
+                self.update_control();
+            }
+            self.apply_pending();
+            let samples = output
+                .len()
+                .min(self.until_control as usize)
+                .min(self.until_silent())
+                .min(MAX_RUN);
+            let (run, rest) = output.split_at_mut(samples);
+            self.until_control -= samples as u32;
+            self.render_run(run, memory);
+            output = rest;
         }
-        self.until_control -= 1;
-        self.apply_pending();
+    }
 
-        let excitation = self
-            .exciter
-            .next(ctx)
-            .scaled(self.exciter_level.next_toward(self.patch.exciter.level));
-        let resonance = self.resonator.next(excitation, memory);
-        let sample = self
-            .dc_blocker
-            .process(Vectorised::splat(resonance))
-            .lane(0);
-        self.detect_silence(sample);
+    fn update_control(&mut self) {
+        self.macros.advance(&self.patch);
+        self.pitch.next();
+        self.bend.next_toward(self.bend_target);
+        self.modulator.advance(&self.patch, self.velocity);
+        self.level_gain = self.modulator.level_gain();
+        self.exciter.request(self.patch.exciter.engine);
+        self.resonator.request(self.patch.resonator.engine);
+        self.schedule_apply(self.control_period);
+    }
+
+    /// Adds at most [`MAX_RUN`] samples, for which no setting changes and the
+    /// voice does not fall silent before the last one.
+    #[inline(never)]
+    #[audio_rate]
+    fn render_run(&mut self, output: &mut [f32], memory: &mut [f32]) {
+        let mut excitation = [Excitation::default(); MAX_RUN];
+        let excitation = &mut excitation[..output.len()];
+        self.exciter.render(excitation);
+        for excitation in &mut *excitation {
+            let level = self.exciter_level.next_toward(self.patch.exciter.level);
+            *excitation = excitation.scaled(level);
+        }
+        let mut resonance = [0.0; MAX_RUN];
+        let resonance = &mut resonance[..output.len()];
+        self.resonator.render(excitation, memory, resonance);
         let level = self.patch.resonator.level * self.level_gain;
-        soft_limit(sample) * self.resonator_level.next_toward(level)
+        for (output, resonance) in output.iter_mut().zip(resonance) {
+            let sample = self
+                .dc_blocker
+                .process(Vectorised::splat(*resonance))
+                .lane(0);
+            self.detect_silence(sample);
+            *output += soft_limit(sample) * self.resonator_level.next_toward(level);
+        }
     }
 
     /// Changes the note; the pitch follows at once or glides from where it is. A
@@ -371,13 +409,23 @@ impl Voice {
             return;
         }
         self.quiet_samples += 1;
-        self.silent = self.quiet_samples as f32 > SILENCE_SECONDS * self.sample_rate;
+        self.silent = self.quiet_samples >= self.most_quiet_samples();
+    }
+
+    /// Samples after which the voice is silent, if all of them are quiet.
+    fn until_silent(&self) -> usize {
+        let left = self.most_quiet_samples().saturating_sub(self.quiet_samples);
+        left.max(1) as usize
+    }
+
+    fn most_quiet_samples(&self) -> u32 {
+        (SILENCE_SECONDS * self.sample_rate) as u32 + 1
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use synth_core::{create_render_context, voice::NoteGlide};
+    use synth_core::voice::NoteGlide;
 
     use super::*;
 
@@ -403,7 +451,7 @@ mod tests {
                 voice.strike(note(48));
             }
             for _ in 0..samples_before {
-                voice.render(&mut memory, &mut create_render_context!());
+                sample(&mut voice, &mut memory);
             }
             let before = voice.applies;
             for key in [60, 64, 67, 71] {
@@ -413,7 +461,7 @@ mod tests {
             voice.strike(note(72));
             voice.retune(74, 0.0, false);
             voice.set_tuning_cents(3.0);
-            voice.render(&mut memory, &mut create_render_context!());
+            sample(&mut voice, &mut memory);
             assert_eq!(voice.applies - before, 1, "after {samples_before}");
         }
     }
@@ -434,12 +482,18 @@ mod tests {
         let mut memory = [0.0; 14_000];
         let mut bend_after = |samples: usize| {
             for _ in 0..samples {
-                voice.render(&mut memory, &mut create_render_context!());
+                sample(&mut voice, &mut memory);
             }
             voice.bend.value()
         };
         let soon = bend_after(96);
         assert!((0.01..1.0).contains(&soon), "{soon}");
         assert!((bend_after(4_800) - 2.0).abs() < 0.01);
+    }
+
+    fn sample(voice: &mut Voice, memory: &mut [f32]) -> f32 {
+        let mut output = [0.0];
+        voice.render(&mut output, memory);
+        output[0]
     }
 }

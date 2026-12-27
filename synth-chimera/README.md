@@ -246,6 +246,8 @@ The arpeggiator is `synth_core::arp`, the Rev2's: Up, Down, Up-Down, Assign (the
 order of the keys) and Random over one to three octaves, each note once to three
 times, one for each step of the [clock](#clock). A step releases the last note and strikes the next, with the
 velocity of its key; there is no gate length. The first key starts it at once.
+Steps fall on the start of a control period of 32 samples, so up to 0.7 ms early at
+48 kHz: within one, each would cost another set of coefficients.
 
 - **Hold** plays on after the keys are up, and so does the sustain pedal while it
   is down.
@@ -295,137 +297,137 @@ off, and none of it is cleared on the audio thread. The engine itself takes 12 k
 
 ## Cost on the Daisy
 
-The figures below are from before the engines had
-[settings of their own](#settings-of-each-engine), and have not been measured again.
-At their defaults the settings add a few tests per sample, too little to see on a
-desktop CPU. What they add when turned up is an **estimate**, from the instructions
-of the Daisy's code and the times of its build shape on a desktop CPU:
+The most the engine takes is 6,906 cycles a sample of the 10,000 there are: both
+engines changing, all knobs moving, both effects on and every
+[setting](#settings-of-each-engine) at its dearest. What the settings that cost
+something add to a voice whose macros move, in its slowest block:
 
 | | Adds, cycles per sample |
 | --- | --- |
-| Filter Drive | 200 to 250 |
-| Wavetable Detune | 200 to 250, and 500 to 600 in all while a new Bank fades in |
-| String Pickup | 150 to 250 |
-| Saw Width | 100 to 200 |
-| Filter Mode, other than Low | about 100 |
+| String Pickup | 359 |
+| Saw Width | 227 |
+| Wavetable Detune | 181 |
+| Filter Drive | 179 |
+| Filter Mode, other than Low | 120 |
 | The others | under 50 each |
 
-So with Detune or Width up, the wavetable and the saw exciter are further over
-their share. The worst case there is, engines and effect knobs all moving, would go
-from 8,148 to about 8,500, and to 9,200 at the very most: with a pulse that gives way
-to a detuned wavetable or the other way round, a new Bank, and a string with its
-Pickup up. The firmware's audio task keeps 9,375 free for that and for its
-copies ([`PERFORMANCE.md`](../hardware/daisy/firmware/PERFORMANCE.md#chimera-firmware)),
-which needs a measurement. `bench-chimera` has cases for all of it: each
+`bench-chimera` has cases for all of it: each
 pair with every setting at its end, and the choices changing with the engines
 (`memory=sdram+fx+settings`), and each setting by itself (`case=setting-…`).
 
-Cycles per sample at 48 kHz, of 10,000, measured on a Daisy Seed on 2026-12-26
+The parts of the engine take turns at up to 32 samples each: exciter, resonator,
+delay, reverb. A run ends where something changes, so the result is that of one
+sample after the other, to the last bit, whatever the size of the buffer. In a run
+the state of a part stays in registers, and the reverb reads and writes its lines in
+pieces.
+
+Cycles per sample at 48 kHz, of 10,000, measured on a Daisy Seed on 2026-12-27
 with `make -C hardware/daisy bench-chimera-micro-1`: one voice, delay memory in
 SDRAM, blocks of 32 frames. Each figure is the average over 512 blocks, except
 where it says slowest block. With the effects off:
 
 | | Held note | All macros moving, slowest | A note every block, slowest | Four notes every block, slowest | Arpeggiated, slowest | Modulated, slowest | Modulated, four notes every block, slowest | Both engines changing, slowest |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Noise, no resonator | 423 | 543 | 476 | 605 | 568 | 451 | 681 | 4,649 |
-| Saw, no resonator | 804 | 964 | 893 | 997 | 947 | 884 | 1,119 | 4,986 |
-| Mallet, no resonator | 472 | 748 | 685 | 814 | 725 | 666 | 899 | 4,779 |
-| FM, no resonator | 645 | 772 | 695 | 828 | 822 | 696 | 915 | 4,888 |
-| Wavetable, no resonator | 626 | 742 | 778 | 907 | 864 | 654 | 992 | 4,866 |
-| Additive, no resonator | 674 | 947 | 812 | 940 | 918 | 867 | 1,095 | 4,987 |
-| Noise into string | 1,011 | 1,378 | 1,384 | 1,517 | 1,373 | 1,093 | 1,601 | 5,528 |
-| Saw into string | 1,412 | 1,842 | 1,796 | 1,936 | 1,781 | 1,543 | 2,063 | 5,874 |
-| Mallet into string | 1,053 | 1,436 | 1,588 | 1,698 | 1,609 | 1,332 | 1,863 | 5,582 |
-| FM into string | 1,253 | 1,629 | 1,626 | 1,756 | 1,621 | 1,338 | 1,841 | 5,772 |
-| Wavetable into string | 1,231 | 1,603 | 1,708 | 1,840 | 1,704 | 1,311 | 1,930 | 5,746 |
-| Additive into string | 1,273 | 1,800 | 1,720 | 1,855 | 1,723 | 1,509 | 1,960 | 5,871 |
-| Noise into modal | 1,608 | 3,745 | 3,731 | 3,852 | 3,788 | 3,673 | 3,903 | 5,815 |
-| Saw into modal | 2,000 | 4,172 | 4,145 | 4,270 | 4,187 | 4,093 | 4,327 | 6,155 |
-| Mallet into modal | 1,713 | 3,951 | 3,910 | 4,046 | 3,948 | 3,890 | 4,125 | 5,940 |
-| FM into modal | 1,874 | 3,963 | 3,971 | 4,103 | 4,011 | 3,884 | 4,125 | 6,055 |
-| Wavetable into modal | 1,863 | 3,987 | 4,061 | 4,194 | 4,118 | 3,872 | 4,208 | 6,032 |
-| Additive into modal | 1,879 | 4,183 | 4,087 | 4,218 | 4,127 | 4,074 | 4,304 | 6,146 |
-| Noise into filter | 828 | 1,049 | 984 | 1,114 | 1,168 | 968 | 1,245 | 5,127 |
-| Saw into filter | 1,235 | 1,546 | 1,479 | 1,546 | 1,544 | 1,469 | 1,709 | 5,467 |
-| Mallet into filter | 916 | 1,247 | 1,221 | 1,355 | 1,295 | 1,163 | 1,441 | 5,253 |
-| FM into filter | 1,068 | 1,315 | 1,234 | 1,363 | 1,383 | 1,212 | 1,439 | 5,352 |
-| Wavetable into filter | 1,056 | 1,269 | 1,329 | 1,456 | 1,381 | 1,194 | 1,539 | 5,336 |
-| Additive into filter | 1,072 | 1,501 | 1,366 | 1,469 | 1,487 | 1,395 | 1,624 | 5,457 |
-| Noise into comb | 1,103 | 1,497 | 1,694 | 1,822 | 1,604 | 1,265 | 1,906 | 5,775 |
-| Saw into comb | 1,571 | 2,000 | 2,150 | 2,282 | 2,069 | 1,767 | 2,414 | 6,104 |
-| Mallet into comb | 1,163 | 1,796 | 1,901 | 2,019 | 1,868 | 1,551 | 2,205 | 5,897 |
-| FM into comb | 1,363 | 1,758 | 1,940 | 2,072 | 1,875 | 1,527 | 2,159 | 6,007 |
-| Wavetable into comb | 1,355 | 1,735 | 2,059 | 2,191 | 1,981 | 1,502 | 2,279 | 5,989 |
-| Additive into comb | 1,365 | 1,920 | 2,026 | 2,157 | 1,957 | 1,681 | 2,250 | 6,102 |
-| Noise into tube | 1,174 | 1,668 | 1,738 | 1,872 | 1,657 | 1,320 | 1,962 | 5,810 |
-| Saw into tube | 1,514 | 2,012 | 2,047 | 2,183 | 1,959 | 1,692 | 2,317 | 6,142 |
-| Mallet into tube | 1,133 | 1,810 | 1,800 | 1,901 | 1,777 | 1,484 | 2,106 | 5,933 |
-| FM into tube | 1,356 | 1,810 | 1,883 | 2,010 | 1,796 | 1,480 | 2,101 | 6,048 |
-| Wavetable into tube | 1,334 | 1,785 | 1,965 | 2,094 | 1,879 | 1,455 | 2,188 | 6,029 |
-| Additive into tube | 1,376 | 1,958 | 1,950 | 2,081 | 1,899 | 1,654 | 2,173 | 6,143 |
+| Noise, no resonator | 375 | 492 | 442 | 570 | 487 | 404 | 658 | 3,481 |
+| Saw, no resonator | 558 | 673 | 624 | 765 | 675 | 598 | 850 | 3,672 |
+| Mallet, no resonator | 361 | 584 | 536 | 657 | 570 | 507 | 758 | 3,511 |
+| FM, no resonator | 547 | 657 | 611 | 740 | 655 | 583 | 825 | 3,657 |
+| Wavetable, no resonator | 532 | 638 | 707 | 838 | 755 | 567 | 924 | 3,635 |
+| Additive, no resonator | 563 | 861 | 739 | 875 | 786 | 781 | 1,032 | 3,667 |
+| Noise into string | 817 | 1,235 | 1,249 | 1,386 | 1,242 | 944 | 1,474 | 4,369 |
+| Saw into string | 1,000 | 1,423 | 1,440 | 1,580 | 1,420 | 1,141 | 1,666 | 4,567 |
+| Mallet into string | 820 | 1,236 | 1,366 | 1,484 | 1,386 | 1,109 | 1,644 | 4,354 |
+| FM into string | 988 | 1,403 | 1,418 | 1,557 | 1,399 | 1,118 | 1,641 | 4,545 |
+| Wavetable into string | 973 | 1,388 | 1,520 | 1,654 | 1,504 | 1,100 | 1,745 | 4,531 |
+| Additive into string | 1,004 | 1,610 | 1,534 | 1,671 | 1,531 | 1,324 | 1,788 | 4,556 |
+| Noise into modal | 1,157 | 2,880 | 2,799 | 2,484 | 2,393 | 2,814 | 3,063 | 4,539 |
+| Saw into modal | 1,330 | 3,023 | 2,964 | 2,661 | 2,571 | 2,956 | 3,193 | 4,733 |
+| Mallet into modal | 1,161 | 2,982 | 2,914 | 2,628 | 2,542 | 2,909 | 3,182 | 4,567 |
+| FM into modal | 1,319 | 3,005 | 2,953 | 2,636 | 2,553 | 2,932 | 3,183 | 4,714 |
+| Wavetable into modal | 1,304 | 3,023 | 3,058 | 2,734 | 2,650 | 2,916 | 3,273 | 4,697 |
+| Additive into modal | 1,335 | 3,240 | 3,086 | 2,772 | 2,681 | 3,137 | 3,385 | 4,724 |
+| Noise into filter | 718 | 928 | 887 | 1,023 | 934 | 858 | 1,147 | 3,900 |
+| Saw into filter | 876 | 1,093 | 1,044 | 1,184 | 1,093 | 1,018 | 1,274 | 4,091 |
+| Mallet into filter | 706 | 1,014 | 1,002 | 1,140 | 1,040 | 939 | 1,234 | 3,931 |
+| FM into filter | 864 | 1,097 | 1,028 | 1,165 | 1,077 | 1,002 | 1,247 | 4,074 |
+| Wavetable into filter | 850 | 1,060 | 1,125 | 1,263 | 1,177 | 986 | 1,346 | 4,055 |
+| Additive into filter | 881 | 1,310 | 1,186 | 1,294 | 1,206 | 1,202 | 1,453 | 4,086 |
+| Noise into comb | 895 | 1,302 | 1,508 | 1,646 | 1,440 | 1,077 | 1,733 | 4,497 |
+| Saw into comb | 1,077 | 1,486 | 1,701 | 1,840 | 1,616 | 1,268 | 1,924 | 4,690 |
+| Mallet into comb | 891 | 1,494 | 1,615 | 1,733 | 1,567 | 1,280 | 1,942 | 4,526 |
+| FM into comb | 1,065 | 1,468 | 1,679 | 1,816 | 1,594 | 1,248 | 1,903 | 4,665 |
+| Wavetable into comb | 1,050 | 1,455 | 1,778 | 1,917 | 1,709 | 1,235 | 2,004 | 4,648 |
+| Additive into comb | 1,080 | 1,671 | 1,795 | 1,929 | 1,729 | 1,453 | 2,030 | 4,675 |
+| Noise into tube | 950 | 1,452 | 1,522 | 1,659 | 1,452 | 1,125 | 1,742 | 4,540 |
+| Saw into tube | 1,002 | 1,509 | 1,576 | 1,728 | 1,505 | 1,188 | 1,806 | 4,730 |
+| Mallet into tube | 818 | 1,475 | 1,471 | 1,607 | 1,456 | 1,162 | 1,768 | 4,572 |
+| FM into tube | 990 | 1,492 | 1,558 | 1,700 | 1,493 | 1,166 | 1,781 | 4,715 |
+| Wavetable into tube | 976 | 1,477 | 1,666 | 1,804 | 1,591 | 1,151 | 1,881 | 4,695 |
+| Additive into tube | 1,006 | 1,698 | 1,675 | 1,815 | 1,619 | 1,372 | 1,879 | 4,716 |
 
 With the delay and the reverb on, both mixes at half:
 
 | | Held note | All macros moving, slowest | A note every block, slowest | Four notes every block, slowest | Arpeggiated, slowest | Modulated, slowest | Modulated, four notes every block, slowest | Both engines changing, slowest | Effect knobs moving too, slowest |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Noise, no resonator | 2,093 | 2,256 | 2,334 | 2,302 | 2,279 | 2,153 | 2,367 | 6,258 | 6,636 |
-| Saw, no resonator | 2,496 | 2,700 | 2,806 | 2,718 | 2,669 | 2,615 | 2,832 | 6,585 | 6,960 |
-| Mallet, no resonator | 2,161 | 2,443 | 2,568 | 2,498 | 2,398 | 2,351 | 2,588 | 6,386 | 6,689 |
-| FM, no resonator | 2,353 | 2,509 | 2,610 | 2,556 | 2,530 | 2,413 | 2,630 | 6,507 | 6,861 |
-| Wavetable, no resonator | 2,397 | 2,558 | 2,779 | 2,723 | 2,648 | 2,469 | 2,804 | 6,497 | 6,843 |
-| Additive, no resonator | 2,382 | 2,703 | 2,712 | 2,672 | 2,643 | 2,593 | 2,810 | 6,612 | 6,956 |
-| Noise into string | 2,610 | 2,999 | 3,187 | 3,129 | 3,000 | 2,727 | 3,217 | 7,136 | 7,555 |
-| Saw into string | 3,013 | 3,449 | 3,609 | 3,543 | 3,412 | 3,166 | 3,668 | 7,473 | 7,856 |
-| Mallet into string | 2,691 | 3,082 | 3,390 | 3,354 | 3,226 | 2,939 | 3,448 | 7,188 | 7,582 |
-| FM into string | 2,867 | 3,250 | 3,440 | 3,400 | 3,266 | 2,974 | 3,472 | 7,374 | 7,784 |
-| Wavetable into string | 2,896 | 3,296 | 3,581 | 3,552 | 3,408 | 3,005 | 3,627 | 7,360 | 7,756 |
-| Additive into string | 2,884 | 3,430 | 3,534 | 3,469 | 3,353 | 3,143 | 3,631 | 7,476 | 7,876 |
-| Noise into modal | 3,278 | 5,487 | 5,558 | 5,529 | 5,445 | 5,349 | 5,556 | 7,425 | 7,772 |
-| Saw into modal | 3,685 | 5,870 | 5,980 | 5,939 | 5,854 | 5,775 | 5,982 | 7,771 | 8,124 |
-| Mallet into modal | 3,359 | 5,609 | 5,756 | 5,755 | 5,705 | 5,589 | 5,844 | 7,541 | 7,829 |
-| FM into modal | 3,537 | 5,671 | 5,778 | 5,793 | 5,696 | 5,569 | 5,790 | 7,663 | 8,014 |
-| Wavetable into modal | 3,565 | 5,709 | 5,931 | 5,955 | 5,841 | 5,599 | 5,937 | 7,637 | 7,998 |
-| Additive into modal | 3,557 | 5,859 | 5,896 | 5,896 | 5,795 | 5,755 | 5,970 | 7,753 | 8,122 |
-| Noise into filter | 2,509 | 2,760 | 2,852 | 2,819 | 2,859 | 2,679 | 2,944 | 6,755 | 7,098 |
-| Saw into filter | 2,904 | 3,224 | 3,302 | 3,217 | 3,217 | 3,126 | 3,347 | 7,065 | 7,459 |
-| Mallet into filter | 2,568 | 2,937 | 3,120 | 3,095 | 3,011 | 2,868 | 3,161 | 6,844 | 7,137 |
-| FM into filter | 2,741 | 3,024 | 3,079 | 3,042 | 3,053 | 2,919 | 3,122 | 6,975 | 7,312 |
-| Wavetable into filter | 2,768 | 3,026 | 3,265 | 3,210 | 3,116 | 2,943 | 3,279 | 6,958 | 7,300 |
-| Additive into filter | 2,761 | 3,183 | 3,184 | 3,142 | 3,162 | 3,080 | 3,297 | 7,100 | 7,430 |
-| Noise into comb | 2,774 | 3,190 | 3,468 | 3,497 | 3,304 | 2,933 | 3,566 | 7,384 | 7,730 |
-| Saw into comb | 3,176 | 3,639 | 3,922 | 3,919 | 3,682 | 3,389 | 4,036 | 7,707 | 8,087 |
-| Mallet into comb | 2,839 | 3,424 | 3,727 | 3,690 | 3,531 | 3,185 | 3,845 | 7,502 | 7,785 |
-| FM into comb | 3,030 | 3,448 | 3,762 | 3,740 | 3,557 | 3,191 | 3,829 | 7,618 | 7,980 |
-| Wavetable into comb | 3,059 | 3,476 | 3,911 | 3,893 | 3,678 | 3,238 | 3,979 | 7,610 | 7,966 |
-| Additive into comb | 3,047 | 3,633 | 3,835 | 3,822 | 3,650 | 3,366 | 3,977 | 7,706 | 8,077 |
-| Noise into tube | 2,849 | 3,341 | 3,499 | 3,527 | 3,308 | 2,992 | 3,604 | 7,438 | 7,786 |
-| Saw into tube | 3,119 | 3,662 | 3,776 | 3,808 | 3,587 | 3,328 | 3,940 | 7,739 | 8,148 |
-| Mallet into tube | 2,782 | 3,440 | 3,556 | 3,555 | 3,396 | 3,073 | 3,724 | 7,569 | 7,825 |
-| FM into tube | 2,975 | 3,465 | 3,613 | 3,652 | 3,439 | 3,124 | 3,725 | 7,667 | 8,026 |
-| Wavetable into tube | 3,004 | 3,499 | 3,779 | 3,818 | 3,586 | 3,138 | 3,901 | 7,667 | 7,987 |
-| Additive into tube | 2,991 | 3,642 | 3,703 | 3,725 | 3,517 | 3,287 | 3,804 | 7,779 | 8,132 |
+| Noise, no resonator | 1,482 | 1,630 | 1,830 | 1,724 | 1,606 | 1,545 | 1,798 | 4,579 | 5,040 |
+| Saw, no resonator | 1,666 | 1,816 | 1,998 | 1,917 | 1,811 | 1,736 | 1,993 | 4,767 | 5,245 |
+| Mallet, no resonator | 1,467 | 1,715 | 1,910 | 1,787 | 1,706 | 1,610 | 1,906 | 4,614 | 5,030 |
+| FM, no resonator | 1,654 | 1,811 | 1,994 | 1,891 | 1,795 | 1,715 | 1,971 | 4,753 | 5,231 |
+| Wavetable, no resonator | 1,639 | 1,788 | 2,093 | 1,990 | 1,900 | 1,694 | 2,067 | 4,727 | 5,200 |
+| Additive, no resonator | 1,670 | 2,011 | 2,119 | 2,019 | 1,931 | 1,923 | 2,172 | 4,781 | 5,223 |
+| Noise into string | 1,918 | 2,348 | 2,639 | 2,537 | 2,390 | 2,088 | 2,607 | 5,467 | 5,934 |
+| Saw into string | 2,099 | 2,529 | 2,780 | 2,732 | 2,566 | 2,272 | 2,800 | 5,663 | 6,131 |
+| Mallet into string | 1,919 | 2,358 | 2,741 | 2,629 | 2,512 | 2,205 | 2,753 | 5,448 | 5,933 |
+| FM into string | 2,088 | 2,517 | 2,779 | 2,703 | 2,549 | 2,257 | 2,770 | 5,639 | 6,108 |
+| Wavetable into string | 2,073 | 2,508 | 2,882 | 2,788 | 2,643 | 2,255 | 2,870 | 5,627 | 6,101 |
+| Additive into string | 2,104 | 2,743 | 2,914 | 2,793 | 2,678 | 2,460 | 2,939 | 5,676 | 6,121 |
+| Noise into modal | 2,265 | 4,069 | 4,184 | 3,618 | 3,516 | 3,924 | 4,137 | 5,639 | 6,110 |
+| Saw into modal | 2,442 | 4,160 | 4,343 | 3,788 | 3,686 | 4,068 | 4,308 | 5,828 | 6,306 |
+| Mallet into modal | 2,267 | 4,079 | 4,327 | 3,839 | 3,738 | 4,053 | 4,362 | 5,693 | 6,107 |
+| FM into modal | 2,426 | 4,150 | 4,341 | 3,773 | 3,694 | 4,054 | 4,305 | 5,825 | 6,275 |
+| Wavetable into modal | 2,412 | 4,139 | 4,447 | 3,858 | 3,776 | 4,053 | 4,384 | 5,802 | 6,262 |
+| Additive into modal | 2,442 | 4,362 | 4,467 | 3,910 | 3,819 | 4,266 | 4,485 | 5,819 | 6,315 |
+| Noise into filter | 1,825 | 2,073 | 2,263 | 2,167 | 2,058 | 2,000 | 2,314 | 5,005 | 5,469 |
+| Saw into filter | 1,988 | 2,260 | 2,415 | 2,324 | 2,213 | 2,159 | 2,403 | 5,189 | 5,663 |
+| Mallet into filter | 1,809 | 2,141 | 2,407 | 2,347 | 2,205 | 2,050 | 2,427 | 5,033 | 5,463 |
+| FM into filter | 1,972 | 2,255 | 2,421 | 2,328 | 2,200 | 2,153 | 2,384 | 5,172 | 5,665 |
+| Wavetable into filter | 1,957 | 2,202 | 2,511 | 2,402 | 2,310 | 2,118 | 2,491 | 5,151 | 5,643 |
+| Additive into filter | 1,988 | 2,458 | 2,524 | 2,444 | 2,343 | 2,340 | 2,597 | 5,187 | 5,647 |
+| Noise into comb | 2,006 | 2,442 | 2,887 | 2,795 | 2,583 | 2,216 | 2,865 | 5,587 | 6,061 |
+| Saw into comb | 2,188 | 2,626 | 3,044 | 2,994 | 2,748 | 2,392 | 3,058 | 5,781 | 6,263 |
+| Mallet into comb | 2,003 | 2,580 | 2,966 | 2,874 | 2,702 | 2,352 | 3,043 | 5,622 | 6,070 |
+| FM into comb | 2,176 | 2,617 | 3,035 | 2,970 | 2,741 | 2,383 | 3,034 | 5,762 | 6,244 |
+| Wavetable into comb | 2,162 | 2,599 | 3,146 | 3,040 | 2,831 | 2,375 | 3,137 | 5,747 | 6,232 |
+| Additive into comb | 2,192 | 2,825 | 3,186 | 3,062 | 2,896 | 2,586 | 3,230 | 5,783 | 6,246 |
+| Noise into tube | 2,061 | 2,587 | 2,824 | 2,802 | 2,594 | 2,267 | 2,868 | 5,621 | 6,117 |
+| Saw into tube | 2,113 | 2,631 | 2,867 | 2,842 | 2,631 | 2,326 | 2,922 | 5,823 | 6,309 |
+| Mallet into tube | 1,928 | 2,573 | 2,809 | 2,733 | 2,633 | 2,262 | 2,878 | 5,662 | 6,100 |
+| FM into tube | 2,101 | 2,631 | 2,855 | 2,817 | 2,623 | 2,312 | 2,899 | 5,799 | 6,285 |
+| Wavetable into tube | 2,087 | 2,608 | 2,951 | 2,926 | 2,726 | 2,292 | 2,996 | 5,795 | 6,279 |
+| Additive into tube | 2,117 | 2,841 | 2,968 | 2,944 | 2,779 | 2,516 | 2,979 | 5,827 | 6,287 |
 
 A change is to every pair with another exciter and another resonator, with the macros
 still, moving and modulated. Modulated is a route to every destination: a fast
 LFO to the six macros and the pitch, the envelope to the level. Arpeggiated is
 four keys over three octaves at 250 BPM and the shortest step. The last column
 moves the macros together with the delay time and tone and the reverb decay and
-tone, also while both engines change, which is the worst there is: 8,148, or 81%
-of the time there is. Without the effects' knobs the worst is 7,779. A held note
-with effects costs about 1,700 more than without: 430 for the delay and 1,200 for
+tone, also while both engines change, which is the worst of the tables, with the settings
+at their defaults: 6,315, or 6,402 with the arpeggiator on (`change_arp_max`, not in the
+tables). Without the effects' knobs the worst is 5,828. A held note
+with effects costs about 1,100 more than without: 284 for the delay and 869 for
 the reverb, each measured by itself. The figures leave out USB, MIDI and the
 screen.
 
 Notes that start or end between two samples cost the coefficients of one: the
 voice computes them when it renders the next sample.
 
-A modal resonator costs twice as much while its macros move, by a knob or by the
+A modal resonator costs more than twice as much while its macros move, by a knob or by the
 modulation, since every mode's coefficients are computed again each 32 samples.
 An LFO moves them for as long as a note sounds, so this is what such a patch
-costs, not a passing peak. If that is needed back, keep the mode ratios and their
-logarithms while Structure stands still.
+costs, not a passing peak. While Structure and Strike stand still it keeps
+the ratios of its modes, their logarithms and how far a strike moves them.
 
-With no resonator a modulated engine stays within 200 cycles of the held one.
+With no resonator a modulated engine stays within 230 cycles of the held one.
 
 ### Budget for new engines
 
@@ -437,25 +439,22 @@ resonator as one of the two resonators:
 
 | Per engine, cycles per sample, slowest block | At most | Today |
 | --- | --- | --- |
-| Exciter: its case with no resonator | 900 | saw, 997; additive, 947; wavetable, 907 |
-| Resonator: what it adds to that | 1,300 | comb, 1,285; tube, 1,267; string, 939; filter, 586 |
-| Modal resonator alone may add | 3,200 | 3,287 |
+| Exciter: its case with no resonator | 900 | additive, 875; wavetable, 838; saw, 765 |
+| Resonator: what it adds to that | 1,300 | tube, 1,089; comb, 1,079; string, 830; filter, 483 |
+| Modal resonator alone may add | 3,200 | 2,410 |
 
-`2 x 900 + 3,200 + 1,300 = 6,300`. The most expensive engines there are add up
-to `2 x 997 + 3,287 + 1,285 = 6,566` on paper; measured, the voice takes at most
-6,155. The saw and additive exciters are over with their macros moving,
-arpeggiated or with four notes in every block, the wavetable only with the
-notes; with a route to every destination and four notes they take up to 1,119. A
-second resonator as expensive as the modal one would first need a change of engine to
-cost less. The effects take up to 1,740 of their 1,700 in a slowest block, and
-the audio in all stays under 8,000 unless the effects' knobs turn while both
-engines change (8,148). A resonator must also fit the delay memory there is now. An
+`2 x 900 + 3,200 + 1,300 = 6,300`; measured, the voice takes at most
+4,809. Two cases are over 900. With a route to every destination, all macros
+moving and four notes in every block, the additive exciter takes 1,032 and the wavetable
+924. Notes, routes and knobs are some 290 of that, as the noise's row shows.
+A second resonator as expensive as the modal one would first need a change of engine to
+cost less. The effects take up to 1,409 of their 1,700, and 1,631 while their knobs move.
+A resonator must also fit the delay memory there is now. An
 engine is in budget when `bench-chimera` says so on the board, not by a desktop
 figure.
 
-The saw, additive and wavetable exciters, the comb and the modal resonator are at
-their limits or over, and all of it depends on how the compiler lays out the
-voice, which moved figures of engines that did not change by up to 100 cycles.
+How the compiler lays out the
+voice moves figures of engines that did not change by up to 100 cycles.
 So after adding an engine, compare the whole table, not only its rows. Four
 things keep the rest near what it was: what a new engine runs stays out of line,
 engines are built out of line, the resonator section calls its engines without a

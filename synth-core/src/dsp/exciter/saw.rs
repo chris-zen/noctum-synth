@@ -12,12 +12,11 @@ use crate::{
         exciter::{REFERENCE_SAMPLE_RATE, ScrapedSignal, ToneSettings, tone::Tone},
         linear_ramp::LinearRamp,
         oscillator::{
-            analog_oscillator::{AnalogOscillator, Waveform, polyblamp2_triangle},
+            analog_oscillator::{polyblamp2_triangle, sanitize_frequency},
             blep::{DEFAULT_BANDLIMITING_METHOD, blep_saw},
         },
     },
     math::{F32, TAU, WideF32, vector::Vectorised},
-    profiling::RenderContext,
 };
 
 /// Brings the scrape to the level of the wave.
@@ -42,7 +41,9 @@ pub struct SawExciterSettings {
 
 pub struct SawExciter {
     sample_rate: f32,
-    oscillator: AnalogOscillator<1>,
+    /// Where the wave is in its period, from 0 to 1, and how far a sample takes it.
+    phase: Vectorised<WideF32, 1>,
+    step: Vectorised<WideF32, 1>,
     shape: LinearRamp,
     pulse: LinearRamp,
     width: LinearRamp,
@@ -58,11 +59,10 @@ pub struct SawExciter {
 impl SawExciter {
     /// Seeds the scrape for `voice`, so that voices do not sound the same.
     pub fn new_seeded(sample_rate: f32, voice: usize) -> Self {
-        let mut oscillator = AnalogOscillator::new(sample_rate);
-        oscillator.set_waveform(Waveform::SawTri);
         Self {
             sample_rate,
-            oscillator,
+            phase: Vectorised::ZERO,
+            step: Vectorised::ZERO,
             shape: LinearRamp::new(0.0),
             pulse: LinearRamp::new(0.0),
             width: LinearRamp::new(0.5),
@@ -80,12 +80,7 @@ impl SawExciter {
     /// Applies new settings; all but the frequency and the corner move over `ramp_samples`. The first
     /// settings always jump.
     #[control_rate]
-    pub fn set(
-        &mut self,
-        settings: &SawExciterSettings,
-        ramp_samples: u32,
-        ctx: &mut RenderContext<'_>,
-    ) {
+    pub fn set(&mut self, settings: &SawExciterSettings, ramp_samples: u32) {
         let ramp_samples = if self.has_settings { ramp_samples } else { 0 };
         self.has_settings = true;
         self.shape.set_target(settings.shape, ramp_samples);
@@ -96,31 +91,30 @@ impl SawExciter {
             self.pulse_gain
                 .set_target(pulse_gain(settings), ramp_samples);
         }
-        for tone in [&mut self.tone, &mut self.scrape_tone] {
-            tone.set(&settings.tone, self.sample_rate, ramp_samples);
-        }
-        self.oscillator
-            .set_frequency(Vectorised::<WideF32, 1>::splat(settings.frequency_hz));
-        self.oscillator.set_shape(self.shape.value());
-        self.oscillator.update_control(ctx);
+        self.tone
+            .set(&settings.tone, self.sample_rate, ramp_samples);
+        self.scrape_tone.set_like(&self.tone);
+        let frequency = Vectorised::splat(settings.frequency_hz);
+        self.step = sanitize_frequency(frequency, self.sample_rate)
+            * Vectorised::splat(1.0 / self.sample_rate);
     }
 
+    #[inline]
     #[audio_rate]
-    pub fn next(&mut self, ctx: &mut RenderContext<'_>) -> ScrapedSignal {
-        if self.shape.is_moving() {
-            // The morph changes the wave at once, so steps of it are audible.
-            self.oscillator.set_shape(self.shape.next());
-            self.oscillator.update_control(ctx);
+    #[allow(clippy::should_implement_trait, reason = "never ends")]
+    pub fn next(&mut self) -> ScrapedSignal {
+        let phase = self.phase;
+        self.phase = (phase + self.step).wrap01();
+        let mut wave = blep_saw(phase, self.step, DEFAULT_BANDLIMITING_METHOD).lane(0);
+        let shape = self.shape.next().clamp(0.0, 1.0);
+        if shape > 0.0 {
+            wave += (polyblamp2_triangle(phase, self.step).lane(0) - wave) * shape;
         }
-        let phase = self.oscillator.phase();
-        let saw = self.oscillator.render_audio(ctx).output.lane(0);
         let noise = self.noise_gain * self.noise.render_audio().lane(0);
-        let scrape = self.scrape.next() * saw.abs() * noise;
-        let wave = if self.has_pulse() {
-            self.pulsed(saw, phase)
-        } else {
-            saw
-        };
+        let scrape = self.scrape.next() * wave.abs() * noise;
+        if self.has_pulse() {
+            wave = self.pulsed(wave, phase);
+        }
         ScrapedSignal {
             wave: self.tone.next(wave),
             scrape: self.scrape_tone.next(scrape),
@@ -138,15 +132,14 @@ impl SawExciter {
     #[audio_rate]
     fn pulsed(&mut self, wave: f32, phase: Vectorised<WideF32, 1>) -> f32 {
         let ahead = (phase + Vectorised::splat(self.width.next())).wrap01();
-        let step = self.oscillator.phase_increment();
         let shape = self.shape.value();
         let mut copy = 0.0;
         if shape < 1.0 {
-            let saw = blep_saw(ahead, step, DEFAULT_BANDLIMITING_METHOD);
+            let saw = blep_saw(ahead, self.step, DEFAULT_BANDLIMITING_METHOD);
             copy += (1.0 - shape) * saw.lane(0);
         }
         if shape > 0.0 {
-            copy += shape * polyblamp2_triangle(ahead, step).lane(0);
+            copy += shape * polyblamp2_triangle(ahead, self.step).lane(0);
         }
         self.pulse_gain.next() * (wave - self.pulse.next() * copy)
     }
@@ -176,8 +169,6 @@ mod tests {
     extern crate std;
 
     use std::vec::Vec;
-
-    use crate::create_render_context;
 
     use super::*;
 
@@ -289,14 +280,11 @@ mod tests {
     /// One second, after the tone has settled.
     fn play(sample_rate: f32, settings: &SawExciterSettings) -> Vec<f32> {
         let mut saw = SawExciter::new_seeded(sample_rate, 0);
-        let ctx = &mut create_render_context!();
-        saw.set(settings, 0, ctx);
+        saw.set(settings, 0);
         for _ in 0..1_000 {
-            saw.next(ctx);
+            saw.next();
         }
-        (0..sample_rate as usize)
-            .map(|_| saw.next(ctx).wave)
-            .collect()
+        (0..sample_rate as usize).map(|_| saw.next().wave).collect()
     }
 
     #[test]
@@ -308,11 +296,10 @@ mod tests {
         };
         let powers = [0.0, 1.0].map(|scrape| {
             let mut saw = SawExciter::new_seeded(48_000.0, 0);
-            let ctx = &mut create_render_context!();
-            saw.set(&SawExciterSettings { scrape, ..settings }, 0, ctx);
+            saw.set(&SawExciterSettings { scrape, ..settings }, 0);
             let (mut near_zero, mut near_peak) = (0.0_f32, 0.0_f32);
             for _ in 0..48_000 {
-                let ScrapedSignal { wave, scrape } = saw.next(ctx);
+                let ScrapedSignal { wave, scrape } = saw.next();
                 if wave.abs() < 0.2 {
                     near_zero = near_zero.max(scrape.abs());
                 } else if wave.abs() > 0.8 {

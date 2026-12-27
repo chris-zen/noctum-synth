@@ -31,15 +31,18 @@ use crate::{
 /// cache makes up for that, and having the voice's tenth in DTCM gains nothing.
 pub const DELAY_SAMPLES: usize = delay_memory_len(SAMPLE_RATE_HZ);
 
-/// What rendering takes at its most, with the copies to codec and USB: 8,148
-/// cycles a sample in `bench-chimera`, while both engines and all knobs change,
-/// and up to 1,050 more for the settings of the engines, a detuned wavetable that
-/// changes its bank among them. That part is an estimate: PERFORMANCE.md.
-const WORST_RENDER_CYCLES: u32 = 300_000;
+/// What a block may take, events and all: 8,000 cycles a sample of the 10,000 it
+/// has. The rest is for the interrupts above this task, USB and the screen.
+pub const MOST_CYCLES: u32 = BLOCK_CYCLE_BUDGET / 10 * 8;
+/// What rendering takes at its most, with the copies to codec, USB and screen:
+/// 6,906 cycles a sample in `bench-chimera`, while both engines and all knobs
+/// change, the engines are at their dearest settings and both effects are on.
+/// See PERFORMANCE.md.
+const WORST_RENDER_CYCLES: u32 = 230_000;
 /// What the events of a block may take before the last of them. Fixed, and not
 /// what recent blocks have left: a program or a note among the events can make
 /// this very block's rendering several times dearer than theirs was.
-const EVENT_CYCLES: u32 = BLOCK_CYCLE_BUDGET - WORST_RENDER_CYCLES;
+const EVENT_CYCLES: u32 = MOST_CYCLES - WORST_RENDER_CYCLES;
 
 static EXECUTOR: InterruptExecutor = InterruptExecutor::new();
 

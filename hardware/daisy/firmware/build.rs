@@ -11,8 +11,23 @@ fn main() {
 
 /// The linker script for the features of this build.
 fn linker_script() -> String {
-    let script = fs::read_to_string("memory-bootloader-sram.x")
+    let mut script = fs::read_to_string("memory-bootloader-sram.x")
         .expect("failed to read firmware memory-bootloader-sram.x");
+    // Chimera works out its rings and corners with these at each control update.
+    let is_chimera = ["CARGO_FEATURE_CHIMERA", "CARGO_FEATURE_BENCH_CHIMERA"]
+        .iter()
+        .any(|feature| env::var_os(feature).is_some());
+    if is_chimera {
+        let pattern = "        *(.text.*micromath*)\n";
+        assert!(
+            script.contains(pattern),
+            "ITCM pattern to add the functions of libm after not found"
+        );
+        let libm = ["4expf", "6expm1f", "5atanf", "6atan2f"]
+            .map(|function| format!("        *(.text.*4libm4math{function}*)\n"))
+            .concat();
+        script = script.replace(pattern, &format!("{pattern}{libm}"));
+    }
     // With the larger filter models, or three or four voices to a block, the
     // audio code does not fit ITCM: their control-rate updates stay in AXI SRAM with the
     // rest of the program.

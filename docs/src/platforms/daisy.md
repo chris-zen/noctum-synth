@@ -231,7 +231,8 @@ file: it does not count towards those 480 KiB.
 `firmware/memory-bootloader-sram.x` decides it.
 
 - **ITCM:** the functions marked `#[audio_rate]` or `#[control_rate]` in the
-  source, plus a few maths and memory-copy routines from other libraries.
+  source, plus a few maths and memory-copy routines from other libraries. Chimera's
+  builds add four functions of `libm` (`firmware/build.rs`).
 - **D2 SRAM:** drawing the screen, storing programs, and reading SysEx. These are
   chosen by module name. Nothing the audio code calls may be here.
 - **AXI SRAM:** everything else.
@@ -300,11 +301,11 @@ Chimera with its screen, which the probe loads into RAM, measured on 2026-12-27:
 
 | | Room | Chimera |
 | --- | --: | --: |
-| Image, without the D2 code | 480 KiB | 348 KiB |
-| Image and D2 code | 512 KiB | 406 KiB |
-| ITCM code | 64 KiB | 56 KiB |
+| Image, without the D2 code | 480 KiB | 355 KiB |
+| Image and D2 code | 512 KiB | 414 KiB |
+| ITCM code | 64 KiB | 60 KiB |
 | DTCM variables | 128 KiB | 30 KiB |
-| Stack used at start-up, of what is left | 98 KiB | 39 KiB |
+| Stack used at start-up, of what is left | 96 KiB | 42 KiB |
 | D2 transfer buffers | 32 KiB | 14 KiB |
 | D2 code | 256 KiB | 58 KiB |
 

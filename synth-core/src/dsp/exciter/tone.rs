@@ -51,6 +51,12 @@ impl Tone {
             .as_f32()
     }
 
+    /// Takes the settings of `other`, which moves in the same way.
+    pub(super) const fn set_like(&mut self, other: &Self) {
+        self.coefficient = other.coefficient;
+        self.treble = other.treble;
+    }
+
     #[inline]
     #[audio_rate]
     pub(super) fn next(&mut self, sample: f32) -> f32 {

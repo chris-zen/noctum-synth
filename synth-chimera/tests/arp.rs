@@ -247,6 +247,26 @@ fn keys_after_a_stretch_of_clock_start_one_step_at_a_time() {
 }
 
 #[test]
+fn keys_that_are_up_before_they_play_leave_no_steps_behind() {
+    let play = |taps: usize, with_pedal: bool| {
+        let mut engine = arp_engine(&arp_patch());
+        for _ in 0..taps {
+            engine.sustain_pedal(with_pedal);
+            press(&mut engine, &KEYS);
+            release(&mut engine, &KEYS);
+            engine.sustain_pedal(false);
+        }
+        press(&mut engine, &KEYS);
+        render(&mut engine, 2.0 * STEP)
+    };
+    let expected = play(0, false);
+    assert!(peak(&expected) > 0.01);
+    for with_pedal in [false, true] {
+        assert!(play(20, with_pedal) == expected, "pedal {with_pedal}");
+    }
+}
+
+#[test]
 fn midi_clock_is_ignored_unless_asked_for() {
     let mut engine = arp_engine(&arp_patch());
     for tick in 0..48 {

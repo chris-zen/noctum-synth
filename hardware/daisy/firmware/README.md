@@ -122,13 +122,14 @@ dfu-util -a 0 -s 0x90040000:leave -D target/restore.bin -d ,0483:df11
 ```
 
 **The self-test** sends MIDI into the firmware's own decoder, with the codec
-silent: every factory patch, 20,000 messages at full speed, a new program every
+silent: every factory patch, 20,000 messages at full speed, the same under an
+arpeggio, a new program every
 20 ms with all knobs moving, bursts with program changes after a quiet time, All
 Sound Off, MIDI clock, and 150 saves under a held
 chord. Then it puts inputs where the encoders do: a knob turned and saved, Init,
 and every view, tab, list and the menu under the heaviest factory patch, while the
 screen draws. Saves go to a simulated flash in SDRAM that is as slow as the chip can be; the real
-one is only read. It logs load, peak, stack and frames drawn, and `make` fails if a block is late, a
+one is only read. It logs load, peak, stack and frames drawn, and `make` fails if a block is late or takes more than 8,000 cycles a sample, a
 note hangs, less than a quarter of the stack stays free or the real flash has
 changed. It needs no USB cable.
 

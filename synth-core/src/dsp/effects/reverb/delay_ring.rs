@@ -4,6 +4,8 @@
 //! sample per frame ages all of them at once. A line is written at its start
 //! and read any number of samples later, so a reverb tank can tap it anywhere.
 
+use core::ops::Range;
+
 use crate::{dsp::effects::delay_line::clamp_stored_sample, math::F32};
 
 /// One delay line's region of a [`Ring`].
@@ -82,13 +84,24 @@ impl RingState {
         }
     }
 
+    /// [`Self::advance`] by `frames`, at most `size`.
+    pub(super) const fn advance_by(&mut self, frames: usize, size: usize) {
+        let before_wrap = if self.head < frames { size } else { 0 };
+        self.head = self.head + before_wrap - frames;
+        self.written = if self.written + frames < size {
+            self.written + frames
+        } else {
+            size
+        };
+    }
+
     /// Frames since the ring was cleared, counted up to its size.
     pub(super) fn written(&self) -> usize {
         self.written
     }
 }
 
-/// A ring's memory for one frame.
+/// A ring's memory for one frame, or for a run of frames that starts with it.
 pub(super) struct Ring<'a> {
     samples: &'a mut [f32],
     state: RingState,
@@ -166,6 +179,147 @@ impl<'a> Ring<'a> {
         } else {
             index
         }
+    }
+}
+
+/// A delay that moves from frame to frame.
+#[derive(Clone, Copy)]
+pub(super) struct Sweep<'a> {
+    pub(super) delay: f32,
+    /// What each frame adds to `delay`, before `sign`.
+    pub(super) offsets: &'a [f32],
+    pub(super) sign: f32,
+}
+
+/// Several frames of one line at a time, as many as the slices have, with the results
+/// of the methods above frame by frame. Most runs are in one piece of memory,
+/// and those need no test for each sample of where it is.
+///
+/// After a run of one line others can have theirs for the same frames. But the run
+/// that writes a line covers as many samples of the end of the line placed before it,
+/// so read that one first.
+impl Ring<'_> {
+    /// [`Self::read_fractional`] in each frame.
+    #[inline(always)]
+    pub(super) fn read_run(&mut self, line: Line, sweep: Sweep<'_>, output: &mut [f32]) {
+        let Sweep {
+            delay,
+            offsets,
+            sign,
+        } = sweep;
+        let reach = offsets
+            .iter()
+            .fold(0.0_f32, |reach, offset| reach.max(offset.abs()));
+        let limit = |delay: f32| delay.max(1.0).min((line.len - 1) as f32);
+        let shortest = limit(delay - reach) as usize;
+        let longest = limit(delay + reach) as usize + 1;
+        let frames = output.len();
+        let delays = offsets.iter().map(|offset| delay + sign * offset);
+        if shortest >= self.state.written + frames {
+            output.fill(0.0);
+        } else if let Some(range) = self.written_piece(line, shortest, longest, frames) {
+            let piece = &self.samples[range];
+            for (later_frames, (output, delay)) in
+                (0..frames).rev().zip(output.iter_mut().zip(delays))
+            {
+                let delay = limit(delay);
+                let whole = delay as usize;
+                let fraction = delay - whole as f32;
+                let position = whole - shortest + later_frames;
+                if let Some([newer, older]) = piece[position..].first_chunk() {
+                    *output = newer + (older - newer) * fraction;
+                }
+            }
+        } else {
+            self.frame_by_frame(
+                |ring, n| output[n] = ring.read_fractional(line, delay + sign * offsets[n]),
+                frames,
+            );
+        }
+    }
+
+    /// [`Self::allpass`] in each frame, of `samples` in place.
+    #[inline(always)]
+    pub(super) fn allpass_run(&mut self, line: Line, delay: usize, samples: &mut [f32], gain: f32) {
+        let frames = samples.len();
+        let range = if delay >= frames {
+            self.written_piece(line, 0, delay, frames)
+        } else {
+            None
+        };
+        let Some(range) = range else {
+            self.frame_by_frame(
+                |ring, n| samples[n] = ring.allpass(line, delay, samples[n], gain),
+                frames,
+            );
+            return;
+        };
+        let (stored, before) = self.samples[range].split_at_mut(frames);
+        let delayed = &before[delay - frames..];
+        for ((sample, stored), delayed) in samples
+            .iter_mut()
+            .zip(stored.iter_mut().rev())
+            .zip(delayed.iter().rev())
+        {
+            let input = *sample + delayed * gain;
+            *stored = clamp_stored_sample(input);
+            *sample = delayed - input * gain;
+        }
+    }
+
+    /// [`Self::write`] in each frame.
+    #[inline(always)]
+    pub(super) fn write_run(&mut self, line: Line, samples: &[f32]) {
+        if let Some(range) = self.piece(line, 0, 0, samples.len()) {
+            for (stored, sample) in self.samples[range].iter_mut().rev().zip(samples) {
+                *stored = clamp_stored_sample(*sample);
+            }
+        } else {
+            self.frame_by_frame(|ring, n| ring.write(line, samples[n]), samples.len());
+        }
+    }
+
+    /// Out of line, since most runs do without.
+    #[inline(never)]
+    fn frame_by_frame(&mut self, mut process: impl FnMut(&mut Self, usize), frames: usize) {
+        let state = self.state;
+        for n in 0..frames {
+            process(self, n);
+            self.state.advance(self.samples.len());
+        }
+        self.state = state;
+    }
+
+    /// [`Self::piece`], if all of it that is read has been written.
+    #[inline(always)]
+    fn written_piece(
+        &self,
+        line: Line,
+        shortest: usize,
+        longest: usize,
+        frames: usize,
+    ) -> Option<Range<usize>> {
+        if longest > self.state.written {
+            return None;
+        }
+        self.piece(line, shortest, longest, frames)
+    }
+
+    /// Where the samples of `line` are that `frames` frames find at the delays from
+    /// `shortest` to `longest`, or `None` if the end of the ring divides them. The
+    /// last frame's are the first, and one frame finds them one place after the next.
+    #[inline(always)]
+    fn piece(
+        &self,
+        line: Line,
+        shortest: usize,
+        longest: usize,
+        frames: usize,
+    ) -> Option<Range<usize>> {
+        let size = self.samples.len();
+        let start = (self.state.head + line.start + shortest + size + 1 - frames) % size;
+        let end = start + longest - shortest + frames;
+        (end <= size).then_some(start..end)
     }
 }
 

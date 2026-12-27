@@ -196,9 +196,11 @@ impl ArpEngine {
         self.clock.midi_tick();
     }
 
-    /// Forgets the steps that the MIDI clock counted while there was nothing
-    /// to play, which would otherwise all play at once on the next key. Call it
-    /// after [`Self::midi_clock_tick`]; with notes to play it does nothing.
+    /// Forgets the steps that are due while there is nothing to play: those that
+    /// the MIDI clock counted, and the first ones of keys that went up before they
+    /// played. Otherwise they all play at once on the next key. Call it after
+    /// [`Self::midi_clock_tick`] and [`Self::note_off`]; with notes to play it does
+    /// nothing.
     pub fn drop_missed_steps(&mut self) {
         if self.sequence.is_empty() {
             self.clock.drop_pending();

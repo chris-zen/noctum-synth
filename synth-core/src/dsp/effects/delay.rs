@@ -182,6 +182,42 @@ impl DampedFeedbackDelay {
         Some(self.damped)
     }
 
+    /// Processes the samples of `input`, with the result of [`Self::next`] for each to
+    /// the last bit, in less time. Returns whether it did: not when `buffer` is too
+    /// short, and then `output` is as it was. It must be as long as `input`.
+    #[inline(never)]
+    pub fn render(
+        &mut self,
+        input: &[f32],
+        output: &mut [f32],
+        buffer: &mut [f32],
+        settings: DampedFeedbackDelaySettings,
+        sample_rate: f32,
+    ) -> bool {
+        let Some(mut delay) = DelayLine::new(buffer, &mut self.line) else {
+            return false;
+        };
+        let damping = self.damping.coefficient(settings.damping_hz, sample_rate);
+        let max_delay = delay.max_delay();
+        let target = settings.delay_samples;
+        let settled = self.time.settle(target, max_delay);
+        let mut damped = self.damped;
+        for (input, output) in input.iter().zip(output) {
+            let delayed = match settled {
+                Some(settled) => delay.read_crossfaded(settled, settled, 1.0),
+                None => {
+                    let (old, new, fade) = self.time.retarget(target, max_delay, sample_rate);
+                    delay.read_crossfaded(old, new, fade)
+                }
+            };
+            damped += (delayed - damped) * damping;
+            delay.write(input + soft_clip(damped * settings.feedback, 1.0));
+            *output = damped;
+        }
+        self.damped = damped;
+        true
+    }
+
     /// Forgets the line's history, the delay time and the damping state.
     pub fn clear(&mut self) {
         self.line.clear();
@@ -220,5 +256,28 @@ mod tests {
         let first = peak(500..520);
         let second = peak(1_000..1_040);
         assert!(first > 0.3 && second > 0.05 && second < 0.6 * first);
+    }
+
+    #[test]
+    fn a_run_is_the_samples_one_by_one_to_the_last_bit() {
+        let mut memories = [std::vec![0.3; 2_000], std::vec![0.3; 2_000]];
+        let [by_run, by_sample] = &mut memories;
+        let (mut runs, mut samples) = <(DampedFeedbackDelay, DampedFeedbackDelay)>::default();
+        for block in 0..600 {
+            // Now and then a step too small to follow, and a long one.
+            let settings = DampedFeedbackDelaySettings {
+                delay_samples: [500.25, 505.0, 1_700.5, 3_000.0][block / 100 % 4],
+                feedback: 0.9,
+                damping_hz: if block < 300 { 3_000.0 } else { 900.0 },
+            };
+            let input: [f32; 32] =
+                core::array::from_fn(|n| if block % 40 < 3 { n as f32 / 40.0 } else { 0.0 });
+            let mut output = [0.0; 32];
+            assert!(runs.render(&input, &mut output, by_run, settings, 48_000.0));
+            for (input, output) in input.into_iter().zip(output) {
+                let expected = samples.next(input, by_sample, settings, 48_000.0);
+                assert_eq!(Some(output.to_bits()), expected.map(f32::to_bits));
+            }
+        }
     }
 }

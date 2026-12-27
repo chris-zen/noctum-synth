@@ -1092,6 +1092,60 @@ fn the_output_does_not_depend_on_the_buffer_size_or_old_memory() {
     assert_eq!(render_with(1.0, 37), expected);
 }
 
+/// The parts of the engine render in runs that end where something changes. This has
+/// all that ends one: arpeggiator steps, control updates, changes of engine, mixes
+/// that close, and voice and effects that fall silent.
+#[test]
+fn runs_of_any_length_sound_the_same() {
+    let render_with = |exciter, resonator, frames: usize| {
+        let mut patch = patch(exciter, resonator);
+        patch.arp.enabled = true;
+        patch.clock.bpm = 250.0;
+        patch.resonator.damping = 0.8;
+        patch.delay.mix = 0.4;
+        patch.delay.time = 0.1;
+        patch.reverb.mix = 0.4;
+        patch.reverb.decay = 0.0;
+        // Old memory that would show in the output if it were ever read.
+        let memory = vec![f32::NAN; delay_memory_len(SAMPLE_RATE)];
+        let mut engine = SynthEngine::new(SAMPLE_RATE, memory).unwrap();
+        engine.apply_patch(&patch);
+        let mut samples = Vec::new();
+        let mut play = |engine: &mut SynthEngine<Vec<f32>>, seconds: f32| {
+            let mut part = vec![0.0; 2 * (seconds * SAMPLE_RATE) as usize];
+            for buffer in part.chunks_mut(2 * frames) {
+                engine.process_interleaved(buffer, 2);
+            }
+            samples.append(&mut part);
+        };
+        engine.note_on(40, 1.0);
+        engine.note_on(52, 1.0);
+        play(&mut engine, 0.2);
+        engine.set_param(ParamId::DelayMix, 0.0);
+        engine.set_param(ParamId::ExciterEngine, 0.0);
+        engine.set_param(ParamId::ResonatorEngine, 2.0);
+        play(&mut engine, 0.3);
+        engine.note_off(40);
+        engine.note_off(52);
+        engine.set_param(ParamId::ResonatorDamping, 1.0);
+        play(&mut engine, 2.5);
+        assert!(!engine.is_sounding());
+        engine.note_on(47, 0.7);
+        play(&mut engine, 0.05);
+        assert!(samples.iter().all(|sample| sample.is_finite()));
+        samples
+    };
+    for (exciter, resonator) in combinations() {
+        let expected = render_with(exciter, resonator, 1);
+        for frames in [31, 1_000] {
+            assert!(
+                render_with(exciter, resonator, frames) == expected,
+                "{exciter:?} {resonator:?} {frames}"
+            );
+        }
+    }
+}
+
 #[test]
 fn bad_rates_and_short_memory_are_refused() {
     for rate in [0.0, -48_000.0, f32::NAN, f32::INFINITY] {

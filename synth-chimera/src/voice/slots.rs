@@ -1,6 +1,9 @@
 //! Changing an engine while it sounds.
 
 use synth_core::dsp::effects::equal_power_gains;
+use synth_placement::audio_rate;
+
+use crate::voice::MAX_RUN;
 
 const FADE_SECONDS: f32 = 0.03;
 /// How much sooner than a fade a struck engine is at full level, if it was
@@ -50,10 +53,6 @@ impl<E> Slots<E> {
 
     pub(super) const fn playing(&self) -> &E {
         &self.engines[self.playing]
-    }
-
-    pub(super) const fn playing_slot(&self) -> usize {
-        self.playing
     }
 
     pub(super) const fn playing_mut(&mut self) -> &mut E {
@@ -110,45 +109,53 @@ impl<E> Slots<E> {
         }
     }
 
-    /// Renders each engine that sounds and adds up the results.
-    #[inline(always)]
-    pub(super) fn render<T: core::ops::Add<Output = T>>(
-        &mut self,
-        mut render: impl FnMut(&mut E, SlotInput) -> T,
-    ) -> T {
-        let playing = SlotInput {
-            slot: self.playing,
-            gain: 1.0,
-            plays_note: true,
-        };
-        if !self.is_fading() {
-            return render(&mut self.engines[playing.slot], playing);
-        }
-        self.progress += self.step;
-        let (old, new) = equal_power_gains(self.progress);
+    /// Moves a change on by `samples`, at most [`MAX_RUN`], and returns how loud
+    /// each engine is in them.
+    #[audio_rate]
+    pub(super) fn advance(&mut self, samples: usize) -> Levels {
         let struck = self.entrance == Entrance::Struck;
-        self.struck_gain = (self.struck_gain + RISE_SPEED * self.step).min(1.0);
-        let playing = SlotInput {
-            gain: if struck { self.struck_gain } else { new },
-            ..playing
+        let mut levels = Levels {
+            playing: [1.0; MAX_RUN],
+            leaving: [0.0; MAX_RUN],
+            fading: 0,
+            shares_note: !struck,
         };
-        let leaving = SlotInput {
-            slot: 1 - self.playing,
-            gain: old,
-            plays_note: !struck,
-        };
-        render(&mut self.engines[playing.slot], playing)
-            + render(&mut self.engines[leaving.slot], leaving)
+        let gains = levels.playing.iter_mut().zip(&mut levels.leaving);
+        for (playing, leaving) in gains.take(samples) {
+            if !self.is_fading() {
+                break;
+            }
+            self.progress += self.step;
+            let (old, new) = equal_power_gains(self.progress);
+            self.struck_gain = (self.struck_gain + RISE_SPEED * self.step).min(1.0);
+            *playing = if struck { self.struck_gain } else { new };
+            *leaving = old;
+            levels.fading += 1;
+        }
+        levels
+    }
+
+    /// The engine that plays, and the one that fades out during a change, each
+    /// with its slot.
+    pub(super) const fn both_mut(&mut self) -> [(usize, &mut E); 2] {
+        let [first, second] = &mut self.engines;
+        if self.playing == 0 {
+            [(0, first), (1, second)]
+        } else {
+            [(1, second), (0, first)]
+        }
     }
 }
 
-/// What an engine needs to know of its slot to render a sample.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct SlotInput {
-    pub slot: usize,
-    pub gain: f32,
-    /// Not left alone to fade out.
-    pub plays_note: bool,
+/// How loud the engines are for a run of samples during a change.
+pub(super) struct Levels {
+    pub playing: [f32; MAX_RUN],
+    pub leaving: [f32; MAX_RUN],
+    /// The samples, from the first on, in which the other engine still sounds.
+    pub fading: usize,
+    /// Whether that one plays the current note too, and is not left alone to fade
+    /// out.
+    pub shares_note: bool,
 }
 
 #[cfg(test)]
@@ -159,22 +166,26 @@ mod tests {
     fn a_crossfade_keeps_the_slot_and_ends_with_the_new_engine_alone() {
         let mut slots = Slots::new(1_000.0, 'a', '-');
         slots.change_to('b', Entrance::CrossFade);
-        let mut heard = [0.0; 2];
-        for _ in 0..15 {
-            slots.render(|engine, input| {
-                assert_eq!(*engine, ['a', 'b'][input.slot]);
-                assert!(input.plays_note);
-                heard[input.slot] = input.gain;
-                0.0
-            });
+        assert_eq!(
+            slots.both_mut().map(|(slot, e)| (slot, *e)),
+            [(1, 'b'), (0, 'a')]
+        );
+        let levels = slots.advance(15);
+        assert!(levels.shares_note);
+        assert_eq!(levels.fading, 15);
+        for gain in [levels.playing[14], levels.leaving[14]] {
+            assert!((gain - 0.707).abs() < 0.01);
         }
-        assert!(heard.iter().all(|gain| (gain - 0.707).abs() < 0.01));
-        for _ in 0..20 {
-            slots.render(|_, _| 0.0);
-        }
+        // Another 15 samples are left of the change, give or take one.
+        let levels = slots.advance(20);
+        assert!((14..=16).contains(&levels.fading));
+        assert_eq!(
+            levels.playing[levels.fading..],
+            [1.0; MAX_RUN][levels.fading..]
+        );
         assert!(!slots.is_fading());
         assert_eq!(*slots.playing(), 'b');
-        assert_eq!(slots.render(|_, input| input.gain), 1.0);
+        assert_eq!(slots.advance(1).fading, 0);
     }
 
     #[test]
@@ -182,34 +193,50 @@ mod tests {
         let mut slots = Slots::new(1_000.0, 'a', '-');
         slots.change_to('b', Entrance::Struck);
         slots.for_each(|engine| assert_eq!(*engine, 'b'));
-        slots.render(|engine, input| {
-            assert_eq!(input.plays_note, *engine == 'b');
-            assert_eq!(input.gain == 1.0, *engine == 'b');
-            0.0
-        });
+        let levels = slots.advance(1);
+        assert!(!levels.shares_note);
+        assert_eq!(levels.playing[0], 1.0);
+        assert!(levels.leaving[0] < 1.0);
     }
 
     #[test]
     fn a_strike_during_a_crossfade_leaves_the_old_engine_alone_and_steps_nothing() {
         let mut slots = Slots::new(48_000.0, 'a', '-');
         slots.change_to('b', Entrance::CrossFade);
-        let mut gains = [1.0, 0.0];
-        let mut render = |slots: &mut Slots<char>, samples: usize| {
+        let mut gains = [0.0, 1.0];
+        let mut advance = |slots: &mut Slots<char>, samples: usize| {
             for _ in 0..samples {
-                slots.render(|_, input| {
-                    assert!((input.gain - gains[input.slot]).abs() < 0.01);
-                    gains[input.slot] = input.gain;
-                    0.0
-                });
+                let levels = slots.advance(1);
+                let now = [levels.playing[0], levels.leaving[0]];
+                for (gain, now) in gains.iter_mut().zip(now) {
+                    assert!((now - *gain).abs() < 0.01);
+                    *gain = now;
+                }
             }
             gains
         };
-        render(&mut slots, 300);
+        advance(&mut slots, 300);
         slots.strike();
-        assert_eq!(render(&mut slots, 144)[1], 1.0);
-        slots.render(|engine, input| {
-            assert_eq!(input.plays_note, *engine == 'b');
-            0.0
-        });
+        assert_eq!(advance(&mut slots, 144)[0], 1.0);
+        assert!(!slots.advance(1).shares_note);
+    }
+
+    #[test]
+    fn a_long_run_is_as_many_short_ones() {
+        let changing = || {
+            let mut slots = Slots::new(1_000.0, 'a', '-');
+            slots.change_to('b', Entrance::CrossFade);
+            slots
+        };
+        let (mut long, mut short) = (changing(), changing());
+        for _ in 0..2 {
+            let levels = long.advance(MAX_RUN);
+            for sample in 0..MAX_RUN {
+                let one = short.advance(1);
+                assert_eq!(one.playing[0], levels.playing[sample]);
+                assert_eq!(one.leaving[0], levels.leaving[sample]);
+                assert_eq!(one.fading == 1, sample < levels.fading);
+            }
+        }
     }
 }

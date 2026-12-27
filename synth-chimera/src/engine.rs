@@ -6,7 +6,6 @@ use synth_core::{
     ControlMessage, KeyMode,
     arp::{ArpEngine, ArpEvent, ArpParams},
     control::ModulationRoute,
-    create_render_context,
     dsp::{SOFT_LIMIT_CEILING, parameter_smoother::ParameterSmoother},
     midi::clock::{MidiClockFollower, MidiClockMode, MidiRealtimeEvent},
     pressed_keys::PressedKeys,
@@ -97,6 +96,9 @@ pub struct SynthEngine<Memory> {
     arp_divide: ClockDivision,
     /// The note that the arpeggiator plays.
     arp_note: Option<u8>,
+    /// Samples until the arpeggiator plays what falls due in the control period
+    /// after them.
+    until_arp: usize,
     clock: MidiClockFollower,
     /// Beats per minute in use: the patch's, or MIDI clock's.
     tempo_bpm: f32,
@@ -145,6 +147,7 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
             arp_params: ArpParams::default(),
             arp_divide: patch.clock.divide,
             arp_note: None,
+            until_arp: 0,
             clock: MidiClockFollower::new(sample_rate),
             tempo_bpm: patch.clock.bpm,
             effects_from: None,
@@ -231,6 +234,9 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
         if self.arp_params.enabled {
             self.arp_keys.release(note);
             self.arp.note_off(note);
+            // Of a key that went down and up between two buffers, the first step.
+            // Many such keys would have the next one play them all at once.
+            self.arp.drop_missed_steps();
         } else {
             self.player.note_off(&mut self.pool, note);
         }
@@ -398,43 +404,73 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
             buffer.fill(0.0);
             return;
         }
-        let ctx = &mut create_render_context!();
         self.clock.advance(buffer.len() / channels);
-        let mut frames = buffer.chunks_exact_mut(channels);
-        for frame in &mut frames {
-            if self.arp_params.enabled {
-                self.step_arp();
+        let whole_frames = buffer.len() / channels * channels;
+        let (mut frames, remainder) = buffer.split_at_mut(whole_frames);
+        remainder.fill(0.0);
+        while self.arp_params.enabled && !frames.is_empty() {
+            if self.until_arp == 0 {
+                self.until_arp = CONTROL_PERIOD;
+                self.advance_arp();
             }
-            let memory = self.memory.as_mut();
-            let (voice_memory, effect_memory) = memory.split_at_mut(VOICES * self.memory_per_voice);
-            let [block] = self.pool.blocks_mut();
-            let voices = block.render(voice_memory, self.memory_per_voice, ctx);
-            let gain = OUTPUT_GAIN * self.volume.render_audio();
-            match self.effects.process(voices, effect_memory, EFFECTS_CEILING) {
-                None => frame.fill(gain * voices),
-                Some((left, right)) => write_stereo(frame, gain * left, gain * right),
-            }
+            let samples = self.until_arp.min(frames.len() / channels);
+            let (due, rest) = frames.split_at_mut(samples * channels);
+            self.until_arp -= samples;
+            self.render(due, channels);
+            frames = rest;
         }
-        frames.into_remainder().fill(0.0);
+        self.render(frames, channels);
     }
 
-    /// Plays what the arpeggiator has due at this sample.
+    /// Plays the notes that start and end within a control period, all at its start:
+    /// less than a millisecond early. Within one, each would have the voice compute
+    /// all its coefficients again, which takes a block on the Daisy over its limit
+    /// while engines change.
     #[audio_rate]
-    fn step_arp(&mut self) {
-        match self.arp.advance(1) {
-            Some(ArpEvent::Step(note)) => {
+    fn advance_arp(&mut self) {
+        for _ in 0..CONTROL_PERIOD {
+            if let Some(event) = self.arp.advance(1) {
+                self.play_arp(event);
+            }
+        }
+    }
+
+    /// Fills whole frames, for which no note starts or ends.
+    fn render(&mut self, buffer: &mut [f32], channels: usize) {
+        for frames in buffer.chunks_mut(CONTROL_PERIOD * channels) {
+            let frames = frames.chunks_exact_mut(channels);
+            let (voice_memory, effect_memory) = self
+                .memory
+                .as_mut()
+                .split_at_mut(VOICES * self.memory_per_voice);
+            let [block] = self.pool.blocks_mut();
+            let mut sides = [[0.0; CONTROL_PERIOD]; 2];
+            let [left, right] = &mut sides;
+            let (left, right) = (&mut left[..frames.len()], &mut right[..frames.len()]);
+            block.render(left, voice_memory, self.memory_per_voice);
+            self.effects
+                .process(left, right, effect_memory, EFFECTS_CEILING);
+            for (frame, (left, right)) in frames.zip(left.iter().zip(right)) {
+                let gain = OUTPUT_GAIN * self.volume.render_audio();
+                write_stereo(frame, gain * left, gain * *right);
+            }
+        }
+    }
+
+    fn play_arp(&mut self, event: ArpEvent) {
+        match event {
+            ArpEvent::Step(note) => {
                 if let Some(last) = self.arp_note.replace(note) {
                     self.player.note_off(&mut self.pool, last);
                 }
                 let velocity = self.arp.current_velocity();
                 self.player.note_on(&mut self.pool, note, velocity);
             }
-            Some(ArpEvent::Release(_)) => {
+            ArpEvent::Release(_) => {
                 if let Some(last) = self.arp_note.take() {
                     self.player.note_off(&mut self.pool, last);
                 }
             }
-            None => {}
         }
     }
 
@@ -507,7 +543,11 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
                 self.arp_keys.clear();
                 self.player.set_sustain_pedal(&mut self.pool, self.pedal);
             }
-            _ => self.arp.set_params(&self.arp_params),
+            _ => {
+                self.arp.set_params(&self.arp_params);
+                // As in `note_off`: this may have let the last notes go.
+                self.arp.drop_missed_steps();
+            }
         }
     }
 
@@ -573,5 +613,61 @@ fn write_stereo(frame: &mut [f32], left: f32, right: f32) {
             rest.fill(0.5 * (left + right));
         }
         rest => rest.fill(0.5 * (left + right)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+
+    use std::{vec, vec::Vec};
+
+    use crate::patch::{ExciterEngine, ResonatorEngine};
+
+    use super::*;
+
+    const SAMPLE_RATE: f32 = 48_000.0;
+
+    /// On the Daisy a block has time for one set of coefficients while engines
+    /// change, not for another one at each step that starts or ends in it.
+    #[test]
+    fn arpeggiator_steps_cost_no_coefficients_of_their_own() {
+        let mut patches = [Patch::default(); 2];
+        for patch in &mut patches {
+            patch.arp.enabled = true;
+            // The steps drift through the blocks.
+            patch.clock.bpm = 247.0;
+            patch.clock.divide = ClockDivision::ALL[ClockDivision::ALL.len() - 1];
+        }
+        patches[1].exciter.engine = ExciterEngine::Additive;
+        patches[1].resonator.engine = ResonatorEngine::Modal;
+
+        let memory: Vec<f32> = vec![0.0; delay_memory_len(SAMPLE_RATE)];
+        let mut engine = SynthEngine::new(SAMPLE_RATE, memory).unwrap();
+        engine.apply_patch(&patches[0]);
+        for key in [40, 47, 52] {
+            engine.note_on(key, 1.0);
+        }
+        let mut buffer = [0.0; CONTROL_PERIOD];
+        let mut notes = Vec::new();
+        for block in 0..3_000 {
+            let is_change = block % 60 == 0;
+            if is_change {
+                engine.apply_patch(&patches[block / 60 % 2]);
+            }
+            let before = applies(&mut engine);
+            engine.process_interleaved(&mut buffer, 1);
+            // A note that starts as the engines change settles the old ones first.
+            let most = if is_change { 2 } else { 1 };
+            let count = applies(&mut engine) - before;
+            assert!(count <= most, "{count} times in block {block}");
+            notes.extend(engine.arp_note);
+            notes.dedup();
+        }
+        assert!(notes.len() > 100, "{} notes", notes.len());
+    }
+
+    fn applies(engine: &mut SynthEngine<Vec<f32>>) -> u32 {
+        engine.pool.blocks_mut()[0].applies()
     }
 }

@@ -4,8 +4,9 @@
 //! ends too. Each pair is played held, with its macros moving,
 //! with notes every block, while its engines change, with an LFO and an
 //! envelope that move every destination of the modulation, and by the
-//! arpeggiator. Results are cycles per sample, of the 10,000 there are at
-//! 48 kHz. See PERFORMANCE.md.
+//! arpeggiator, also while its engines change. Results are cycles per sample, of the
+//! 10,000 there are at 48 kHz, and a hash of all that was rendered: a change that only
+//! makes the engine faster keeps it. See PERFORMANCE.md.
 #![no_std]
 #![no_main]
 
@@ -29,6 +30,9 @@ const WARMUP_BLOCKS: usize = 128;
 const MEASURED_BLOCKS: usize = 512;
 /// Past the longest delay that the cases use, so that its memory has sound.
 const EFFECT_WARMUP_BLOCKS: usize = 1_000;
+/// Words that a case must have in its name to run, with commas between them, as in
+/// `Saw,Modal,sdram+fx`: without any, all do.
+const ONLY: Option<&str> = option_env!("NOCTUM_BENCH_ONLY");
 /// Blocks in which a change of engine is over.
 const FADE_BLOCKS: usize = 60;
 
@@ -62,7 +66,9 @@ fn main() -> ! {
     ] {
         for exciter in ExciterEngine::ALL {
             for resonator in ResonatorEngine::ALL {
-                run_case(place, memory, effects, settings, exciter, resonator);
+                if is_wanted(&[exciter.name(), resonator.name(), place]) {
+                    run_case(place, memory, effects, settings, exciter, resonator);
+                }
             }
         }
     }
@@ -72,7 +78,11 @@ fn main() -> ! {
         ("none", 0.0, 0.0),
         ("delay", 0.5, 0.0),
         ("reverb", 0.0, 0.5),
+        ("both", 0.5, 0.5),
     ] {
+        if !is_wanted(&["effect", name]) {
+            continue;
+        }
         let mut engine =
             SynthEngine::new(SAMPLE_RATE_HZ, &mut *memory).expect("the memory is long enough");
         let mut patch = Patch::default();
@@ -89,10 +99,11 @@ fn main() -> ! {
         }
         let held = measure(&mut engine, MEASURED_BLOCKS, |_, _| {});
         defmt::info!(
-            "case=effect-{} cycles_per_sample held={} held_max={}",
+            "case=effect-{} cycles_per_sample held={} held_max={} hash={=u32:08x}",
             name,
             held.average,
             held.maximum,
+            held.hash,
         );
     }
     defmt::info!("Chimera benchmark complete");
@@ -101,12 +112,19 @@ fn main() -> ! {
     }
 }
 
+fn is_wanted(words: &[&str]) -> bool {
+    ONLY.is_none_or(|only| only.split(',').all(|word| words.contains(&word)))
+}
+
 /// What each setting of an engine adds, at the end of its range, to that engine
 /// beside one that costs little.
 fn setting_costs(memory: &mut [f32]) {
     let exciters = ExciterEngine::ALL.map(|engine| (engine, ResonatorEngine::Dry));
     let resonators = ResonatorEngine::ALL.map(|engine| (ExciterEngine::Noise, engine));
     for (exciter, resonator) in exciters.into_iter().chain(resonators) {
+        if !is_wanted(&["setting", exciter.name(), resonator.name()]) {
+            continue;
+        }
         let settings = if resonator == ResonatorEngine::Dry {
             exciter.settings()
         } else {
@@ -131,7 +149,7 @@ fn setting_costs(memory: &mut [f32]) {
             let held = measure(&mut engine, MEASURED_BLOCKS, |_, _| {});
             let moving = measure(&mut engine, MEASURED_BLOCKS, move_macros);
             defmt::info!(
-                "case=setting-{}-{}-{} cycles_per_sample held={} held_max={} moving={} moving_max={}",
+                "case=setting-{}-{}-{} cycles_per_sample held={} held_max={} moving={} moving_max={} hash={=u32:08x}",
                 exciter.name(),
                 resonator.name(),
                 setting.map_or("none", |id| id.spec().key),
@@ -139,6 +157,7 @@ fn setting_costs(memory: &mut [f32]) {
                 held.maximum,
                 moving.average,
                 moving.maximum,
+                held.hash ^ moving.hash.rotate_left(1),
             );
         }
     }
@@ -243,47 +262,63 @@ fn run_case(
     // macros still, turned by the knobs, modulated, and turned together with
     // the effects' knobs.
     let mut change_max = [0; 4];
-    for to_exciter in ExciterEngine::ALL {
-        for to_resonator in ResonatorEngine::ALL {
-            if to_exciter == exciter || to_resonator == resonator {
-                continue;
-            }
-            let mut other = patch;
-            other.exciter.engine = to_exciter;
-            other.resonator.engine = to_resonator;
-            if settings {
-                // The engines that leave get these too: a detuned wavetable then
-                // fades to another bank meanwhile.
-                for id in engine_settings().filter(|id| id.spec().choice_count() > 0) {
-                    other.set_param(id, id.spec().min);
+    let mut hash = [
+        held,
+        moving,
+        moving_effects,
+        strikes,
+        chords,
+        arpeggio,
+        modulation,
+        modulated_chords,
+    ]
+    .iter()
+    .fold(0, |hash: u32, timing| hash.rotate_left(1) ^ timing.hash);
+    for other in other_pairs(&patch, settings) {
+        for (kind, maximum) in change_max.iter_mut().enumerate() {
+            let is_moving = kind == 1 || kind == 3;
+            let [from, to] = if kind == 2 {
+                [modulated_patch, modulated(&other)]
+            } else {
+                [patch, other]
+            };
+            let change = measure_change(&mut engine, &from, &to, |engine, block| {
+                if is_moving {
+                    move_macros(engine, block);
                 }
-            }
-            for (kind, maximum) in change_max.iter_mut().enumerate() {
-                let is_moving = kind == 1 || kind == 3;
-                let [from, to] = if kind == 2 {
-                    [modulated_patch, modulated(&other)]
-                } else {
-                    [patch, other]
-                };
-                engine.apply_patch(&from);
-                for _ in 0..FADE_BLOCKS {
-                    render(&mut engine);
+                if kind == 3 && effects {
+                    move_effects(engine, block);
                 }
-                engine.apply_patch(&to);
-                let change = measure(&mut engine, FADE_BLOCKS, |engine, block| {
-                    if is_moving {
-                        move_macros(engine, block);
-                    }
-                    if kind == 3 && effects {
-                        move_effects(engine, block);
-                    }
-                });
-                *maximum = change.maximum.max(*maximum);
-            }
+            });
+            *maximum = change.maximum.max(*maximum);
+            hash = hash.rotate_left(1) ^ change.hash;
         }
     }
+    // The last of these under the arpeggiator, which starts and ends notes meanwhile.
+    engine.all_notes_off();
+    let under_arpeggio = |patch: &Patch| Patch {
+        arp: arpeggiated.arp,
+        clock: arpeggiated.clock,
+        ..*patch
+    };
+    engine.apply_patch(&arpeggiated);
+    for key in [0, 4, 7, 12] {
+        engine.note_on(36 + key, 1.0);
+    }
+    let mut change_arpeggio_max = 0;
+    for other in other_pairs(&patch, settings) {
+        let to = under_arpeggio(&other);
+        let change = measure_change(&mut engine, &arpeggiated, &to, |engine, block| {
+            move_macros(engine, block);
+            if effects {
+                move_effects(engine, block);
+            }
+        });
+        change_arpeggio_max = change.maximum.max(change_arpeggio_max);
+        hash = hash.rotate_left(1) ^ change.hash;
+    }
     defmt::info!(
-        "case={}-{} memory={} cycles_per_sample held={} held_max={} moving={} moving_max={} strikes={} strikes_max={} chords_max={} change_max={} change_moving_max={} modulated={} modulated_max={} modulated_chords_max={} change_modulated_max={} moving_effects_max={} arp_max={} change_effects_max={}",
+        "case={}-{} memory={} cycles_per_sample held={} held_max={} moving={} moving_max={} strikes={} strikes_max={} chords_max={} change_max={} change_moving_max={} modulated={} modulated_max={} modulated_chords_max={} change_modulated_max={} moving_effects_max={} arp_max={} change_effects_max={} change_arp_max={} hash={=u32:08x}",
         exciter.name(),
         resonator.name(),
         place,
@@ -303,7 +338,50 @@ fn run_case(
         moving_effects.maximum,
         arpeggio.maximum,
         change_max[3],
+        change_arpeggio_max,
+        hash,
     );
+}
+
+/// `patch` with another exciter and another resonator, every such pair. With `settings`
+/// the choices that only one engine has are others too, also those of the engines that
+/// leave: a detuned wavetable then fades to another bank meanwhile.
+fn other_pairs(patch: &Patch, settings: bool) -> impl Iterator<Item = Patch> {
+    let patch = *patch;
+    ExciterEngine::ALL
+        .into_iter()
+        .filter(move |engine| *engine != patch.exciter.engine)
+        .flat_map(move |exciter| {
+            ResonatorEngine::ALL
+                .into_iter()
+                .filter(move |engine| *engine != patch.resonator.engine)
+                .map(move |resonator| {
+                    let mut other = patch;
+                    other.exciter.engine = exciter;
+                    other.resonator.engine = resonator;
+                    if settings {
+                        for id in engine_settings().filter(|id| id.spec().choice_count() > 0) {
+                            other.set_param(id, id.spec().min);
+                        }
+                    }
+                    other
+                })
+        })
+}
+
+/// Times the blocks in which `from`, when it has settled, fades to `to`.
+fn measure_change(
+    engine: &mut Engine<'_>,
+    from: &Patch,
+    to: &Patch,
+    control: impl FnMut(&mut Engine<'_>, usize),
+) -> Timing {
+    engine.apply_patch(from);
+    for _ in 0..FADE_BLOCKS {
+        render(engine);
+    }
+    engine.apply_patch(to);
+    measure(engine, FADE_BLOCKS, control)
 }
 
 /// `patch` with a route to every destination: a fast LFO to the macros and the
@@ -362,10 +440,12 @@ fn move_effects(engine: &mut Engine<'_>, block: usize) {
     }
 }
 
-/// Cycles per sample, of all blocks and of the slowest.
+/// Cycles per sample, of all blocks and of the slowest, and a hash of the output.
+#[derive(Clone, Copy)]
 struct Timing {
     average: u32,
     maximum: u32,
+    hash: u32,
 }
 
 /// Times `control` and the rendering of a block together.
@@ -376,22 +456,27 @@ fn measure(
 ) -> Timing {
     let mut total = 0_u64;
     let mut maximum = 0;
+    let mut hash = 0x811c_9dc5;
     for block in 0..blocks {
         let start = DWT::cycle_count();
         control(engine, block);
-        render(engine);
+        let frames = render(engine);
         let cycles = DWT::cycle_count().wrapping_sub(start);
         total += u64::from(cycles);
         maximum = maximum.max(cycles);
+        for sample in frames {
+            hash = (hash ^ sample.to_bits()).wrapping_mul(0x0100_0193);
+        }
     }
     let samples = BLOCK_LENGTH as u32;
     Timing {
         average: (total / blocks as u64) as u32 / samples,
         maximum: maximum / samples,
+        hash,
     }
 }
 
-fn render(engine: &mut Engine<'_>) {
+fn render(engine: &mut Engine<'_>) -> [f32; 2 * BLOCK_LENGTH] {
     const {
         assert!(
             BLOCK_LENGTH == CONTROL_PERIOD,
@@ -400,5 +485,5 @@ fn render(engine: &mut Engine<'_>) {
     };
     let mut frames = [0.0; 2 * BLOCK_LENGTH];
     engine.process_interleaved(&mut frames, 2);
-    black_box(&frames);
+    black_box(frames)
 }

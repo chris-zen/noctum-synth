@@ -1,3 +1,4 @@
+mod power;
 mod scalar;
 
 #[cfg(feature = "fast-math")]
@@ -5,6 +6,7 @@ mod micro;
 #[cfg(not(feature = "fast-math"))]
 mod simd;
 
+pub use power::PowerBase;
 pub use scalar::F32;
 
 pub mod vector;

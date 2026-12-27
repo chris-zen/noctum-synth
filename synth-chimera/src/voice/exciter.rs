@@ -1,20 +1,19 @@
 //! The exciter module of a voice: the engines, and the envelope that all but
 //! the mallet share.
 
-use synth_core::{
-    create_render_context,
-    dsp::exciter::{
-        AdditiveExciter, Drive, Excitation, ExciterEnvelope, FmExciter, MalletExciter,
-        NoiseExciter, SawExciter, ScrapedSignal, WavetableExciter,
-    },
-    profiling::RenderContext,
+use synth_core::dsp::exciter::{
+    AdditiveExciter, Drive, Excitation, ExciterEnvelope, FmExciter, MalletExciter, NoiseExciter,
+    SawExciter, ScrapedSignal, WavetableExciter,
 };
 use synth_placement::{audio_rate, control_rate};
 
 use crate::{
     macros::Macros,
     patch::{ExciterEngine, ResonatorEngine},
-    voice::slots::{Entrance, SlotInput, Slots},
+    voice::{
+        MAX_RUN,
+        slots::{Entrance, Slots},
+    },
 };
 
 /// Time constant in which a note that is struck again lets go of the one before.
@@ -146,24 +145,32 @@ impl ExciterSection {
         });
     }
 
+    /// Renders at most [`MAX_RUN`] samples into `output`.
     #[audio_rate]
-    pub(super) fn next(&mut self, ctx: &mut RenderContext<'_>) -> Excitation {
-        self.tail = self.tail.scaled(self.tail_fall);
-        let tail = self.tail;
-        let note = self.envelope.next();
-        self.drive = note + tail;
-        let playing = if self.keeps_tail { self.drive } else { note };
-        self.engines.render(|exciter, input| {
-            let SlotInput {
-                gain, plays_note, ..
-            } = input;
-            let drive = if plays_note { playing } else { tail };
-            match exciter {
-                Exciter::Saw(saw) => scraped(saw.next(ctx), gain, drive),
-                Exciter::Noise(noise) => Excitation::noise(gain * noise.next(), drive),
-                other => other.next_of_the_others(gain, drive),
+    pub(super) fn render(&mut self, output: &mut [Excitation]) {
+        let samples = output.len();
+        let mut drives = [Drive::default(); MAX_RUN];
+        let mut tails = [Drive::default(); MAX_RUN];
+        for (drive, tail) in drives.iter_mut().zip(&mut tails).take(samples) {
+            self.tail = self.tail.scaled(self.tail_fall);
+            *tail = self.tail;
+            let note = self.envelope.next();
+            self.drive = note + *tail;
+            *drive = if self.keeps_tail { self.drive } else { note };
+        }
+        let is_fading = self.engines.is_fading();
+        let levels = self.engines.advance(samples);
+        let [(_, playing), (_, leaving)] = self.engines.both_mut();
+        playing.render(&levels.playing, &drives, output);
+        if is_fading {
+            let mut other = [Excitation::default(); MAX_RUN];
+            let other = &mut other[..levels.fading];
+            let drives = if levels.shares_note { &drives } else { &tails };
+            leaving.render(&levels.leaving, drives, other);
+            for (sum, other) in output.iter_mut().zip(other) {
+                *sum = *sum + *other;
             }
-        })
+        }
     }
 }
 
@@ -186,24 +193,53 @@ fn scraped(signal: ScrapedSignal, gain: f32, drive: Drive) -> Excitation {
 }
 
 impl Exciter {
-    /// The engines besides saw and noise. Out of line, so that they do not cost
-    /// those two anything.
+    /// Renders `output`, each sample with its gain and its drive.
     #[inline(never)]
     #[audio_rate]
-    fn next_of_the_others(&mut self, gain: f32, drive: Drive) -> Excitation {
+    fn render(
+        &mut self,
+        gains: &[f32; MAX_RUN],
+        drives: &[Drive; MAX_RUN],
+        output: &mut [Excitation],
+    ) {
+        // It has its own shape and velocity: the envelope is not for it.
+        const BLOW: Drive = Drive {
+            burst: 1.0,
+            held: 0.0,
+        };
+        let inputs = gains.iter().copied().zip(drives.iter().copied());
+        let samples = output.iter_mut().zip(inputs);
         match self {
-            // It has its own shape and velocity: the envelope is not for it.
-            Self::Mallet(mallet) => Excitation::noise(
-                gain * mallet.next(),
-                Drive {
-                    burst: 1.0,
-                    held: 0.0,
-                },
-            ),
-            Self::Fm(fm) => scraped(fm.next(), gain, drive),
-            Self::Wavetable(wavetable) => scraped(wavetable.next(), gain, drive),
-            Self::Additive(additive) => scraped(additive.next(), gain, drive),
-            Self::Saw(_) | Self::Noise(_) => Excitation::default(),
+            Self::Saw(saw) => {
+                for (output, (gain, drive)) in samples {
+                    *output = scraped(saw.next(), gain, drive);
+                }
+            }
+            Self::Noise(noise) => {
+                for (output, (gain, drive)) in samples {
+                    *output = Excitation::noise(gain * noise.next(), drive);
+                }
+            }
+            Self::Mallet(mallet) => {
+                for (output, (gain, _)) in samples {
+                    *output = Excitation::noise(gain * mallet.next(), BLOW);
+                }
+            }
+            Self::Fm(fm) => {
+                for (output, (gain, drive)) in samples {
+                    *output = scraped(fm.next(), gain, drive);
+                }
+            }
+            Self::Wavetable(wavetable) => {
+                for (output, (gain, drive)) in samples {
+                    *output = scraped(wavetable.next(), gain, drive);
+                }
+            }
+            Self::Additive(additive) => {
+                for (output, (gain, drive)) in samples {
+                    *output = scraped(additive.next(), gain, drive);
+                }
+            }
         }
     }
 
@@ -241,17 +277,14 @@ impl Exciter {
         ramp_samples: u32,
     ) {
         match self {
-            Self::Saw(saw) => saw.set(
-                &macros.saw(frequency_hz, resonator),
-                ramp_samples,
-                &mut create_render_context!(),
-            ),
+            Self::Saw(saw) => saw.set(&macros.saw(frequency_hz, resonator), ramp_samples),
             Self::Noise(noise) => noise.set(&macros.noise(frequency_hz), ramp_samples),
             other => other.set_of_the_others(macros, frequency_hz, resonator, ramp_samples),
         }
     }
 
-    /// As [`Self::next_of_the_others`]: inlined, these crowd the resonator's code.
+    /// The engines besides saw and noise. Out of line: inlined, these crowd the
+    /// resonator's code.
     #[inline(never)]
     #[control_rate]
     fn set_of_the_others(

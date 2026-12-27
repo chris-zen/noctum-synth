@@ -10,7 +10,10 @@ use crate::{
     LOWEST_HZ,
     macros::Macros,
     patch::{ExciterEngine, ResonatorEngine},
-    voice::slots::{Entrance, Slots},
+    voice::{
+        MAX_RUN,
+        slots::{Entrance, Slots},
+    },
 };
 
 /// Level of the exciter without a resonator.
@@ -102,34 +105,55 @@ impl ResonatorSection {
         });
     }
 
+    /// Renders a sample for each of `excitation`, at most [`MAX_RUN`], into
+    /// `output`.
     #[audio_rate]
-    pub(super) fn next(&mut self, excitation: Excitation, memory: &mut [f32]) -> f32 {
+    pub(super) fn render(
+        &mut self,
+        excitation: &[Excitation],
+        memory: &mut [f32],
+        output: &mut [f32],
+    ) {
         if self.engines.is_fading() {
-            return self.next_of_both(excitation, memory);
+            self.render_both(excitation, memory, output);
+            return;
         }
-        let slot = self.engines.playing_slot();
-        match self.engines.playing_mut() {
-            Resonator::Dry => DRY_GAIN * excitation.sum(),
-            Resonator::String(string) => string.next(excitation, slot_memory(memory, slot)),
-            Resonator::Modal(modal) => modal.next(excitation),
-            other => other.next_of_the_others(excitation, slot_memory(memory, slot)),
-        }
+        let [(slot, playing), _] = self.engines.both_mut();
+        playing.render(excitation, slot_memory(memory, slot), output);
     }
 
     /// During a change. Out of line, so that it costs nothing the rest of the
     /// time.
     #[inline(never)]
     #[audio_rate]
-    fn next_of_both(&mut self, excitation: Excitation, memory: &mut [f32]) -> f32 {
-        self.engines.render(|resonator, input| {
-            // The input fades too: an abrupt start would ring in the resonator.
-            let excitation = if input.plays_note {
-                excitation.scaled(input.gain)
+    fn render_both(&mut self, excitation: &[Excitation], memory: &mut [f32], output: &mut [f32]) {
+        let samples = excitation.len();
+        let levels = self.engines.advance(samples);
+        let [(slot, playing), (leaving_slot, leaving)] = self.engines.both_mut();
+        // The input fades too: an abrupt start would ring in the resonator.
+        let mut faded = [Excitation::default(); MAX_RUN];
+        for ((faded, input), gain) in faded.iter_mut().zip(excitation).zip(&levels.playing) {
+            *faded = input.scaled(*gain);
+        }
+        playing.render(&faded[..samples], slot_memory(memory, slot), output);
+        for (output, gain) in output.iter_mut().zip(&levels.playing) {
+            *output *= gain;
+        }
+
+        for ((faded, input), gain) in faded.iter_mut().zip(excitation).zip(&levels.leaving) {
+            *faded = if levels.shares_note {
+                input.scaled(*gain)
             } else {
                 Excitation::default()
             };
-            input.gain * resonator.next(excitation, slot_memory(memory, input.slot))
-        })
+        }
+        let mut other = [0.0; MAX_RUN];
+        let other = &mut other[..levels.fading];
+        let memory = slot_memory(memory, leaving_slot);
+        leaving.render(&faded[..levels.fading], memory, other);
+        for ((output, other), gain) in output.iter_mut().zip(other).zip(&levels.leaving) {
+            *output += gain * *other;
+        }
     }
 }
 
@@ -154,31 +178,41 @@ enum Resonator {
 }
 
 impl Resonator {
-    /// Out of line: the closure that calls it cannot be marked for fast memory.
     #[inline(never)]
     #[audio_rate]
-    fn next(&mut self, excitation: Excitation, memory: &mut [f32]) -> f32 {
+    fn render(&mut self, excitation: &[Excitation], memory: &mut [f32], output: &mut [f32]) {
+        let samples = output.iter_mut().zip(excitation);
         match self {
-            Self::Dry => DRY_GAIN * excitation.sum(),
-            Self::String(string) => string.next(excitation, memory),
-            Self::Modal(modal) => modal.next(excitation),
-            other => other.next_of_the_others(excitation, memory),
+            Self::Dry => {
+                for (output, excitation) in samples {
+                    *output = DRY_GAIN * excitation.sum();
+                }
+            }
+            Self::String(string) => {
+                for (output, excitation) in samples {
+                    *output = string.next(*excitation, memory);
+                }
+            }
+            Self::Modal(modal) => modal.render(excitation, output),
+            Self::Filter(filter) => {
+                for (output, excitation) in samples {
+                    *output = filter.next(*excitation);
+                }
+            }
+            Self::Comb(comb) => {
+                for (output, excitation) in samples {
+                    *output = comb.next(*excitation, memory);
+                }
+            }
+            Self::Tube(tube) => {
+                for (output, excitation) in samples {
+                    *output = tube.next(*excitation, memory);
+                }
+            }
         }
     }
 
-    /// The engines besides string and modal. Out of line, as the exciter's, so
-    /// that they do not cost those two anything.
-    #[inline(never)]
-    #[audio_rate]
-    fn next_of_the_others(&mut self, excitation: Excitation, memory: &mut [f32]) -> f32 {
-        match self {
-            Self::Filter(filter) => filter.next(excitation),
-            Self::Comb(comb) => comb.next(excitation, memory),
-            Self::Tube(tube) => tube.next(excitation, memory),
-            Self::Dry | Self::String(_) | Self::Modal(_) => 0.0,
-        }
-    }
-
+    /// The engines besides string and modal. Out of line, as the exciter's.
     #[inline(never)]
     #[control_rate]
     fn set_of_the_others(
@@ -287,7 +321,10 @@ mod tests {
                     let ramp_samples = CONTROL_PERIOD as u32;
                     section.set(&macros, NOTE_HZ, false, ExciterEngine::Saw, ramp_samples);
                 }
-                section.next(Excitation::tonal(wave(index), held), &mut memory)
+                let mut sample = [0.0];
+                let excitation = Excitation::tonal(wave(index), held);
+                section.render(&[excitation], &mut memory, &mut sample);
+                sample[0]
             })
             .collect()
     }

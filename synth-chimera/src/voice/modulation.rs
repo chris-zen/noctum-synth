@@ -196,6 +196,7 @@ impl Modulator {
     }
 
     /// Adds up the routes of the matrix.
+    #[control_rate]
     fn combine(&mut self, patch: &Patch, velocity: f32) {
         let mut offsets = self.residue;
         let mut gain = 1.0;

@@ -206,6 +206,23 @@ impl DelayTimeCrossfade {
         (self.active, self.next, fade)
     }
 
+    /// The delay that [`Self::retarget`] would return as both the old and the new one
+    /// from here on, or `None` if a change is under way or `target` starts one.
+    pub(super) fn settle(&mut self, target: f32, max_delay: f32) -> Option<f32> {
+        let target = target.clamp(MIN_DELAY_SAMPLES, max_delay.max(MIN_DELAY_SAMPLES));
+        let delay = self.next.clamp(MIN_DELAY_SAMPLES, max_delay);
+        let is_settled = self.initialized
+            && self.crossfade >= 1.0
+            && (target - delay).abs() <= DELAY_TIME_CHANGE_THRESHOLD_SAMPLES;
+        if !is_settled {
+            return None;
+        }
+        self.pending = target;
+        self.active = delay;
+        self.next = delay;
+        Some(delay)
+    }
+
     /// Forgets the current delay, so the next target is taken at once.
     pub fn clear(&mut self) {
         *self = Self::default();

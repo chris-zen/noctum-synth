@@ -31,6 +31,7 @@ use crate::ui::{
 };
 use crate::{
     chimera::{
+        audio::MOST_CYCLES,
         meter::{Meter, Window, log},
         midi::{ChimeraMidiHandler, has_room},
         program::{Program, Programs},
@@ -107,7 +108,10 @@ impl SelfTest {
         }
         self.factory_programs().await;
         self.storage().await;
-        self.flood().await;
+        self.flood("flood", 0).await;
+        // Keys that go up before they play must leave the arpeggiator nothing to
+        // catch up on.
+        self.flood("flood with arpeggiator", HEAVY_PROGRAM).await;
         self.changes().await;
         self.bursts().await;
         self.panic().await;
@@ -215,8 +219,8 @@ impl SelfTest {
 
     /// Notes and controllers as fast as they are taken, far more than the queue
     /// holds: none hangs.
-    async fn flood(&mut self) {
-        self.send(&[0xc0, 0]).await;
+    async fn flood(&mut self, name: &str, program: u8) {
+        self.send(&[0xc0, program]).await;
         self.meter.take();
         let started = Instant::now();
         for count in 0..FLOOD_NOTES {
@@ -231,8 +235,13 @@ impl SelfTest {
         let window = self.meter.take();
         self.send(&[0xb0, 121, 0]).await;
         let silent_after = self.wait_for_silence().await;
-        log("flood", &window);
-        defmt::info!("flood: {} MIDI messages in {} ms", 4 * FLOOD_NOTES, millis);
+        log(name, &window);
+        defmt::info!(
+            "{=str}: {} MIDI messages in {} ms",
+            name,
+            4 * FLOOD_NOTES,
+            millis
+        );
         self.check("flood: in time", in_time(&window));
         self.check("flood: finite", window.is_finite);
         self.check("flood: no note hangs", silent_after.is_some());
@@ -625,8 +634,9 @@ fn log_region(chip: &RefCell<QspiFlash>) {
     );
 }
 
+/// Whether every block was in time, and within the audio task's share of it.
 fn in_time(window: &Window) -> bool {
-    window.blocks > 0 && window.over_budget == 0 && window.xruns == 0
+    window.blocks > 0 && window.xruns == 0 && window.worst_cycles <= MOST_CYCLES
 }
 
 /// Ends the run of a debug probe, by the semihosting call `SYS_EXIT`. Without

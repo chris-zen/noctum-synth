@@ -3,11 +3,8 @@
 //! [`VoicePool`]: synth_core::voice::VoicePool
 //! [`NotePlayer`]: synth_core::voice::NotePlayer
 
-use synth_core::{
-    profiling::RenderContext,
-    voice::{
-        NoteStart, PoolBlock, UnisonLanes, VoiceLanes, VoicesArrayOf, block_layout::voice_index,
-    },
+use synth_core::voice::{
+    NoteStart, PoolBlock, UnisonLanes, VoiceLanes, VoicesArrayOf, block_layout::voice_index,
 };
 use synth_placement::audio_rate;
 
@@ -45,6 +42,12 @@ impl VoiceBlock {
         }
     }
 
+    /// How often the first voice has computed its coefficients.
+    #[cfg(test)]
+    pub(crate) fn applies(&self) -> u32 {
+        self.voices[0].applies
+    }
+
     pub(crate) fn cut(&mut self) {
         for voice in &mut self.voices {
             voice.cut();
@@ -57,25 +60,20 @@ impl VoiceBlock {
         }
     }
 
-    /// Renders one sample of the first voices, as many as `memory` has room
-    /// for, and adds them up.
+    /// Renders the first voices, as many as `memory` has room for, and adds them up
+    /// in `output`.
     #[audio_rate]
     pub(crate) fn render(
         &mut self,
+        output: &mut [f32],
         memory: &mut [f32],
         memory_per_voice: usize,
-        ctx: &mut RenderContext<'_>,
-    ) -> f32 {
+    ) {
+        output.fill(0.0);
         let memories = memory.chunks_exact_mut(memory_per_voice);
-        let mut output = 0.0;
         for (voice, memory) in self.voices.iter_mut().zip(memories) {
-            if voice.is_silent() {
-                voice.rest();
-            } else {
-                output += voice.render(memory, ctx);
-            }
+            voice.render(output, memory);
         }
-        output
     }
 }
 
