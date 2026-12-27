@@ -6,59 +6,63 @@ use eframe::egui::{self, Color32, CursorIcon, Rect, Sense, pos2, vec2};
 use synth_core::sequencer::{
     BankEdit, MAX_PATTERNS, Pattern, PatternBank, PatternEdit, PatternName, PatternPosition,
 };
-use synth_desktop_core::icons::{ICON_WIDTH, Icon, icon_button};
-use synth_prophet::rev2::{LayerId, SequencerType, sequencer::convert::kind_of};
-
-use crate::engine::SynthEngineControl;
+use synth_desktop_core::{
+    icons::{ICON_WIDTH, Icon, icon_button},
+    sequencer::SequencerHost,
+};
 
 const PATTERN_WIDTH: f32 = 36.0;
 const NAME_WIDTH: f32 = 180.0;
 pub(super) const DROP_MARK: Color32 = Color32::from_rgb(0x5f, 0xb0, 0xe6);
 
 /// The patterns of a layer, with what an edit of them needs.
-pub(super) struct BankEditor<'a> {
-    pub bank: &'a mut PatternBank,
-    pub layer: LayerId,
-    pub engine: &'a SynthEngineControl,
+pub(super) struct BankEditor<'a, H> {
+    pub host: &'a mut H,
+    pub layer: usize,
 }
 
-impl BankEditor<'_> {
+impl<H: SequencerHost> BankEditor<'_, H> {
+    pub fn bank(&self) -> &PatternBank {
+        self.host.bank(self.layer)
+    }
+
     pub fn apply(&mut self, edit: BankEdit) {
-        if self.bank.apply(edit) {
-            self.engine.edit_pattern(self.layer, edit);
+        if self.host.bank_mut(self.layer).apply(edit) {
+            self.host.send_edit(self.layer, edit);
         }
     }
 
     pub fn select(&mut self, pattern: u8, now: bool) {
-        if now || pattern != self.bank.selected_index() {
+        if now || pattern != self.bank().selected_index() {
             self.apply(BankEdit::Select { pattern, now });
         }
     }
 
     /// Puts a copy of `pattern` after the selected one and selects it. Returns
-    /// whether the engine needs the whole program for it.
+    /// whether everything has to be sent again for it.
     fn paste(&mut self, pattern: &Pattern) -> bool {
-        let before = self.bank.clone();
-        let place = self.bank.selected_index() + 1;
-        if !self.bank.apply(BankEdit::Insert { pattern: place }) {
+        let bank = self.host.bank_mut(self.layer);
+        let before = bank.clone();
+        let place = bank.selected_index() + 1;
+        if !bank.apply(BankEdit::Insert { pattern: place }) {
             return false;
         }
-        if let Some(empty) = self.bank.get_mut(place) {
+        if let Some(empty) = bank.get_mut(place) {
             *empty = pattern.clone();
         }
-        self.bank.apply(BankEdit::Select {
+        bank.apply(BankEdit::Select {
             pattern: place,
             now: false,
         });
-        !self.engine.change_patterns(self.layer, &before, self.bank)
+        !self.host.send_change(self.layer, &before)
     }
 }
 
 /// Shows the buttons for the selected pattern, and the patterns. Returns whether
-/// the engine needs the whole program for what changed.
+/// everything has to be sent again for what changed.
 pub(super) fn show(
     ui: &mut egui::Ui,
-    patterns: &mut BankEditor<'_>,
+    patterns: &mut BankEditor<'_, impl SequencerHost>,
     copied: &mut Option<Pattern>,
     position: Option<PatternPosition>,
 ) -> bool {
@@ -73,17 +77,18 @@ pub(super) fn show(
 
 fn pattern_tiles(
     ui: &mut egui::Ui,
-    patterns: &mut BankEditor<'_>,
+    patterns: &mut BankEditor<'_, impl SequencerHost>,
     position: Option<PatternPosition>,
 ) {
-    let selected = patterns.bank.selected_index();
+    let selected = patterns.bank().selected_index();
     let playing = position.map(|position| position.pattern);
-    let mut tiles = Vec::with_capacity(patterns.bank.patterns().len());
+    let mut tiles = Vec::with_capacity(patterns.bank().patterns().len());
     let mut dragged = None;
     let mut dropped = None;
     let mut chosen = None;
-    for pattern in 0..patterns.bank.patterns().len() as u8 {
-        let mut name = pattern_name(&patterns.bank.patterns()[usize::from(pattern)]).to_owned();
+    for pattern in 0..patterns.bank().patterns().len() as u8 {
+        let shown = &patterns.bank().patterns()[usize::from(pattern)];
+        let mut name = pattern_name(patterns.host, shown).to_owned();
         if playing == Some(pattern) {
             name.push_str(" ▶");
         }
@@ -112,7 +117,7 @@ fn pattern_tiles(
             dropped = Some(pattern);
         }
     }
-    let full = patterns.bank.is_full();
+    let full = patterns.bank().is_full();
     let add = ui
         .add_enabled(
             !full,
@@ -137,7 +142,7 @@ fn pattern_tiles(
     } else if let Some((pattern, now)) = chosen {
         patterns.select(pattern, now);
     } else if add.clicked() {
-        let pattern = patterns.bank.patterns().len() as u8;
+        let pattern = patterns.bank().patterns().len() as u8;
         patterns.apply(BankEdit::Insert { pattern });
         patterns.select(pattern, false);
     }
@@ -174,12 +179,12 @@ fn gap_mark(tiles: &[Rect], gap: usize) -> Rect {
 /// Rename, copy, paste, duplicate and remove, for the selected pattern.
 fn pattern_icons(
     ui: &mut egui::Ui,
-    patterns: &mut BankEditor<'_>,
+    patterns: &mut BankEditor<'_, impl SequencerHost>,
     copied: &mut Option<Pattern>,
 ) -> bool {
-    let full = patterns.bank.is_full();
+    let full = patterns.bank().is_full();
     let no_room = format!("A layer has up to {MAX_PATTERNS} patterns");
-    let selected = patterns.bank.selected_index();
+    let selected = patterns.bank().selected_index();
     let mut reload = false;
 
     let rename = icon_button(ui, Icon::Rename, true).on_hover_text("Name the pattern");
@@ -194,7 +199,7 @@ fn pattern_icons(
         .on_hover_text("Copy the pattern, for this layer, the other one or another patch")
         .clicked()
     {
-        *copied = Some(patterns.bank.selected().clone());
+        *copied = Some(patterns.bank().selected().clone());
     }
     let paste = icon_button(ui, Icon::Paste, copied.is_some() && !full)
         .on_hover_text("Paste the copied pattern after this one")
@@ -215,15 +220,15 @@ fn pattern_icons(
         patterns.select(selected + 1, false);
     }
 
-    let several = patterns.bank.patterns().len() > 1;
+    let several = patterns.bank().patterns().len() > 1;
     let remove = icon_button(ui, Icon::Remove, several)
         .on_hover_text("Remove the pattern")
         .on_disabled_hover_text("A layer has at least one pattern");
     egui::Popup::menu(&remove)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show(|ui| {
-            let pattern = patterns.bank.selected_index();
-            let rows = match patterns.bank.selected().rows.len() {
+            let pattern = patterns.bank().selected_index();
+            let rows = match patterns.bank().selected().rows.len() {
                 0 => "It is empty".to_owned(),
                 1 => "It has 1 row".to_owned(),
                 rows => format!("It has {rows} rows"),
@@ -248,18 +253,22 @@ fn pattern_icons(
 
 /// The name of the selected pattern to edit, with the keyboard on it if `focus`.
 /// Returns whether the user is done.
-fn name_field(ui: &mut egui::Ui, patterns: &mut BankEditor<'_>, focus: bool) -> bool {
-    let selected = patterns.bank.selected();
+fn name_field(
+    ui: &mut egui::Ui,
+    patterns: &mut BankEditor<'_, impl SequencerHost>,
+    focus: bool,
+) -> bool {
+    let selected = patterns.bank().selected();
     let mut name = selected.name.as_str().to_owned();
     let field = egui::TextEdit::singleline(&mut name)
-        .hint_text(kind_name(selected))
+        .hint_text(patterns.host.unnamed_pattern(selected))
         .desired_width(NAME_WIDTH);
     let response = ui.add(field);
     if focus {
         response.request_focus();
     }
     if response.changed() {
-        let pattern = patterns.bank.selected_index();
+        let pattern = patterns.bank().selected_index();
         for part in PatternName::new(&name).parts() {
             let edit = PatternEdit::SetNamePart(part);
             patterns.apply(BankEdit::Pattern { pattern, edit });
@@ -268,22 +277,13 @@ fn name_field(ui: &mut egui::Ui, patterns: &mut BankEditor<'_>, focus: bool) -> 
     response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter))
 }
 
-/// The name that the user gave a pattern, or else what it is like.
-fn pattern_name(pattern: &Pattern) -> &str {
+/// The name that the user gave a pattern, or else the instrument's for it.
+fn pattern_name<'a>(host: &impl SequencerHost, pattern: &'a Pattern) -> &'a str {
     let name = pattern.name.as_str().trim();
     if name.is_empty() {
-        kind_name(pattern)
+        host.unnamed_pattern(pattern)
     } else {
         name
-    }
-}
-
-/// Which of the Rev2's two sequencers a pattern is like.
-fn kind_name(pattern: &Pattern) -> &'static str {
-    match kind_of(pattern) {
-        Some(SequencerType::Gated) => "Gated",
-        Some(SequencerType::Polyphonic) => "Polyphonic",
-        None => "Empty",
     }
 }
 
@@ -291,13 +291,20 @@ fn kind_name(pattern: &Pattern) -> &'static str {
 mod tests {
     use synth_core::sequencer::{ParamSettings, RowKind, RowSettings};
 
-    use crate::engine::{AudioCommand, create_synth_engine_bridge};
-    use synth_prophet::rev2::ControlMessage;
+    use crate::{
+        engine::{AudioCommand, create_synth_engine_bridge},
+        ui::sequencer::Rev2Sequencer,
+    };
+    use synth_prophet::rev2::{ControlMessage, Program};
 
     use super::*;
 
     #[test]
     fn patterns_without_a_name_have_that_of_the_sequencer_they_are_like() {
+        let (_audio, bridge) = create_synth_engine_bridge(1);
+        let mut patch = Program::default();
+        let host = Rev2Sequencer::new(&mut patch, &bridge.control, Default::default());
+        let pattern_name = |pattern: &Pattern| pattern_name(&host, pattern).to_owned();
         assert_eq!(pattern_name(&with_rows(0)), "Empty");
         let mut poly = with_rows(1);
         assert_eq!(pattern_name(&poly), "Polyphonic");
@@ -335,16 +342,18 @@ mod tests {
     #[test]
     fn a_pasted_pattern_follows_the_selected_one_here_and_in_the_engine() {
         let (mut audio, bridge) = create_synth_engine_bridge(1);
-        let mut bank = PatternBank::from_patterns([with_rows(1), with_rows(2)], 0);
-        let mut played = bank.clone();
+        let mut patch = Program::default();
+        patch.patterns.layer_a = PatternBank::from_patterns([with_rows(1), with_rows(2)], 0);
+        let mut played = patch.patterns.layer_a.clone();
         let mut copied = with_rows(3);
         copied.name = PatternName::new("Bass");
+        let mut host = Rev2Sequencer::new(&mut patch, &bridge.control, Default::default());
         let mut editor = BankEditor {
-            bank: &mut bank,
-            layer: LayerId::A,
-            engine: &bridge.control,
+            host: &mut host,
+            layer: 0,
         };
         assert!(!editor.paste(&copied));
+        let bank = &patch.patterns.layer_a;
         let rows: Vec<_> = bank.patterns().iter().map(|it| it.rows.len()).collect();
         assert_eq!((rows, bank.selected_index()), (vec![1, 3, 2], 1));
         assert_eq!(bank.selected().name, copied.name);
@@ -353,7 +362,7 @@ mod tests {
                 played.apply(edit);
             }
         });
-        assert_eq!(played, bank);
+        assert_eq!(&played, bank);
     }
 
     fn with_rows(count: u8) -> Pattern {

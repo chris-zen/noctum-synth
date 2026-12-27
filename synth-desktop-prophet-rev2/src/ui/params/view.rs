@@ -25,6 +25,8 @@ use crate::{
             state::ParamsState,
         },
         pattern_view::PatternView,
+        sequencer::Rev2Sequencer,
+        sequencer_view::sequencer_control_bar,
         widgets::param_knob_f32,
     },
 };
@@ -64,14 +66,8 @@ pub fn show(
 
     ui.add_space(8.0);
 
-    crate::ui::sequencer_view::sequencer_control_bar(
-        ui,
-        pattern_view,
-        patch,
-        *edit_layer,
-        engine,
-        sequencer_playback[layer_index(*edit_layer)],
-    );
+    let mut sequencer = Rev2Sequencer::new(patch, engine, sequencer_playback).muted(muted);
+    sequencer_control_bar(ui, pattern_view, &mut sequencer, layer_index(*edit_layer));
 
     ui.add_space(8.0);
 

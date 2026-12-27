@@ -2,6 +2,7 @@ pub mod analysis;
 pub mod params;
 mod pattern_list;
 pub mod pattern_view;
+pub mod sequencer;
 pub mod sequencer_view;
 pub mod settings_view;
 pub mod widgets;

@@ -12,28 +12,19 @@ use eframe::egui::{
 };
 
 use synth_core::sequencer::{
-    BankEdit, Direction, KeySettings, MAX_ROWS, MAX_STEPS, NoteStep, ParamSettings, ParamStep,
-    ParamTarget, Pattern, PatternBank, PatternEdit, PatternPosition, PatternRecorder, PatternRow,
-    Percent, Rate, RecordCursor, RecordMode, RowKind, RowSettings, RowSteps, RunMode, Scale,
-    ScaleKind, ScaleSettings, StepLength, StepOffset, Swing, Transpose, pattern::MAX_REPEATS,
-    place_after_move,
+    BankEdit, Direction, KeyEvent, KeySettings, MAX_ROWS, MAX_STEPS, NoteStep, ParamSettings,
+    ParamStep, ParamTarget, Pattern, PatternBank, PatternEdit, PatternPosition, PatternRecorder,
+    PatternRow, Percent, Rate, RecordCursor, RecordMode, RowKind, RowSettings, RowSteps, RunMode,
+    Scale, ScaleKind, ScaleSettings, StepLength, StepOffset, Swing, Transpose,
+    pattern::MAX_REPEATS, place_after_move,
 };
 use synth_desktop_core::{
     icons::{Icon, menu_item},
     note_name::NoteNaming,
-};
-use synth_prophet::rev2::{
-    LayerId, ModDestination, Program, RecordedKey,
-    units::{SEQUENCED_PITCH_SEMITONES, pattern_glide_seconds},
+    sequencer::{MAX_LAYERS, SequencerHost},
 };
 
-use crate::{
-    engine::{SequencerPlaybackStatus, SynthEngineControl},
-    ui::{
-        params::layer_index,
-        pattern_list::{self, BankEditor, DROP_MARK},
-    },
-};
+use crate::ui::pattern_list::{self, BankEditor, DROP_MARK};
 
 const HEADER_WIDTH: f32 = 200.0;
 const MUTE_WIDTH: f32 = 28.0;
@@ -145,7 +136,7 @@ R: record";
 
 pub struct PatternView {
     /// One per layer. It may lie outside the pattern, see [`Cursor::within`].
-    cursor: [Cursor; 2],
+    cursor: [Cursor; MAX_LAYERS],
     /// The setting that the steps show and that Shift with up and down changes,
     /// of note rows and of parameter rows.
     shown: StepValue,
@@ -175,7 +166,7 @@ pub struct PatternView {
     /// How far the settings of the row and the step reach.
     #[cfg(test)]
     right: f32,
-    recorders: [PatternRecorder; 2],
+    recorders: [PatternRecorder; MAX_LAYERS],
     /// Recorded notes take the place of the ones before.
     replace: bool,
     /// Recorded notes go exactly on the steps.
@@ -187,7 +178,7 @@ pub struct PatternView {
 impl Default for PatternView {
     fn default() -> Self {
         Self {
-            cursor: [Cursor::default(); 2],
+            cursor: [Cursor::default(); MAX_LAYERS],
             shown: StepValue::Pitch,
             shown_param: ParamValue::Value,
             zoom: 48.0,
@@ -227,47 +218,42 @@ impl PatternView {
         self.done.take()
     }
 
-    /// Writes a key that the engine recorded into its pattern.
-    pub fn record_key(
-        &mut self,
-        RecordedKey { layer, key }: RecordedKey,
-        patch: &mut Program,
-        engine: &SynthEngineControl,
-    ) {
-        self.record(patch, layer, engine, |recorder, bank, cursor, send| {
-            recorder.handle_key(key, bank, cursor, send);
+    /// Writes a key that was recorded on a layer into its pattern.
+    pub fn record_key(&mut self, host: &mut impl SequencerHost, layer: usize, key: KeyEvent) {
+        self.record(host, layer, |recorder, bank, cursor, edits| {
+            recorder.handle_key(key, bank, cursor, |edit| edits.push(edit));
         });
     }
 
     /// Records with `write` at the cursor, which follows.
     fn record(
         &mut self,
-        patch: &mut Program,
-        layer: LayerId,
-        engine: &SynthEngineControl,
+        host: &mut impl SequencerHost,
+        layer: usize,
         write: impl FnOnce(
             &mut PatternRecorder,
             &mut PatternBank,
             &mut RecordCursor,
-            &mut dyn FnMut(BankEdit),
+            &mut Vec<BankEdit>,
         ),
     ) {
-        let bank = patch.patterns.layer_mut(layer);
-        let index = layer_index(layer);
-        let recorder = &mut self.recorders[index];
+        let bank = host.bank_mut(layer);
+        let recorder = &mut self.recorders[layer];
         recorder.replace = self.replace;
         recorder.on_grid = self.on_grid;
-        let before = self.cursor[index];
+        let before = self.cursor[layer];
         // Without rows the cursor counts the steps of the row to come.
         let before = before.within(bank.selected()).unwrap_or(before);
         let mut cursor = RecordCursor {
             row: before.row as u8,
             step: before.step as u8,
         };
-        write(recorder, bank, &mut cursor, &mut |edit| {
-            engine.edit_pattern(layer, edit);
-        });
+        let mut edits = Vec::new();
+        write(recorder, bank, &mut cursor, &mut edits);
         self.lost_note = recorder.take_lost_note();
+        for edit in edits {
+            host.send_edit(layer, edit);
+        }
         let cursor = Cursor {
             row: cursor.row.into(),
             step: cursor.step.into(),
@@ -277,34 +263,27 @@ impl PatternView {
         }
     }
 
-    fn toggle_recording(
-        &mut self,
-        patch: &Program,
-        layer: LayerId,
-        engine: &SynthEngineControl,
-        playback: SequencerPlaybackStatus,
-    ) {
-        if !playback.recording {
-            let index = layer_index(layer);
-            self.recorders[index].start();
+    fn toggle_recording(&mut self, host: &mut impl SequencerHost, layer: usize) {
+        let recording = host.playback(layer).recording;
+        if !recording {
+            self.recorders[layer].start();
             self.lost_note = false;
-            if patch.patterns.layer(layer).selected().rows.is_empty() {
-                self.cursor[index] = Cursor::default();
+            if host.bank(layer).selected().rows.is_empty() {
+                self.cursor[layer] = Cursor::default();
             }
         }
-        engine.record_pattern(layer, !playback.recording);
+        host.record(layer, !recording);
     }
 
     pub fn record_button(
         &mut self,
         ui: &mut egui::Ui,
-        patch: &Program,
-        layer: LayerId,
-        engine: &SynthEngineControl,
-        playback: SequencerPlaybackStatus,
+        host: &mut impl SequencerHost,
+        layer: usize,
     ) {
-        let mut button = switch(playback.recording, "Record");
-        if playback.recording {
+        let recording = host.playback(layer).recording;
+        let mut button = switch(recording, "Record");
+        if recording {
             button = button.fill(RECORDING);
         }
         let response = ui.add(button).on_hover_text(
@@ -312,7 +291,7 @@ impl PatternView {
              notes go where you play them. Keys neither run nor transpose the pattern (R)",
         );
         if response.clicked() {
-            self.toggle_recording(patch, layer, engine, playback);
+            self.toggle_recording(host, layer);
         }
     }
 
@@ -321,19 +300,19 @@ impl PatternView {
     pub fn handle_key(
         &mut self,
         key: PatternKey,
-        patch: &mut Program,
-        layer: LayerId,
-        engine: &SynthEngineControl,
-        playback: SequencerPlaybackStatus,
+        host: &mut impl SequencerHost,
+        layer: usize,
     ) -> Option<String> {
         match key {
             PatternKey::Record => {
-                self.toggle_recording(patch, layer, engine, playback);
+                self.toggle_recording(host, layer);
                 return None;
             }
             PatternKey::Rest | PatternKey::Tie => {
+                let playback = host.playback(layer);
                 if playback.recording && playback.pattern.is_none() {
-                    self.record(patch, layer, engine, |recorder, bank, cursor, send| {
+                    self.record(host, layer, |recorder, bank, cursor, edits| {
+                        let send = |edit| edits.push(edit);
                         if key == PatternKey::Rest {
                             recorder.rest(bank, cursor, send);
                         } else {
@@ -345,28 +324,23 @@ impl PatternView {
             }
             _ => {}
         }
-        let bank = patch.patterns.layer_mut(layer);
         if let PatternKey::Pattern(delta) = key {
+            let bank = host.bank(layer);
             let last = bank.patterns().len() - 1;
             let pattern = usize::from(bank.selected_index()).saturating_add_signed(delta.into());
-            BankEditor {
-                bank,
-                layer,
-                engine,
-            }
-            .select(pattern.min(last) as u8, false);
+            BankEditor { host, layer }.select(pattern.min(last) as u8, false);
             return None;
         }
-        let mut editor = PatternEditor::new(bank, layer, engine);
-        let scale = editor.pattern.scale.scale;
-        let cursor = self.cursor[layer_index(layer)].within(editor.pattern)?;
+        let mut editor = PatternEditor::new(host, layer);
+        let scale = editor.pattern().scale.scale;
+        let cursor = self.cursor[layer].within(editor.pattern())?;
         let mut copied = None;
         match key {
             PatternKey::Row(delta) => {
-                self.move_cursor(layer, cursor.other_row(editor.pattern, delta));
+                self.move_cursor(layer, cursor.other_row(editor.pattern(), delta));
             }
             PatternKey::Step(delta) => {
-                self.move_cursor(layer, cursor.other_step(editor.pattern, delta));
+                self.move_cursor(layer, cursor.other_step(editor.pattern(), delta));
             }
             PatternKey::Toggle => {
                 editor.change_step(cursor, |step| step.on = !step.on, |step| step.on = !step.on);
@@ -378,7 +352,7 @@ impl PatternView {
             ),
             PatternKey::Show(index) => {
                 let index = usize::from(index);
-                match editor.pattern.rows[cursor.row].settings.kind {
+                match editor.pattern().rows[cursor.row].settings.kind {
                     RowKind::Note { .. } | RowKind::Gate => {
                         self.shown = *StepValue::ALL.get(index).unwrap_or(&self.shown);
                     }
@@ -389,7 +363,8 @@ impl PatternView {
             }
             PatternKey::Change(delta) => {
                 let (shown, shown_param) = (self.shown, self.shown_param);
-                let settings = editor.pattern.rows[cursor.row].settings;
+                let settings = editor.pattern().rows[cursor.row].settings;
+                let full = full_semitones(editor.host, &settings);
                 editor.change_step(
                     cursor,
                     |step| match (shown, settings.kind, scale) {
@@ -401,7 +376,7 @@ impl PatternView {
                     },
                     |step| {
                         step.on = true;
-                        shown_param.change(&settings, step, delta);
+                        shown_param.change(full, step, delta);
                     },
                 );
             }
@@ -418,7 +393,7 @@ impl PatternView {
             ),
             PatternKey::Mute => editor.change_row(cursor.row, |row| row.muted = !row.muted),
             PatternKey::Copy => {
-                self.copied = Some(match &editor.pattern.rows[cursor.row].steps {
+                self.copied = Some(match &editor.pattern().rows[cursor.row].steps {
                     RowSteps::Notes(steps) => CopiedStep::Note(steps[cursor.step]),
                     RowSteps::Params(steps) => CopiedStep::Param(steps[cursor.step]),
                 });
@@ -441,15 +416,7 @@ impl PatternView {
         copied
     }
 
-    pub fn show(
-        &mut self,
-        ui: &mut egui::Ui,
-        patch: &mut Program,
-        layer: LayerId,
-        engine: &SynthEngineControl,
-        playback: SequencerPlaybackStatus,
-        muted: bool,
-    ) {
+    pub fn show(&mut self, ui: &mut egui::Ui, host: &mut impl SequencerHost, layer: usize) {
         let available = ui.available_size();
         // The rows take the height that is left. In a low window even the least
         // of them does not leave enough for the rest.
@@ -463,54 +430,45 @@ impl PatternView {
                     .show(ui, |ui| {
                         // Both margins and both borders, as the bars above.
                         ui.set_width((available.x - 22.0).max(0.0));
-                        self.section(ui, patch, layer, engine, playback, muted);
+                        self.section(ui, host, layer);
                     });
             });
     }
 
     /// The parts of the section: the patterns, the settings of the selected
     /// one, how to record it, how it is shown, and its rows.
-    fn section(
-        &mut self,
-        ui: &mut egui::Ui,
-        patch: &mut Program,
-        layer: LayerId,
-        engine: &SynthEngineControl,
-        playback: SequencerPlaybackStatus,
-        muted: bool,
-    ) {
-        let position = playback.pattern;
+    fn section(&mut self, ui: &mut egui::Ui, host: &mut impl SequencerHost, layer: usize) {
+        let position = host.playback(layer).pattern;
         let reload = ui.horizontal_top(|ui| {
             ui.horizontal(|ui| {
                 ui.strong("Pattern");
                 ui.separator();
             });
             let mut patterns = BankEditor {
-                bank: patch.patterns.layer_mut(layer),
+                host: &mut *host,
                 layer,
-                engine,
             };
             pattern_list::show(ui, &mut patterns, &mut self.copied_pattern, position)
         });
         if reload.inner {
-            engine.reload_program_preserving_edit(patch, layer, muted);
+            host.reload(layer);
         }
         ui.separator();
-        let mut editor = PatternEditor::new(patch.patterns.layer_mut(layer), layer, engine);
+        let mut editor = PatternEditor::new(host, layer);
         part(ui, "Playback", |ui| playback_settings(ui, &mut editor));
         ui.add_space(PART_GAP);
         // The second line of the same part.
         part(ui, "", |ui| note_settings(ui, &mut editor));
         ui.separator();
         part(ui, "Recording", |ui| {
-            self.record_settings(ui, patch, layer, engine, playback);
+            self.record_settings(ui, host, layer);
         });
         ui.separator();
-        let mut editor = PatternEditor::new(patch.patterns.layer_mut(layer), layer, engine);
+        let mut editor = PatternEditor::new(host, layer);
         // Another pattern may play until the selected one takes over.
         let position = position.filter(|position| position.pattern == editor.index);
         ui.add_space(4.0);
-        if editor.pattern.rows.is_empty() {
+        if editor.pattern().rows.is_empty() {
             ui.horizontal(|ui| {
                 self.add_row_menu(ui, &mut editor);
                 ui.label("Empty pattern. Add a row or record to start.");
@@ -525,7 +483,7 @@ impl PatternView {
             ui.add_space(HEADER_WIDTH - ROW_NAME_WIDTH - ui.spacing().item_spacing.x);
             self.view_options(ui, &editor);
         });
-        let Some(cursor) = self.cursor[layer_index(layer)].within(editor.pattern) else {
+        let Some(cursor) = self.cursor[layer].within(editor.pattern()) else {
             return;
         };
         ui.add_space(2.0);
@@ -548,11 +506,11 @@ impl PatternView {
     }
 
     /// What of the pattern is shown, and how. None of it changes the pattern.
-    fn view_options(&mut self, ui: &mut egui::Ui, editor: &PatternEditor<'_>) {
+    fn view_options(&mut self, ui: &mut egui::Ui, editor: &PatternEditor<'_, impl SequencerHost>) {
         let help = "What the steps show. Hold Shift and drag over them to draw it";
-        let cursor = self.cursor[layer_index(editor.layer)].within(editor.pattern);
-        let on_param_row =
-            cursor.is_some_and(|cursor| editor.pattern.rows[cursor.row].settings.param().is_some());
+        let cursor = self.cursor[editor.layer].within(editor.pattern());
+        let on_param_row = cursor
+            .is_some_and(|cursor| editor.pattern().rows[cursor.row].settings.param().is_some());
         if on_param_row {
             for value in ParamValue::ALL {
                 ui.selectable_value(&mut self.shown_param, value, value.name())
@@ -582,16 +540,10 @@ impl PatternView {
     }
 
     /// How notes are recorded.
-    fn record_settings(
-        &mut self,
-        ui: &mut egui::Ui,
-        patch: &mut Program,
-        layer: LayerId,
-        engine: &SynthEngineControl,
-        playback: SequencerPlaybackStatus,
-    ) {
-        let mut editor = PatternEditor::new(patch.patterns.layer_mut(layer), layer, engine);
-        let mut mode = editor.pattern.record;
+    fn record_settings(&mut self, ui: &mut egui::Ui, host: &mut impl SequencerHost, layer: usize) {
+        let playback = host.playback(layer);
+        let mut editor = PatternEditor::new(host, layer);
+        let mut mode = editor.pattern().record;
         ui.label("Rows");
         egui::ComboBox::from_id_salt("pattern_record_mode")
             .width(150.0)
@@ -604,7 +556,7 @@ impl PatternView {
             })
             .response
             .on_hover_text(record_help(mode));
-        if mode != editor.pattern.record {
+        if mode != editor.pattern().record {
             editor.apply(PatternEdit::SetRecordMode(mode));
         }
         ui.checkbox(&mut self.replace, "Replace").on_hover_text(
@@ -624,12 +576,12 @@ impl PatternView {
         let tie = button("Tie", "Has the last notes sound for another step (=)");
         for (clicked, key) in [(rest, PatternKey::Rest), (tie, PatternKey::Tie)] {
             if clicked {
-                self.handle_key(key, patch, layer, engine, playback);
+                self.handle_key(key, host, layer);
             }
         }
         if stopped {
-            let cursor = self.cursor[layer_index(layer)];
-            let pattern = patch.patterns.layer(layer).selected();
+            let cursor = self.cursor[layer];
+            let pattern = host.bank(layer).selected();
             let step = cursor.within(pattern).unwrap_or(cursor).step + 1;
             ui.label(format!("Next: step {step}"));
         }
@@ -641,10 +593,10 @@ impl PatternView {
     fn grid(
         &mut self,
         ui: &mut egui::Ui,
-        editor: &mut PatternEditor<'_>,
+        editor: &mut PatternEditor<'_, impl SequencerHost>,
         position: Option<PatternPosition>,
     ) {
-        let rows_height = row_top(editor.pattern, editor.pattern.rows.len());
+        let rows_height = row_top(editor.pattern(), editor.pattern().rows.len());
         let room = self.bottom - ui.cursor().top() - RULER_HEIGHT - SCROLL_BAR_HEIGHT - BELOW_GRID;
         let height = rows_height.min(room.max(MIN_ROWS_HEIGHT));
         let size = vec2(
@@ -658,7 +610,7 @@ impl PatternView {
             self.grid_left = area.left();
         }
         let cells = Rect::from_min_max(area.min + vec2(HEADER_WIDTH, RULER_HEIGHT), area.max);
-        let sixteenths = pattern_sixteenths(editor.pattern);
+        let sixteenths = pattern_sixteenths(editor.pattern());
         if std::mem::take(&mut self.fit) {
             self.zoom = (cells.width() / sixteenths).clamp(*ZOOM.start(), *ZOOM.end());
         }
@@ -674,11 +626,11 @@ impl PatternView {
         };
         let mut cells_ui = ui.new_child(egui::UiBuilder::new().max_rect(cells));
         let output = egui::ScrollArea::both()
-            .id_salt(("pattern_grid", layer_index(layer)))
+            .id_salt(("pattern_grid", layer))
             .auto_shrink(false)
             .show_viewport(&mut cells_ui, |ui, viewport| {
                 let (rect, response) = ui.allocate_exact_size(content, sense);
-                self.scroll(ui, editor.pattern, layer, rect, viewport, position);
+                self.scroll(ui, editor.pattern(), layer, rect, viewport, position);
                 if draws {
                     self.draw(ui, editor, &response, viewport);
                 } else if let Some(pointer) = response.interact_pointer_pos()
@@ -686,11 +638,11 @@ impl PatternView {
                 {
                     self.click(editor, pointer - rect.min);
                 }
-                self.paint_rows(ui, editor.pattern, layer, rect, viewport, position);
+                self.paint_rows(ui, editor, rect, viewport, position);
             });
         // Drawn after the cells, to stay level with them while they scroll.
         let mut state = output.state;
-        self.ruler(ui, editor.pattern, area, state.offset.x, position);
+        self.ruler(ui, editor.pattern(), area, state.offset.x, position);
         let scrolled = self.headers(ui, editor, area, cells.height(), state.offset.y);
         if scrolled != 0.0 {
             let lowest = (rows_height - output.inner_rect.height()).max(0.0);
@@ -705,7 +657,7 @@ impl PatternView {
         &mut self,
         ui: &egui::Ui,
         pattern: &Pattern,
-        layer: LayerId,
+        layer: usize,
         content: Rect,
         viewport: Rect,
         position: Option<PatternPosition>,
@@ -713,7 +665,7 @@ impl PatternView {
         let now = ui.input(|input| input.time);
         if std::mem::take(&mut self.cursor_moved) {
             self.hold_until = now + CURSOR_HOLD_SECONDS;
-            if let Some(cursor) = self.cursor[layer_index(layer)].within(pattern) {
+            if let Some(cursor) = self.cursor[layer].within(pattern) {
                 let step = self.step_rect(pattern, content.min, cursor.row, cursor.step);
                 ui.scroll_to_rect(step, None);
             }
@@ -737,19 +689,19 @@ impl PatternView {
 
     /// A click turns a step on. On a step that is on it moves the cursor there,
     /// and a second one turns the step off.
-    fn click(&mut self, editor: &mut PatternEditor<'_>, at: egui::Vec2) {
+    fn click(&mut self, editor: &mut PatternEditor<'_, impl SequencerHost>, at: egui::Vec2) {
         let at_y = egui::Rangef::point(at.y);
-        let Some(row) = visible_rows(editor.pattern, at_y).next() else {
+        let Some(row) = visible_rows(editor.pattern(), at_y).next() else {
             return;
         };
-        let settings = editor.pattern.rows[row].settings;
+        let settings = editor.pattern().rows[row].settings;
         let step = (at.x / (settings.rate.sixteenths() * self.zoom)) as usize;
         if step >= usize::from(settings.step_count) {
             return;
         }
         let cursor = Cursor { row, step };
-        let was_here = self.cursor[layer_index(editor.layer)].within(editor.pattern);
-        let on = is_on(&editor.pattern.rows[row], step);
+        let was_here = self.cursor[editor.layer].within(editor.pattern());
+        let on = is_on(&editor.pattern().rows[row], step);
         if !on || was_here == Some(cursor) {
             editor.change_step(cursor, |step| step.on = !on, |step| step.on = !on);
         }
@@ -761,7 +713,7 @@ impl PatternView {
     fn draw(
         &mut self,
         ui: &egui::Ui,
-        editor: &mut PatternEditor<'_>,
+        editor: &mut PatternEditor<'_, impl SequencerHost>,
         response: &egui::Response,
         viewport: Rect,
     ) {
@@ -782,9 +734,9 @@ impl PatternView {
         };
         let mut at = pointer - response.rect.min;
         if pressed && response.is_pointer_button_down_on() {
-            let row = visible_rows(editor.pattern, egui::Rangef::point(at.y)).next();
+            let row = visible_rows(editor.pattern(), egui::Rangef::point(at.y)).next();
             self.drawing = row
-                .filter(|&row| at.x < self.row_width(&editor.pattern.rows[row]))
+                .filter(|&row| at.x < self.row_width(&editor.pattern().rows[row]))
                 .map(|row| Drawing { row, last: at });
         }
         // Released while the section was not shown.
@@ -809,14 +761,14 @@ impl PatternView {
             ..drawing
         });
         self.hold_until = ui.input(|input| input.time) + CURSOR_HOLD_SECONDS;
-        if !down && let Some(row) = editor.pattern.rows.get(drawing.row) {
+        if !down && let Some(row) = editor.pattern().rows.get(drawing.row) {
             let name = match row.settings.kind {
                 RowKind::Param(_) => self.shown_param.name(),
                 RowKind::Note { .. } | RowKind::Gate => self.shown.name(),
             };
             self.done = Some(format!(
-                "{:?} row {}: {} drawn",
-                editor.layer,
+                "{} row {}: {} drawn",
+                editor.host.layer_names()[editor.layer],
                 drawing.row + 1,
                 name.to_lowercase()
             ));
@@ -827,24 +779,28 @@ impl PatternView {
     /// step there now shows.
     fn draw_to(
         &mut self,
-        editor: &mut PatternEditor<'_>,
+        editor: &mut PatternEditor<'_, impl SequencerHost>,
         drawing: Drawing,
         to: egui::Vec2,
     ) -> Option<String> {
         let Drawing { row, last: from } = drawing;
-        let settings = editor.pattern.rows.get(row)?.settings;
-        let scale = editor.pattern.scale.scale;
-        let top = row_top(editor.pattern, row) + DRAW_MARGIN;
-        let height = row_height(&editor.pattern.rows[row]) - 2.0 * DRAW_MARGIN;
+        let settings = editor.pattern().rows.get(row)?.settings;
+        let full = full_semitones(editor.host, &settings);
+        let scale = editor.pattern().scale.scale;
+        let top = row_top(editor.pattern(), row) + DRAW_MARGIN;
+        let height = row_height(&editor.pattern().rows[row]) - 2.0 * DRAW_MARGIN;
         let width = settings.rate.sixteenths() * self.zoom;
         let last_step = usize::from(settings.step_count) - 1;
         let step_at = |x: f32| ((x / width).max(0.0) as usize).min(last_step);
         let (first, end) = (step_at(from.x), step_at(to.x));
-        let steps: Box<dyn Iterator<Item = usize>> = if first <= end {
-            Box::new(first..=end)
-        } else {
-            Box::new((end..=first).rev())
-        };
+        // From where the pointer was to where it is, in either direction.
+        let steps = (0..=first.abs_diff(end)).map(|far| {
+            if first <= end {
+                first + far
+            } else {
+                first - far
+            }
+        });
         let (shown, shown_param) = (self.shown, self.shown_param);
         for step in steps {
             let y = if step == end {
@@ -857,7 +813,7 @@ impl PatternView {
             };
             let height = (1.0 - (y - top) / height).clamp(0.0, 1.0);
             // A note is drawn over all steps that it fills.
-            let step = note_over(&editor.pattern.rows[row], step).unwrap_or(step);
+            let step = note_over(&editor.pattern().rows[row], step).unwrap_or(step);
             editor.change_step(
                 Cursor { row, step },
                 |step| {
@@ -867,17 +823,17 @@ impl PatternView {
                 },
                 |step| {
                     step.on = true;
-                    shown_param.draw(&settings, step, height);
+                    shown_param.draw(full, step, height);
                 },
             );
         }
-        self.cursor[layer_index(editor.layer)] = Cursor { row, step: end };
-        match &editor.pattern.rows[row].steps {
+        self.cursor[editor.layer] = Cursor { row, step: end };
+        match &editor.pattern().rows[row].steps {
             RowSteps::Notes(steps) => {
-                let step = note_over(&editor.pattern.rows[row], end)?;
+                let step = note_over(&editor.pattern().rows[row], end)?;
                 Some(shown.text(&settings, &steps[step]))
             }
-            RowSteps::Params(steps) => Some(shown_param.text(&settings, &steps[end])),
+            RowSteps::Params(steps) => Some(shown_param.text(full, &steps[end])),
         }
     }
 
@@ -885,8 +841,8 @@ impl PatternView {
         f32::from(row.settings.step_count) * row.settings.rate.sixteenths() * self.zoom
     }
 
-    fn move_cursor(&mut self, layer: LayerId, cursor: Cursor) {
-        self.cursor[layer_index(layer)] = cursor;
+    fn move_cursor(&mut self, layer: usize, cursor: Cursor) {
+        self.cursor[layer] = cursor;
         self.cursor_moved = true;
     }
 
@@ -901,20 +857,21 @@ impl PatternView {
     fn paint_rows(
         &self,
         ui: &egui::Ui,
-        pattern: &Pattern,
-        layer: LayerId,
+        editor: &PatternEditor<'_, impl SequencerHost>,
         content: Rect,
         viewport: Rect,
         position: Option<PatternPosition>,
     ) {
-        let cursor = self.cursor[layer_index(layer)].within(pattern);
+        let pattern = editor.pattern();
+        let cursor = self.cursor[editor.layer].within(pattern);
         for index in visible_rows(pattern, viewport.y_range()) {
             let row = &pattern.rows[index];
             let playing = position.and_then(|position| position.steps[index]);
             let selected = cursor
                 .filter(|cursor| cursor.row == index)
                 .map(|cursor| cursor.step);
-            self.paint_row(ui, pattern, index, content, viewport, playing);
+            let full = full_semitones(editor.host, &row.settings);
+            self.paint_row(ui, pattern, index, content, viewport, playing, full);
             if let Some(step) = selected {
                 let rect = self.step_rect(pattern, content.min, index, step);
                 let rect = match &row.steps {
@@ -930,6 +887,7 @@ impl PatternView {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn paint_row(
         &self,
         ui: &egui::Ui,
@@ -938,6 +896,7 @@ impl PatternView {
         content: Rect,
         viewport: Rect,
         playing: Option<u8>,
+        full: Option<f32>,
     ) {
         let painter = ui.painter();
         let row = &pattern.rows[index];
@@ -995,11 +954,12 @@ impl PatternView {
                     let rect = self.step_rect(pattern, content.min, index, step);
                     let cell = ParamCell {
                         rect,
+                        full,
                         before,
                         is_playing: is_playing(step),
                         opacity: opacity(step),
                     };
-                    self.paint_value(painter, &row.settings, value, cell);
+                    self.paint_value(painter, value, cell);
                 }
             }
         }
@@ -1045,15 +1005,10 @@ impl PatternView {
 
     /// A bar from the middle up or down to the value, or a line where the value
     /// before stays.
-    fn paint_value(
-        &self,
-        painter: &egui::Painter,
-        settings: &RowSettings,
-        step: &ParamStep,
-        cell: ParamCell,
-    ) {
+    fn paint_value(&self, painter: &egui::Painter, step: &ParamStep, cell: ParamCell) {
         let ParamCell {
             rect,
+            full,
             before,
             is_playing,
             opacity,
@@ -1100,7 +1055,7 @@ impl PatternView {
             } else {
                 (rect.left_bottom() + vec2(4.0, -2.0), Align2::LEFT_BOTTOM)
             };
-            let text = self.shown_param.text(settings, step);
+            let text = self.shown_param.text(full, step);
             step_text(
                 painter,
                 rect,
@@ -1196,7 +1151,7 @@ impl PatternView {
     fn headers(
         &mut self,
         ui: &mut egui::Ui,
-        editor: &mut PatternEditor<'_>,
+        editor: &mut PatternEditor<'_, impl SequencerHost>,
         area: Rect,
         height: f32,
         offset: f32,
@@ -1208,14 +1163,14 @@ impl PatternView {
         let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(column));
         ui.shrink_clip_rect(column);
         let layer = editor.layer;
-        let cursor = self.cursor[layer_index(layer)].within(editor.pattern);
+        let cursor = self.cursor[layer].within(editor.pattern());
         let rows = egui::Rangef::new(offset, offset + height);
-        let visible: Vec<_> = visible_rows(editor.pattern, rows).collect();
+        let visible: Vec<_> = visible_rows(editor.pattern(), rows).collect();
         for index in visible {
-            let row = &editor.pattern.rows[index];
+            let row = &editor.pattern().rows[index];
             let settings = row.settings;
             let row_height = row_height(row);
-            let top = column.top() + row_top(editor.pattern, index) - offset;
+            let top = column.top() + row_top(editor.pattern(), index) - offset;
             let line = Rect::from_min_size(
                 pos2(column.left(), top),
                 vec2(HEADER_WIDTH - 8.0, row_height),
@@ -1223,7 +1178,7 @@ impl PatternView {
             let mute = line.with_min_x(line.right() - MUTE_WIDTH);
             let header = line.with_max_x(line.left() + ROW_NAME_WIDTH);
 
-            let id = ui.id().with(("pattern_row", layer_index(layer), index));
+            let id = ui.id().with(("pattern_row", layer, index));
             let response = ui
                 .interact(header, id, Sense::click_and_drag())
                 .on_hover_text("Drag to move the row");
@@ -1258,13 +1213,13 @@ impl PatternView {
             let second_line = header.bottom() - NOTE_ROW_HEIGHT / 2.0;
             match settings.kind {
                 RowKind::Note { note, .. } => {
-                    let scale = editor.pattern.scale.scale;
+                    let scale = editor.pattern().scale.scale;
                     let in_scale = scale.is_none_or(|scale| scale.contains(note));
                     let color = if in_scale { TEXT } else { OUTSIDE_SCALE };
                     label(name, Align2::LEFT_CENTER, note_name(note), 13.0, color);
                 }
                 RowKind::Param(param) => {
-                    let target = target_name(param.target);
+                    let target = target_name(editor.host, param.target);
                     label(name, Align2::LEFT_CENTER, target, 13.0, TEXT);
                     let amount = percent_text(param.amount.percent());
                     let at = pos2(name.x, second_line);
@@ -1298,7 +1253,7 @@ impl PatternView {
     fn drag_row(
         &mut self,
         ui: &egui::Ui,
-        editor: &mut PatternEditor<'_>,
+        editor: &mut PatternEditor<'_, impl SequencerHost>,
         column: Rect,
         offset: f32,
     ) -> f32 {
@@ -1316,15 +1271,15 @@ impl PatternView {
                 input.stable_dt,
             )
         });
-        let Some(pointer) = pointer.filter(|_| !cancelled && row < editor.pattern.rows.len())
+        let Some(pointer) = pointer.filter(|_| !cancelled && row < editor.pattern().rows.len())
         else {
             self.dragged_row = None;
             return 0.0;
         };
-        let gap = row_gap_at(editor.pattern, pointer.y - column.top() + offset);
+        let gap = row_gap_at(editor.pattern(), pointer.y - column.top() + offset);
         if down {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
-            let y = column.top() + row_top(editor.pattern, gap) - offset - ROW_GAP / 2.0;
+            let y = column.top() + row_top(editor.pattern(), gap) - offset - ROW_GAP / 2.0;
             let y = y.clamp(column.top() + 1.5, column.bottom() - 1.5);
             let mark = Rect::from_x_y_ranges(column.x_range(), y - 1.5..=y + 1.5);
             ui.painter().rect_filled(mark, 1.0, DROP_MARK);
@@ -1346,13 +1301,13 @@ impl PatternView {
                 row: from,
                 to: place,
             });
-            if let Some(cursor) = self.cursor[layer_index(editor.layer)].within(editor.pattern) {
+            if let Some(cursor) = self.cursor[editor.layer].within(editor.pattern()) {
                 let row = place_after_move(cursor.row as u8, from, place).into();
                 self.move_cursor(editor.layer, Cursor { row, ..cursor });
             }
             self.done = Some(format!(
-                "{:?} row {} moved to {}",
-                editor.layer,
+                "{} row {} moved to {}",
+                editor.host.layer_names()[editor.layer],
                 row + 1,
                 to + 1
             ));
@@ -1362,16 +1317,20 @@ impl PatternView {
 
     /// A button as wide as a row header. It asks for the kind of a new row, which
     /// goes after the last one.
-    fn add_row_menu(&mut self, ui: &mut egui::Ui, editor: &mut PatternEditor<'_>) {
+    fn add_row_menu(
+        &mut self,
+        ui: &mut egui::Ui,
+        editor: &mut PatternEditor<'_, impl SequencerHost>,
+    ) {
         let button = egui::Button::new("+")
             .fill(HEADER_FILL)
             .corner_radius(4.0)
             .min_size(vec2(ROW_NAME_WIDTH, ADD_ROW_HEIGHT));
         let button = ui
-            .add_enabled(!editor.pattern.rows.is_full(), button)
+            .add_enabled(!editor.pattern().rows.is_full(), button)
             .on_hover_text("Add a row")
             .on_disabled_hover_text(format!("A pattern has up to {MAX_ROWS} rows"));
-        let has_gate = editor.pattern.gate_row().is_some();
+        let has_gate = editor.pattern().gate_row().is_some();
         let chosen = egui::Popup::menu(&button).show(|ui| {
             let note = menu_item(ui, Icon::Note, "Note", true).on_hover_text("A row of notes");
             let param = menu_item(ui, Icon::Parameter, "Parameter", true)
@@ -1385,10 +1344,10 @@ impl PatternView {
             return;
         };
 
-        let above = &editor.pattern.rows;
+        let above = &editor.pattern().rows;
         let row = above.len();
         let kind = if note {
-            let scale = editor.pattern.scale.scale;
+            let scale = editor.pattern().scale.scale;
             let next = |note: u8| match scale {
                 Some(scale) => scale.next(note, true),
                 None => (note + 1).min(127),
@@ -1447,8 +1406,8 @@ fn part(ui: &mut egui::Ui, name: &str, add_contents: impl FnOnce(&mut egui::Ui))
 }
 
 /// What makes the pattern play, and when it starts over.
-fn playback_settings(ui: &mut egui::Ui, editor: &mut PatternEditor<'_>) {
-    let mut run = editor.pattern.keys.run;
+fn playback_settings(ui: &mut egui::Ui, editor: &mut PatternEditor<'_, impl SequencerHost>) {
+    let mut run = editor.pattern().keys.run;
     ui.label("Starts with");
     let key_start = match run {
         RunMode::KeyStart { .. } => run,
@@ -1469,9 +1428,9 @@ fn playback_settings(ui: &mut egui::Ui, editor: &mut PatternEditor<'_>) {
     }
     let keys = KeySettings {
         run,
-        ..editor.pattern.keys
+        ..editor.pattern().keys
     };
-    if keys != editor.pattern.keys {
+    if keys != editor.pattern().keys {
         editor.apply(PatternEdit::SetKeys(keys));
     }
     if run == RunMode::KeyStep {
@@ -1480,7 +1439,7 @@ fn playback_settings(ui: &mut egui::Ui, editor: &mut PatternEditor<'_>) {
     }
 
     ui.separator();
-    let mut repeat = editor.pattern.repeat;
+    let mut repeat = editor.pattern().repeat;
     ui.label("Loop");
     ui.add(
         egui::DragValue::new(&mut repeat.length)
@@ -1491,15 +1450,15 @@ fn playback_settings(ui: &mut egui::Ui, editor: &mut PatternEditor<'_>) {
     .on_hover_text("Length in sixteenth notes: 16 is a bar");
     ui.checkbox(&mut repeat.restart_rows, "Restart rows")
         .on_hover_text("Every row goes back to its start when the loop ends");
-    if repeat != editor.pattern.repeat {
+    if repeat != editor.pattern().repeat {
         editor.apply(PatternEdit::SetLoop(repeat));
     }
 }
 
 /// What changes the notes on their way from the steps.
-fn note_settings(ui: &mut egui::Ui, editor: &mut PatternEditor<'_>) {
+fn note_settings(ui: &mut egui::Ui, editor: &mut PatternEditor<'_, impl SequencerHost>) {
     ui.label("Scale");
-    let ScaleSettings { mut scale, mut fit } = editor.pattern.scale;
+    let ScaleSettings { mut scale, mut fit } = editor.pattern().scale;
     let mut root = scale.map_or(0, |scale| scale.root);
     let mut kind = scale.map(|scale| scale.kind);
     if kind.is_some() {
@@ -1529,12 +1488,12 @@ fn note_settings(ui: &mut egui::Ui, editor: &mut PatternEditor<'_>) {
     )
     .on_hover_text("Plays the nearest note of the scale. The steps stay as they are");
     let settings = ScaleSettings { scale, fit };
-    if settings != editor.pattern.scale {
+    if settings != editor.pattern().scale {
         editor.apply(PatternEdit::SetScale(settings));
     }
 
     ui.separator();
-    let mut transposes = editor.pattern.keys.transpose == Transpose::On;
+    let mut transposes = editor.pattern().keys.transpose == Transpose::On;
     let by = if fit && scale.is_some() {
         "notes of the scale"
     } else {
@@ -1554,7 +1513,7 @@ fn note_settings(ui: &mut egui::Ui, editor: &mut PatternEditor<'_>) {
         };
         editor.apply(PatternEdit::SetKeys(KeySettings {
             transpose,
-            ..editor.pattern.keys
+            ..editor.pattern().keys
         }));
     }
 }
@@ -1591,8 +1550,8 @@ const fn run_help(run: RunMode) -> &'static str {
     }
 }
 
-fn row_panel(ui: &mut egui::Ui, editor: &mut PatternEditor<'_>, row: usize) {
-    let before = editor.pattern.rows[row].settings;
+fn row_panel(ui: &mut egui::Ui, editor: &mut PatternEditor<'_, impl SequencerHost>, row: usize) {
+    let before = editor.pattern().rows[row].settings;
     let mut settings = before;
     let mut remove = false;
     ui.horizontal(|ui| {
@@ -1602,7 +1561,7 @@ fn row_panel(ui: &mut egui::Ui, editor: &mut PatternEditor<'_>, row: usize) {
             }
             RowKind::Param(param) => {
                 ui.strong(format!("Row {} moves", row + 1));
-                target_combo(ui, editor.pattern, row, &mut param.target);
+                target_combo(ui, editor.host, editor.pattern(), row, &mut param.target);
             }
             RowKind::Gate => {
                 ui.strong(format!("Row {}: gate for the held keys", row + 1));
@@ -1694,7 +1653,7 @@ fn row_panel(ui: &mut egui::Ui, editor: &mut PatternEditor<'_>, row: usize) {
                 }
                 RowKind::Param(param) => {
                     ui.label("Glide time");
-                    glide_time(ui, param);
+                    glide_time(ui, editor.host, param);
                 }
                 RowKind::Gate => {}
             }
@@ -1708,16 +1667,20 @@ fn row_panel(ui: &mut egui::Ui, editor: &mut PatternEditor<'_>, row: usize) {
 }
 
 /// Chooses what parameter row `row` moves.
-fn target_combo(ui: &mut egui::Ui, pattern: &Pattern, row: usize, target: &mut ParamTarget) {
+fn target_combo(
+    ui: &mut egui::Ui,
+    host: &impl SequencerHost,
+    pattern: &Pattern,
+    row: usize,
+    target: &mut ParamTarget,
+) {
     egui::ComboBox::from_id_salt("pattern_row_target")
         .width(150.0)
         .height(360.0)
-        .selected_text(target_name(*target))
+        .selected_text(target_name(host, *target))
         .show_ui(ui, |ui| {
-            let destinations = ModDestination::ALL.map(|destination| match destination {
-                ModDestination::Off => ParamTarget::Off,
-                destination => ParamTarget::Destination(destination.into()),
-            });
+            let destinations = std::iter::once(ParamTarget::Off)
+                .chain(host.destinations().map(ParamTarget::Destination));
             let glide_times = pattern
                 .rows
                 .iter()
@@ -1726,13 +1689,13 @@ fn target_combo(ui: &mut egui::Ui, pattern: &Pattern, row: usize, target: &mut P
                     let takes_one = settings.settings.param().is_some() && other != row;
                     takes_one.then_some(ParamTarget::GlideTime { row: other as u8 })
                 });
-            for option in destinations.into_iter().chain(glide_times) {
-                ui.selectable_value(target, option, target_name(option));
+            for option in destinations.chain(glide_times) {
+                ui.selectable_value(target, option, target_name(host, option));
             }
         });
 }
 
-fn glide_time(ui: &mut egui::Ui, param: &mut ParamSettings) {
+fn glide_time(ui: &mut egui::Ui, host: &impl SequencerHost, param: &mut ParamSettings) {
     ui.horizontal(|ui| {
         ui.spacing_mut().slider_width = 80.0;
         let mut time = param.glide.percent();
@@ -1744,13 +1707,17 @@ fn glide_time(ui: &mut egui::Ui, param: &mut ParamSettings) {
         {
             param.glide = Percent::from_percent(time);
         }
-        ui.label(glide_text(param.glide));
+        ui.label(glide_text(host, param.glide));
     });
 }
 
-fn step_panel(ui: &mut egui::Ui, editor: &mut PatternEditor<'_>, cursor: Cursor) {
+fn step_panel(
+    ui: &mut egui::Ui,
+    editor: &mut PatternEditor<'_, impl SequencerHost>,
+    cursor: Cursor,
+) {
     // Removed a moment ago by the panel of the row.
-    let Some(row) = editor.pattern.rows.get(cursor.row) else {
+    let Some(row) = editor.pattern().rows.get(cursor.row) else {
         return;
     };
     let settings = row.settings;
@@ -1761,7 +1728,8 @@ fn step_panel(ui: &mut egui::Ui, editor: &mut PatternEditor<'_>, cursor: Cursor)
         }
         RowSteps::Params(steps) => {
             let before = steps[cursor.step];
-            let mut step = param_step_panel(ui, &settings, cursor.step, before);
+            let full = full_semitones(editor.host, &settings);
+            let mut step = param_step_panel(ui, full, cursor.step, before);
             // Another value turns the step on, but not the switch itself.
             step.on |= step != before && step.on == before.on;
             editor.change_step(cursor, |_| {}, |value| *value = step);
@@ -1772,7 +1740,7 @@ fn step_panel(ui: &mut egui::Ui, editor: &mut PatternEditor<'_>, cursor: Cursor)
 /// Returns the step as the panel leaves it.
 fn param_step_panel(
     ui: &mut egui::Ui,
-    settings: &RowSettings,
+    full: Option<f32>,
     index: usize,
     mut step: ParamStep,
 ) -> ParamStep {
@@ -1795,7 +1763,6 @@ fn param_step_panel(
             ui.spacing_mut().slider_width = slider_width;
             ui.label("Value");
             // A pitch in semitones, and anything else in percent.
-            let full = full_semitones(settings);
             let scale = full.map_or(100.0, f32::abs);
             let mut value = step.value.share() * full.unwrap_or(100.0);
             let slider = match full {
@@ -1925,29 +1892,31 @@ fn header_gap(ui: &mut egui::Ui) {
 }
 
 /// The selected pattern of a layer, with what an edit of it needs.
-struct PatternEditor<'a> {
-    pattern: &'a mut Pattern,
-    /// Its place in the layer.
+struct PatternEditor<'a, H> {
+    host: &'a mut H,
+    layer: usize,
+    /// The place of the pattern in the layer.
     index: u8,
-    layer: LayerId,
-    engine: &'a SynthEngineControl,
 }
 
-impl<'a> PatternEditor<'a> {
-    fn new(bank: &'a mut PatternBank, layer: LayerId, engine: &'a SynthEngineControl) -> Self {
+impl<'a, H: SequencerHost> PatternEditor<'a, H> {
+    fn new(host: &'a mut H, layer: usize) -> Self {
         Self {
-            index: bank.selected_index(),
-            pattern: bank.selected_mut(),
+            index: host.bank(layer).selected_index(),
+            host,
             layer,
-            engine,
         }
     }
 
+    fn pattern(&self) -> &Pattern {
+        self.host.bank(self.layer).selected()
+    }
+
     fn apply(&mut self, edit: PatternEdit) {
-        if self.pattern.apply(edit) {
+        if self.host.bank_mut(self.layer).selected_mut().apply(edit) {
             let pattern = self.index;
-            self.engine
-                .edit_pattern(self.layer, BankEdit::Pattern { pattern, edit });
+            self.host
+                .send_edit(self.layer, BankEdit::Pattern { pattern, edit });
         }
     }
 
@@ -1959,7 +1928,7 @@ impl<'a> PatternEditor<'a> {
         change_param: impl FnOnce(&mut ParamStep),
     ) {
         let (row, step) = (cursor.row as u8, cursor.step as u8);
-        match &self.pattern.rows[cursor.row].steps {
+        match &self.pattern().rows[cursor.row].steps {
             RowSteps::Notes(steps) => {
                 let before = steps[cursor.step];
                 let mut value = before;
@@ -1980,7 +1949,7 @@ impl<'a> PatternEditor<'a> {
     }
 
     fn change_row(&mut self, row: usize, change: impl FnOnce(&mut RowSettings)) {
-        let mut settings = self.pattern.rows[row].settings;
+        let mut settings = self.pattern().rows[row].settings;
         change(&mut settings);
         self.apply(PatternEdit::SetRow {
             row: row as u8,
@@ -2046,6 +2015,8 @@ struct Drawing {
 /// Where and how a step of a parameter row is drawn.
 struct ParamCell {
     rect: Rect,
+    /// What a full value of the row moves a pitch by.
+    full: Option<f32>,
     /// The value that the row holds when the step comes, if it is known.
     before: Option<f32>,
     is_playing: bool,
@@ -2169,9 +2140,10 @@ impl ParamValue {
         }
     }
 
-    fn text(self, settings: &RowSettings, step: &ParamStep) -> String {
+    /// `full` is what a full value of the row moves a pitch by.
+    fn text(self, full: Option<f32>, step: &ParamStep) -> String {
         match self {
-            Self::Value => match full_semitones(settings) {
+            Self::Value => match full {
                 Some(full) => signed(step.value.share() * full),
                 None => percent_text(step.value.percent()),
             },
@@ -2179,10 +2151,10 @@ impl ParamValue {
         }
     }
 
-    fn change(self, settings: &RowSettings, step: &mut ParamStep, delta: i8) {
+    fn change(self, full: Option<f32>, step: &mut ParamStep, delta: i8) {
         match self {
             Self::Value => {
-                let (full, increment) = value_scale(settings);
+                let (full, increment) = value_scale(full);
                 // Rounded, as a value is not kept as an exact pitch.
                 let value = (step.value.share() * full * 10.0).round() / 10.0;
                 let value = next_multiple(value, increment, delta);
@@ -2193,10 +2165,10 @@ impl ParamValue {
     }
 
     /// Sets it to what `height` in the row stands for, from 0 to 1.
-    fn draw(self, settings: &RowSettings, step: &mut ParamStep, height: f32) {
+    fn draw(self, full: Option<f32>, step: &mut ParamStep, height: f32) {
         match self {
             Self::Value => {
-                let (full, increment) = value_scale(settings);
+                let (full, increment) = value_scale(full);
                 let value = round_to((height * 2.0 - 1.0) * full, increment);
                 step.value = Percent::from_percent(value / full * 100.0);
             }
@@ -2206,8 +2178,8 @@ impl ParamValue {
 }
 
 /// What a full value of a parameter row shows, and what its values change by.
-fn value_scale(settings: &RowSettings) -> (f32, f32) {
-    match full_semitones(settings) {
+fn value_scale(full: Option<f32>) -> (f32, f32) {
+    match full {
         Some(full) => (full, PITCH_INCREMENT),
         None => (100.0, VALUE_INCREMENT),
     }
@@ -2395,14 +2367,13 @@ fn held_at_start(settings: &RowSettings, steps: &[ParamStep]) -> Option<f32> {
 
 /// Semitones by which a full value of a row moves a pitch, or `None` if the row
 /// moves something else or nothing.
-fn full_semitones(settings: &RowSettings) -> Option<f32> {
+fn full_semitones(host: &impl SequencerHost, settings: &RowSettings) -> Option<f32> {
     let param = settings.param()?;
     let ParamTarget::Destination(destination) = param.target else {
         return None;
     };
-    let is_pitch = ModDestination::try_from(destination).is_ok_and(|it| it.is_oscillator_pitch());
-    (is_pitch && param.amount != Percent::ZERO)
-        .then(|| param.amount.share() * SEQUENCED_PITCH_SEMITONES)
+    let semitones = host.destination(destination)?.semitones?;
+    (param.amount != Percent::ZERO).then(|| param.amount.share() * semitones)
 }
 
 fn row_height(row: &PatternRow) -> f32 {
@@ -2468,20 +2439,20 @@ fn note_name(note: u8) -> String {
     NoteNaming::Keyboard.name(i32::from(note))
 }
 
-fn target_name(target: ParamTarget) -> String {
+fn target_name(host: &impl SequencerHost, target: ParamTarget) -> String {
     match target {
         ParamTarget::Off => "No destination".to_owned(),
-        ParamTarget::Destination(destination) => match ModDestination::try_from(destination) {
-            Ok(destination) => destination.name().to_owned(),
-            Err(_) => "Unknown destination".to_owned(),
+        ParamTarget::Destination(destination) => match host.destination(destination) {
+            Some(destination) => destination.name.to_owned(),
+            None => "Unknown destination".to_owned(),
         },
         ParamTarget::GlideTime { row } => format!("Glide time, row {}", row + 1),
     }
 }
 
-fn glide_text(glide: Percent) -> String {
+fn glide_text(host: &impl SequencerHost, glide: Percent) -> String {
     let seconds = if glide > Percent::ZERO {
-        pattern_glide_seconds(glide.share())
+        host.glide_seconds(glide.share())
     } else {
         0.0
     };
@@ -2508,10 +2479,14 @@ fn signed(value: f32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use synth_core::sequencer::{KeyEvent, NoteValue, RateFeel};
-    use synth_prophet::rev2::ControlMessage;
+    use synth_core::sequencer::{NoteValue, RateFeel};
+    use synth_desktop_core::sequencer::SequencerPlaybackStatus;
+    use synth_prophet::rev2::{ControlMessage, ModDestination, Program};
 
-    use crate::engine::{AudioCommand, SynthEngineAudio, SynthEngineBridge};
+    use crate::{
+        engine::{AudioCommand, SynthEngineAudio, SynthEngineBridge},
+        ui::sequencer::Rev2Sequencer,
+    };
 
     use super::*;
 
@@ -2755,11 +2730,13 @@ mod tests {
                 amount: Percent::from_percent(amount),
                 ..ParamSettings::default()
             });
+            let mut view = View::with_rows(0);
+            let full = full_semitones(&view.host(), &settings);
             let mut step = ParamStep::default();
             let mut shown = Vec::new();
             for _ in 0..24 {
-                ParamValue::Value.change(&settings, &mut step, 1);
-                shown.push(ParamValue::Value.text(&settings, &step));
+                ParamValue::Value.change(full, &mut step, 1);
+                shown.push(ParamValue::Value.text(full, &step));
             }
             assert_eq!(shown[..3], ["+0.5", "+1", "+1.5"], "{amount} %");
             assert_eq!(shown[23], "+12", "{amount} %");
@@ -3130,15 +3107,20 @@ mod tests {
             self.patch.patterns.layer_a.selected_mut()
         }
 
+        fn host(&mut self) -> Rev2Sequencer<'_> {
+            let playback = [self.playback; 2];
+            Rev2Sequencer::new(&mut self.patch, &self.bridge.control, playback)
+        }
+
         fn cursor(&self) -> Cursor {
             self.view.cursor[0].within(self.pattern()).unwrap()
         }
 
         fn keys(&mut self, keys: &[PatternKey]) {
             for key in keys {
-                let control = &self.bridge.control;
-                self.view
-                    .handle_key(*key, &mut self.patch, LayerId::A, control, self.playback);
+                let mut host =
+                    Rev2Sequencer::new(&mut self.patch, &self.bridge.control, [self.playback; 2]);
+                self.view.handle_key(*key, &mut host, 0);
             }
         }
 
@@ -3153,10 +3135,9 @@ mod tests {
                 .iter()
                 .map(|&note| KeyEvent::Release { note, tick: 0 });
             for key in press.chain(release) {
-                let layer = LayerId::A;
-                let control = &self.bridge.control;
-                self.view
-                    .record_key(RecordedKey { layer, key }, &mut self.patch, control);
+                let mut host =
+                    Rev2Sequencer::new(&mut self.patch, &self.bridge.control, [self.playback; 2]);
+                self.view.record_key(&mut host, 0, key);
             }
         }
 
@@ -3189,15 +3170,9 @@ mod tests {
                 ..Default::default()
             };
             self.ctx.run_ui(input, |ui| {
-                let control = &self.bridge.control;
-                self.view.show(
-                    ui,
-                    &mut self.patch,
-                    LayerId::A,
-                    control,
-                    self.playback,
-                    false,
-                );
+                let mut host =
+                    Rev2Sequencer::new(&mut self.patch, &self.bridge.control, [self.playback; 2]);
+                self.view.show(ui, &mut host, 0);
                 self.right = self.view.right;
             })
         }

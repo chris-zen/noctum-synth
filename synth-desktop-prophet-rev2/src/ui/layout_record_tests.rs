@@ -44,7 +44,7 @@ use crate::{
     ui::{
         params::{self, ParamsState},
         pattern_view::PatternView,
-        sequencer_view,
+        sequencer,
         settings_view::{self, Settings},
     },
 };
@@ -408,7 +408,7 @@ impl SequencerPage {
 
     fn show(&mut self, ui: &mut egui::Ui) {
         panel(ui, |ui| {
-            sequencer_view::show(
+            sequencer::show(
                 ui,
                 &mut self.view,
                 &mut self.patch,

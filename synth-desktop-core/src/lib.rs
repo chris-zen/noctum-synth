@@ -30,6 +30,7 @@ pub mod midi;
 pub mod note_name;
 pub mod patches;
 pub mod render;
+pub mod sequencer;
 pub mod settings;
 pub mod theme;
 pub mod viewport;

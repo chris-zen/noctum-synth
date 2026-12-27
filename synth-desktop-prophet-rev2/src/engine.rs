@@ -13,7 +13,7 @@ use synth_core::{
         MidiChannel,
         clock::{MidiClockMode, MidiClockStatus, MidiRealtimeEvent},
     },
-    sequencer::{BankEdit, PatternBank, PatternPosition},
+    sequencer::{BankEdit, PatternBank},
 };
 use synth_prophet::{
     program::ProgramData,
@@ -27,6 +27,7 @@ use synth_prophet::{
 };
 
 use synth_desktop_core::library::LibraryPath;
+pub use synth_desktop_core::sequencer::SequencerPlaybackStatus;
 
 use crate::midi::MidiOutputHandle;
 
@@ -70,15 +71,6 @@ pub struct MidiProgram {
     pub target: ProgramTarget,
     pub path: LibraryPath,
     pub program: Program,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct SequencerPlaybackStatus {
-    pub running: bool,
-    /// Where the layer's pattern plays, while it does.
-    pub pattern: Option<PatternPosition>,
-    /// Keys are recorded into the layer's pattern.
-    pub recording: bool,
 }
 
 pub enum FeedbackMessage {

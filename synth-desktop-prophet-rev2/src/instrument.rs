@@ -10,7 +10,7 @@ use synth_core::{
     dsp::{BandlimitingMethod, FilterType},
     midi::clock::MidiClockMode,
 };
-use synth_prophet::rev2::{LayerId, Program, SourceEngineKind};
+use synth_prophet::rev2::{LayerId, Program, RecordedKey, SourceEngineKind};
 
 use synth_desktop_core::{
     computer_keyboard::KeyboardNote,
@@ -41,8 +41,9 @@ use crate::{
     render_threads::RenderThreads,
     ui::{
         analysis::{self, AnalysisViews, DesignState},
-        params::{self, ParamsState},
+        params::{self, ParamsState, layer_index},
         pattern_view::{self, PatternKey, PatternView},
+        sequencer::{self, Rev2Sequencer},
         sequencer_view, settings_view,
     },
 };
@@ -296,9 +297,11 @@ impl Rev2 {
     /// [`Self::finish_tick`] does the rest.
     pub fn tick(&mut self, ctx: &egui::Context, host: &mut HostState) {
         self.engine.view.drain_feedback();
-        for key in self.engine.view.take_recorded_keys() {
+        for RecordedKey { layer, key } in self.engine.view.take_recorded_keys() {
+            let playback = self.sequencer_playback();
+            let mut host = Rev2Sequencer::new(&mut self.deck.patch, &self.engine.control, playback);
             self.pattern_view
-                .record_key(key, &mut self.deck.patch, &self.engine.control);
+                .record_key(&mut host, layer_index(layer), key);
         }
 
         let mut midi_updates = Vec::new();
@@ -342,27 +345,19 @@ impl Rev2 {
     /// Does what the keys of [`Self::take_keys`] are for, so that this frame
     /// already shows it.
     pub fn apply_keys(&mut self, ctx: &egui::Context) {
+        let layer = layer_index(self.edit_layer);
         for key in std::mem::take(&mut self.pattern_keys) {
-            let playback = self.engine.view.sequencer_playback_status(self.edit_layer);
-            let copied = self.pattern_view.handle_key(
-                key,
-                &mut self.deck.patch,
-                self.edit_layer,
-                &self.engine.control,
-                playback,
-            );
+            let playback = self.sequencer_playback();
+            let mut host = Rev2Sequencer::new(&mut self.deck.patch, &self.engine.control, playback);
+            let copied = self.pattern_view.handle_key(key, &mut host, layer);
             if let Some(text) = copied {
                 ctx.copy_text(text);
             }
         }
         if std::mem::take(&mut self.play_key) {
-            let playback = self.engine.view.sequencer_playback_status(self.edit_layer);
-            sequencer_view::play_or_stop(
-                &self.deck.patch,
-                self.edit_layer,
-                &self.engine.control,
-                playback,
-            );
+            let playback = self.sequencer_playback();
+            let mut host = Rev2Sequencer::new(&mut self.deck.patch, &self.engine.control, playback);
+            sequencer_view::play_or_stop(&mut host, layer);
         }
     }
 
@@ -385,7 +380,7 @@ impl Rev2 {
 
     pub fn sequencer_tab(&mut self, ui: &mut egui::Ui, host: &HostState) {
         let sequencer_playback = self.sequencer_playback();
-        sequencer_view::show(
+        sequencer::show(
             ui,
             &mut self.pattern_view,
             &mut self.deck.patch,
