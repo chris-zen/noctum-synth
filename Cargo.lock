@@ -4270,6 +4270,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "synth-chimera-panel"
+version = "0.1.0"
+dependencies = [
+ "embedded-graphics",
+ "heapless",
+ "png",
+ "synth-chimera",
+ "synth-core",
+ "synth-panel",
+]
+
+[[package]]
 name = "synth-core"
 version = "0.1.0"
 dependencies = [

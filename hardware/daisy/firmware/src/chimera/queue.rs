@@ -27,6 +27,8 @@ pub enum Event {
     /// Store the sound, as all events before this one have made it, in this
     /// user slot.
     Save(u8),
+    /// Replace the sound with the init patch.
+    Init,
     /// Release every key and bring pedal, wheels and pressure to rest.
     LetGo,
 }
@@ -64,7 +66,7 @@ impl Event {
         };
         match self {
             Self::LetGo => true,
-            Self::Program(_) | Self::Save(_) => false,
+            Self::Program(_) | Self::Save(_) | Self::Init => false,
             Self::Control(message) => matches!(
                 message,
                 NoteOff { .. }
@@ -149,11 +151,12 @@ impl EventQueue {
         })
     }
 
-    /// Whether the next event to be received is a program change.
+    /// Whether the next event to be received changes the whole sound.
     pub fn is_program_next(&self) -> bool {
         self.inner.lock(|inner| {
             let inner = inner.borrow();
-            inner.let_go_after != Some(0) && matches!(inner.queue.front(), Some(Event::Program(_)))
+            inner.let_go_after != Some(0)
+                && matches!(inner.queue.front(), Some(Event::Program(_) | Event::Init))
         })
     }
 

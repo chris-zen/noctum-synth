@@ -81,7 +81,10 @@ impl Routes<'_> {
             row.draw(canvas, y, self.top + n == self.cursor);
             y += ROW_PITCH;
         }
-        scrollbar(canvas, self.top, self.total, VISIBLE_ROUTES);
+        // A list that fits has nothing to scroll.
+        if self.total > VISIBLE_ROUTES {
+            scrollbar(canvas, self.top, self.total, VISIBLE_ROUTES);
+        }
 
         bottom_rule(canvas);
         toggles(canvas, &self.toggles);

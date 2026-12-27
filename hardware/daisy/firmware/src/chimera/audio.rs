@@ -11,14 +11,17 @@ use embassy_stm32::interrupt;
 use embassy_time::Timer;
 
 use synth_chimera::{SynthEngine, delay_memory_len};
+use synth_chimera_panel::{Feed, PatchMirror};
+use synth_panel::UiStatus;
 
 use crate::{
     audio::{BLOCK_CYCLE_BUDGET, QUEUE_SPACE, SAMPLE_RATE_HZ, copy_output, fade_stereo_to_silence},
     chimera::{
         meter::{BlockReport, Meter},
-        player::{BLOCK_SAMPLES, Player},
+        player::{BLOCK_SAMPLES, Change, Player},
         program::{Program, Programs},
         queue::EventQueue,
+        storage::hardware::CAN_WRITE,
     },
     fatal, indicator,
     usb_audio::UsbAudioBuffer,
@@ -49,6 +52,9 @@ pub struct Links {
     pub usb_audio: &'static UsbAudioBuffer,
     pub meter: &'static Meter,
     pub indicator: indicator::Sender<'static>,
+    /// What the front panel shows, and the copy of the patch for it.
+    pub status: &'static UiStatus,
+    pub mirror: &'static PatchMirror,
 }
 
 /// Builds the player in `slot`. That takes several times its size of stack, so
@@ -93,6 +99,7 @@ async fn run_task(
 
     let mut output: Block = [(0.0, 0.0); BLOCK_LENGTH];
     let mut samples = [0.0; BLOCK_SAMPLES];
+    let mut feed = Feed::default();
     if let Err(error) = audio.start(&output).await {
         unavailable(error).await;
     }
@@ -113,19 +120,38 @@ async fn run_task(
         }
 
         let started = DWT::cycle_count();
-        let events = player.take_events(links.events, || {
-            DWT::cycle_count().wrapping_sub(started) < EVENT_CYCLES
-        });
+        let events = player.take_events(
+            links.events,
+            || DWT::cycle_count().wrapping_sub(started) < EVENT_CYCLES,
+            |change| report(change, &mut feed, links.status),
+        );
         if events > 0 {
             QUEUE_SPACE.signal(());
         }
         player.render(&mut samples);
         copy_output(&samples, &mut output);
         links.usb_audio.push_block(&output);
+        if cfg!(feature = "screen") {
+            let engine = player.engine();
+            let voices = engine.active_voice_count();
+            links.status.set_voices(voices);
+            links.status.set_voice_mask((1 << voices.min(31)) - 1);
+            links.status.add_output(&output);
+            feed.publish(
+                links.mirror,
+                links.status,
+                engine.patch(),
+                engine.midi_clock_mode(),
+            );
+        }
         if cfg!(feature = "chimera-silent-codec") {
             output.fill((0.0, 0.0));
         }
         let finished = DWT::cycle_count();
+        if cfg!(feature = "screen") {
+            let cycles = finished.wrapping_sub(started);
+            links.status.add_load(cycles, BLOCK_CYCLE_BUDGET);
+        }
         links.meter.block(&BlockReport {
             cycles: finished.wrapping_sub(started),
             budget: BLOCK_CYCLE_BUDGET,
@@ -134,6 +160,28 @@ async fn run_task(
             is_sounding: player.engine().is_sounding(),
             tempo_bpm: player.engine().tempo_bpm(),
         });
+    }
+}
+
+/// Tells the front panel of a change to the sound.
+fn report(change: Change, feed: &mut Feed, status: &UiStatus) {
+    match change {
+        Change::Control(message) => feed.observe(message, status),
+        Change::Patch(program) => {
+            feed.program_changed();
+            match program {
+                Some(program) => status.set_program(program.bank(), program.number()),
+                None => status.clear_program(),
+            }
+        }
+        // What plays is now that program. A build that cannot write leaves the
+        // slot as it was.
+        Change::Saved(slot) => {
+            if CAN_WRITE {
+                let program = Program::User(slot);
+                status.set_program(program.bank(), program.number());
+            }
+        }
     }
 }
 

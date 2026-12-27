@@ -5,9 +5,10 @@ hardware. It depends on `synth-core` alone and names no instrument.
 
 It runs the menu, the browser of stored patches, the pages of parameters and the
 settings. An instrument has a panel crate of its own, which describes its pages as
-data and draws its special views. The first is
+data and draws its special views. They are
 [`synth-prophet-rev2-panel`](../synth-prophet-rev2-panel), which shows these modules
-under its own paths too (`ui::draw`, `encoders` and so on).
+under its own paths too (`ui::draw`, `encoders` and so on), and
+[`synth-chimera-panel`](../synth-chimera-panel).
 
 | Module | Contents |
 | --- | --- |
@@ -47,6 +48,13 @@ replaces its knobs with those that `more` gives for the chosen model, until it i
 pushed again, another page opens or a model without settings comes. Such a model
 gets no key.
 
+`Key::Pick` opens the list of a choice over the page, where each turn is chosen at
+once, and shift with the first value encoder steps that choice. `Key::Custom` is
+a switch that the instrument carries out itself, in `push_custom`. The feature
+also adds `Widget::Modulated`, a knob with an outer arc that shows how far routes
+take it, and `Widget::FittedValue`, a big value written in smaller letters when
+it is too wide for its column.
+
 The instrument of [`nav/tests.rs`](src/nav/tests.rs), with two pages and one view, is
 the smallest example. The Rev2's is in
 [`ui/nav/mod.rs`](../synth-prophet-rev2-panel/src/ui/nav/mod.rs).
@@ -57,7 +65,7 @@ the smallest example. The Rev2's is in
 | --- | --- |
 | `standalone` (default) | A lane width and a filter for `synth-core`, to build this crate alone. A panel crate turns the default off: its instrument picks them |
 | `settings` | The settings pages |
-| `models` | `Key::More`: a page of knobs for the chosen model |
+| `models` | `Key::Pick`, `Key::More` and `Key::Custom`, `Widget::Modulated` and `Widget::FittedValue` |
 | `testing` | A screen in memory, for tests. Needs `std` |
 
 ## Where the code goes on the Daisy
@@ -66,6 +74,7 @@ The linker script of the [Daisy firmware](../hardware/daisy/firmware) places cod
 by the path of the module that defines it. `draw`, `widgets`, `nav` and `views` go
 to D2 SRAM. `status`, `mirror` and `encoders` do not: tasks with a deadline call
 them. A module added here needs its rule there, or the build's layout check fails.
+The same holds for the panel crate of an instrument.
 
 Room there is short. The compiler inlines most of the panel into the task that
 draws, and code called from several places then exists several times. Some functions

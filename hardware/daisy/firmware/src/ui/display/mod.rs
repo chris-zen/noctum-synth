@@ -4,6 +4,8 @@
 //! It goes in a module below this one: the linker script puts what is compiled
 //! here in D2 SRAM.
 
+#[cfg(feature = "chimera")]
+pub mod chimera;
 mod rev2;
 
 pub use rev2::{Links, spawn};

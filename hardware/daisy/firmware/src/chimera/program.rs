@@ -26,6 +26,7 @@ use embassy_sync::{
 use heapless::Deque;
 
 use synth_chimera::{FACTORY_PATCHES, NamedPatch, Patch, PatchName};
+use synth_panel::UiStatus;
 
 use crate::{
     chimera::storage::{PatchStore, SLOTS, StorageError},
@@ -90,6 +91,7 @@ pub struct Programs<'a> {
     save_added: Signal<CriticalSectionRawMutex, ()>,
     /// Saves asked for and not finished, wherever they are.
     unfinished_saves: AtomicUsize,
+    finished_saves: AtomicUsize,
     /// The one to come back to at the next start.
     pub chosen: Signal<CriticalSectionRawMutex, Program>,
 }
@@ -103,6 +105,7 @@ impl<'a> Programs<'a> {
             })),
             save_added: Signal::new(),
             unfinished_saves: AtomicUsize::new(0),
+            finished_saves: AtomicUsize::new(0),
             chosen: Signal::new(),
         }
     }
@@ -145,6 +148,12 @@ impl<'a> Programs<'a> {
         self.unfinished_saves.load(Ordering::Acquire)
     }
 
+    /// Goes up with every save that has ended, stored or not, so that whoever
+    /// keeps names knows to read them again.
+    pub fn finished_saves(&self) -> usize {
+        self.finished_saves.load(Ordering::Acquire)
+    }
+
     /// Asks for a save by `send`, which tells whether it is on its way. Returns
     /// that; it is not when too many are.
     pub fn ask_for_save(&self, send: impl FnOnce() -> bool) -> bool {
@@ -161,10 +170,15 @@ impl<'a> Programs<'a> {
     }
 
     /// Makes `patch` that of `slot`, under the name of the program it was made
-    /// from, and leaves it to the storage task to store it. Never waits.
-    pub fn save(&self, slot: u8, patch: &Patch, origin: Program) {
+    /// from, or "Init" for none, and leaves it to the storage task to store it.
+    /// Never waits.
+    pub fn save(&self, slot: u8, patch: &Patch, origin: Option<Program>) {
+        let name = match origin {
+            Some(origin) => self.name(origin),
+            None => PatchName::try_from("Init").ok(),
+        };
         let named = NamedPatch {
-            name: self.name(origin).unwrap_or_default(),
+            name: name.unwrap_or_default(),
             patch: *patch,
         };
         let save = Save { slot, named };
@@ -214,6 +228,22 @@ impl<'a> Programs<'a> {
         Some((slot, result))
     }
 
+    /// [`Self::store_next`] for a front panel. One that saved shows the slot as
+    /// the program that plays before the flash has it, so after a failure the
+    /// sound is marked as not the slot's.
+    pub fn store_next_shown<F: ProgramFlash>(
+        &self,
+        store: Option<&mut PatchStore<F>>,
+        status: &UiStatus,
+    ) -> Option<(u8, SaveResult<F::Error>)> {
+        let ended = self.store_next(store);
+        if let Some((slot, Err(_))) = &ended {
+            let slot = Program::User(*slot);
+            status.stored_over(slot.bank(), slot.number());
+        }
+        ended
+    }
+
     /// Reads every user patch. Returns how many there are, and how many cannot
     /// be read.
     pub fn load_all<F: ProgramFlash>(&self, store: &mut PatchStore<F>) -> (usize, usize) {
@@ -235,6 +265,7 @@ impl<'a> Programs<'a> {
 
     fn finish_save(&self) {
         self.unfinished_saves.fetch_sub(1, Ordering::AcqRel);
+        self.finished_saves.fetch_add(1, Ordering::AcqRel);
     }
 
     fn user_patch<T>(&self, slot: u8, read: impl FnOnce(&NamedPatch) -> T) -> Option<T> {
@@ -268,11 +299,13 @@ mod tests {
         let mut patch = FACTORY_PATCHES[1].patch;
         patch.resonator.damping = 0.123;
         assert!(programs.ask_for_save(|| true));
-        programs.save(9, &patch, Program::Factory(1));
+        programs.save(9, &patch, Some(Program::Factory(1)));
         assert_eq!(programs.unfinished_saves(), 1);
+        assert_eq!(programs.finished_saves(), 0);
         assert_eq!(programs.store_next(Some(&mut store)), Some((9, Ok(()))));
         assert_eq!(programs.store_next(Some(&mut store)), None);
         assert_eq!(programs.unfinished_saves(), 0);
+        assert_eq!(programs.finished_saves(), 1);
         assert_eq!(programs.patch(Program::User(9)), Some(patch));
 
         let programs = self::programs();
@@ -290,7 +323,7 @@ mod tests {
         let save = |number: u8| {
             assert!(programs.ask_for_save(|| true));
             let patch = &FACTORY_PATCHES[usize::from(number)].patch;
-            programs.save(0, patch, Program::Factory(number));
+            programs.save(0, patch, Some(Program::Factory(number)));
         };
         save(1);
         assert_eq!(programs.store_next(Some(&mut store)), Some((0, Ok(()))));
@@ -305,6 +338,38 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_failed_save_is_not_shown_as_saved() {
+        let programs = programs();
+        let status = UiStatus::new();
+        let save = || {
+            assert!(programs.ask_for_save(|| true));
+            programs.save(5, &FACTORY_PATCHES[1].patch, None);
+        };
+        // As the audio task reports a save.
+        status.set_program(1, 5);
+
+        let mut store = PatchStore::open(TestFlash::new()).unwrap();
+        save();
+        programs.store_next_shown(Some(&mut store), &status);
+        assert!(!status.program().edited);
+
+        save();
+        let shown = status.program();
+        programs.store_next_shown::<TestFlash>(None, &status);
+        assert_eq!(status.program().program, Some((1, 5)));
+        assert!(status.program().edited);
+        // Taken again, so that the name is read again.
+        assert_ne!(status.program().count, shown.count);
+
+        // And an empty slot is not one to come back to.
+        assert!(programs.ask_for_save(|| true));
+        programs.save(6, &FACTORY_PATCHES[1].patch, None);
+        assert!(programs.contains(Program::User(6)));
+        programs.store_next_shown::<TestFlash>(None, &status);
+        assert!(!programs.contains(Program::User(6)));
+    }
+
     /// Of two saves to one slot, which end in the order they were made.
     #[test]
     fn a_slot_has_its_latest_sound_before_it_is_stored() {
@@ -314,7 +379,7 @@ mod tests {
         for number in [1, 2] {
             assert!(programs.ask_for_save(|| true));
             let patch = &FACTORY_PATCHES[usize::from(number)].patch;
-            programs.save(0, patch, Program::Factory(number));
+            programs.save(0, patch, Some(Program::Factory(number)));
         }
         for _ in 0..3 {
             assert!(programs.contains(latest));

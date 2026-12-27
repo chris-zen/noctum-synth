@@ -27,7 +27,7 @@ FEATURES_micro-6 = fast-math,wide-3,voice-block-3,voice-packs-2,layers-2,downsam
 
 # Chimera (firmware/src/chimera), an instrument of its own with its own binary.
 # Its name keeps it out of the profiles, which are Rev2 firmware.
-CHIMERA_FEATURES ?= fast-math,wide-1,voice-block-1,voice-packs-1,filter-ota-lite,engine-analog-rev2,reverb-fdn8,chimera
+CHIMERA_FEATURES ?= fast-math,wide-1,voice-block-1,voice-packs-1,filter-ota-lite,engine-analog-rev2,reverb-fdn8,chimera,screen
 
 # `make chimera CHIMERA_STORAGE=write` builds it so that it stores user patches in
 # the QSPI flash, in a region of its own. Otherwise it only reads them.
@@ -163,7 +163,8 @@ CHIMERA_ELF = target/$(TARGET)/release/chimera-micro
 CHIMERA_CARGO = --release -p noctum-micro --bin chimera-micro \
 	--no-default-features --target $(TARGET)
 CHIMERA_LAYOUT = cargo run --quiet --release -p tools-host --target $(HOST_TARGET) \
-	--bin check-layout -- $(CHIMERA_ELF) firmware/memory-bootloader-sram.x --standalone
+	--bin check-layout -- $(CHIMERA_ELF) firmware/memory-bootloader-sram.x --standalone \
+	$(if $(findstring screen,$(CHIMERA_FEATURES)),--screen)
 
 chimera: run-chimera
 

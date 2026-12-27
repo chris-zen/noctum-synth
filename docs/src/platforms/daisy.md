@@ -65,7 +65,8 @@ Other things you can do with a profile:
 `make chimera` builds and runs [Chimera](../instruments/chimera/overview.md)
 instead, with a debug probe. It runs from RAM and only reads the flash: the
 installed firmware and your programs are back after the next power-up. It plays
-from USB MIDI and has no screen yet. `make chimera CHIMERA_STORAGE=write` lets it
+from USB MIDI and has pages of its own on the front panel's screen and encoders.
+`make chimera CHIMERA_STORAGE=write` lets it
 store patches in a part of the flash that nothing else uses. More in the
 [firmware README](../../../hardware/daisy/firmware/README.md#chimera).
 
@@ -294,6 +295,18 @@ Measured in December 2026:
 How much of the stack is used only shows on a board. The last measurement, of an
 earlier build that left 48 to 50 KiB for it on Micro 4 and Micro 6, found less than
 a quarter free at start-up. These builds have not been measured.
+
+Chimera with its screen, which the probe loads into RAM, measured on 2026-12-27:
+
+| | Room | Chimera |
+| --- | --: | --: |
+| Image, without the D2 code | 480 KiB | 348 KiB |
+| Image and D2 code | 512 KiB | 406 KiB |
+| ITCM code | 64 KiB | 56 KiB |
+| DTCM variables | 128 KiB | 30 KiB |
+| Stack used at start-up, of what is left | 98 KiB | 39 KiB |
+| D2 transfer buffers | 32 KiB | 14 KiB |
+| D2 code | 256 KiB | 58 KiB |
 
 ### Inside the QSPI flash
 

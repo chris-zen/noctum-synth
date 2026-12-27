@@ -73,6 +73,7 @@ SECTIONS
         *(.text.*synth_panel5views* .text.*synth_panel..views..*)
         *(.text.*synth_prophet_rev2_panel2ui3nav* .text.*synth_prophet_rev2_panel..ui..nav..*)
         *(.text.*synth_prophet_rev2_panel2ui5views* .text.*synth_prophet_rev2_panel..ui..views..*)
+        *(.text.*synth_chimera_panel8drawings* .text.*synth_chimera_panel..drawings..* .text.*synth_chimera_panel5graph* .text.*synth_chimera_panel..graph..* .text.*synth_chimera_panel5knobs* .text.*synth_chimera_panel..knobs..* .text.*synth_chimera_panel6matrix* .text.*synth_chimera_panel..matrix..* .text.*synth_chimera_panel5pages* .text.*synth_chimera_panel..pages..* .text.*synth_chimera_panel5panel* .text.*synth_chimera_panel..panel..* .text.*synth_chimera_panel8programs* .text.*synth_chimera_panel..programs..* .text.*synth_chimera_panel2ui* .text.*synth_chimera_panel..ui..*)
         *(.text.*noctum_micro2ui7display* .text.*noctum_micro..ui..display*)
         *(.text.*u8g2_fonts*)
         *(.text.*embedded_graphics*)

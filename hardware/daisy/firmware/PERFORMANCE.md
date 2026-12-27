@@ -220,7 +220,14 @@ cycles, is for the dearest rendering and the copies to codec and USB. A
 budget from what recent blocks took, as the Rev2 firmware has it, let the bursts run
 to 113%: after a light program it does not see that this very block will be dearer.
 
-The times are from before the engines had settings of their own. Those take the
+**With the screen**, 2026-12-27, the same test on a build with the `screen`
+feature: the factory patches average 12% to 35% and are at most 54% in their
+slowest block, saving 67%, the new-program test 81% and the bursts 93%. A walk
+through every view and tab under Glass Steps, drawing 748 frames, averages 31% and
+is at most 79%. No block was late. The stack peak was 39.7 kB of 99.8 kB at
+start-up and 8.8 kB while playing.
+
+The times of the table above are from before the engines had settings of their own. Those take the
 dearest rendering from 8,148 cycles a sample to an estimated 9,200 at the very most
 ([estimate](../../../synth-chimera/README.md#cost-on-the-daisy)), which is
 294,000 a block. Run `bench-chimera-micro-1` and the self-test again, and set

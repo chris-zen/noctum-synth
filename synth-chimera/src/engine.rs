@@ -276,6 +276,16 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
         }
     }
 
+    /// Where the tempo comes from.
+    pub const fn midi_clock_mode(&self) -> MidiClockMode {
+        self.clock.mode()
+    }
+
+    /// The voices that are playing a note.
+    pub fn active_voice_count(&self) -> usize {
+        self.player.active_voice_count(&self.pool)
+    }
+
     /// Takes a MIDI clock message.
     pub fn midi_realtime(&mut self, event: MidiRealtimeEvent) {
         if matches!(event, MidiRealtimeEvent::TimingClock { .. })

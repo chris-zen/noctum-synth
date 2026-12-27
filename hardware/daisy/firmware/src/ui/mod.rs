@@ -15,4 +15,7 @@ mod display;
 pub mod encoders;
 
 #[cfg(all(target_arch = "arm", feature = "screen"))]
+#[cfg(all(target_arch = "arm", feature = "screen", feature = "chimera"))]
+pub use display::chimera;
+#[cfg(all(target_arch = "arm", feature = "screen"))]
 pub use display::{Links, Screen, spawn, wire};

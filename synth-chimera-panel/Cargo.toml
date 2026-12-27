@@ -1,0 +1,24 @@
+[package]
+name = "synth-chimera-panel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Chimera's front panel UI: what a 320x240 screen shows and what its encoders change"
+
+[features]
+# synth-core needs a lane width and a filter to build. A firmware turns this off
+# and picks its own.
+default = ["standalone"]
+standalone = ["synth-chimera/wide-4", "synth-chimera/filter-ota-lite"]
+
+[dependencies]
+synth-chimera = { path = "../synth-chimera", default-features = false }
+synth-core = { path = "../synth-core", default-features = false }
+synth-panel = { path = "../synth-panel", default-features = false, features = ["models"] }
+embedded-graphics = "0.8"
+heapless = "0.9"
+
+[dev-dependencies]
+png = "0.18"
+synth-panel = { path = "../synth-panel", default-features = false, features = ["models", "testing"] }

@@ -15,6 +15,7 @@ use embassy_stm32::interrupt::{self, InterruptExt, Priority};
 use static_cell::StaticCell;
 use {defmt_rtt as _, panic_probe as _};
 
+use synth_chimera_panel::PatchMirror;
 use synth_panel::UiStatus;
 
 use noctum_micro::{
@@ -37,8 +38,12 @@ static EVENTS: EventQueue = EventQueue::new();
 static METER: Meter = Meter::new();
 static INDICATOR: indicator::Indicator = indicator::Indicator::new();
 static USB_AUDIO: usb_audio::UsbAudioBuffer = usb_audio::UsbAudioBuffer::new();
-/// Written by the USB tasks for the screen that is still to come.
+/// What the screen shows of the firmware.
 static STATUS: UiStatus = UiStatus::new();
+/// What the screen shows of the patch.
+static MIRROR: PatchMirror = PatchMirror::new();
+#[cfg(feature = "screen")]
+static INPUTS: noctum_micro::ui::encoders::InputQueue = embassy_sync::channel::Channel::new();
 
 #[embassy_executor::main]
 async fn main(spawner: embassy_executor::Spawner) {
@@ -90,6 +95,7 @@ async fn main(spawner: embassy_executor::Spawner) {
         fatal("player already initialized");
     };
     let player = audio::init_player(slot, delay_memory, programs, program);
+    STATUS.set_program(program.bank(), program.number());
 
     let pwm_channels = PwmChannels::new(parts.tim3, PwmFrequency::khz(1));
     let status_led = parts.user_led_pin.into_pwm_led(pwm_channels.ch2);
@@ -113,26 +119,53 @@ async fn main(spawner: embassy_executor::Spawner) {
         usb_audio: &USB_AUDIO,
         meter: &METER,
         indicator: indicator_tx,
+        status: &STATUS,
+        mirror: &MIRROR,
     };
     if audio::spawn(parts.audio, player, links).is_err() {
         fatal("failed to spawn audio task");
     }
-    if midi::spawn(
+    // Its executor runs the encoders too, above the screen.
+    let usb_spawner = midi::spawn(
         parts.usb,
         &EVENTS,
         programs,
         indicator_tx,
         &USB_AUDIO,
         &STATUS,
-    )
-    .is_err()
-    {
+    );
+    if usb_spawner.is_err() {
         defmt::error!("USB MIDI/audio task unavailable");
     }
-    match storage::task::run_task(store, programs) {
+    match storage::task::run_task(store, programs, &STATUS) {
         Ok(task) => spawner.spawn(task),
         Err(_) => defmt::error!("storage task unavailable"),
     }
+    #[cfg(feature = "screen")]
+    {
+        use noctum_micro::ui;
+
+        let (screen, encoder_pins) = ui::wire(parts.spi1, parts.dma2, parts.pins);
+        let encoders = usb_spawner.ok().and_then(|spawner| {
+            let task = ui::encoders::run_task(encoder_pins, &INPUTS).ok()?;
+            spawner.spawn(task);
+            Some(())
+        });
+        if encoders.is_none() {
+            defmt::error!("encoders unavailable");
+        }
+        let links = ui::chimera::Links {
+            status: &STATUS,
+            mirror: &MIRROR,
+            inputs: &INPUTS,
+            events: &EVENTS,
+            programs,
+        };
+        if ui::chimera::spawn(spawner, screen, links).is_err() {
+            defmt::error!("screen task unavailable");
+        }
+    }
+
     defmt::info!(
         "initialized; player {} bytes, stack peak {} of {} bytes",
         size_of::<HardwarePlayer>(),
@@ -142,7 +175,10 @@ async fn main(spawner: embassy_executor::Spawner) {
 
     #[cfg(feature = "chimera-self-test")]
     noctum_micro::chimera::self_test::SelfTest::new(&EVENTS, programs, &METER, indicator_tx, chip)
-        .run()
+        .run(
+            #[cfg(feature = "screen")]
+            &INPUTS,
+        )
         .await;
     #[cfg(all(feature = "diagnostics", not(feature = "chimera-self-test")))]
     loop {

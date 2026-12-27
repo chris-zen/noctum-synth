@@ -861,8 +861,8 @@ fn blow_level(contact_seconds: f32) -> f32 {
         .as_f32()
 }
 
-/// Seconds from one key to the next.
-pub(crate) fn glide_seconds(glide: f32) -> f32 {
+/// Seconds from one key to the next at a `play_glide` from 0 to 1.
+pub fn glide_seconds(glide: f32) -> f32 {
     LONGEST_GLIDE_SECONDS * glide * glide
 }
 

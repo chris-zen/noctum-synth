@@ -11,6 +11,7 @@ Noctum Synth — Prophet Rev2–inspired VA synth (Rust + Daisy).
 | [`synth-parallel/`](synth-parallel) | Host-only (`std`) worker pool that runs an engine's render jobs on several threads, with core pinning and `SCHED_FIFO`; names no instrument |
 | [`synth-panel/`](synth-panel) | `#![no_std]` front panel UI on `synth-core` for any instrument: navigation, patch browser, parameter and settings pages, drawing, status bar, EC11 decoding from pin levels; no hardware, names no instrument |
 | [`synth-prophet-rev2-panel/`](synth-prophet-rev2-panel) | `#![no_std]` Rev2 front panel UI on `synth-panel`: its pages, special knobs and own views; no hardware |
+| [`synth-chimera-panel/`](synth-chimera-panel) | `#![no_std]` Chimera front panel UI on `synth-panel`: its pages, model drawings and mod matrix; no hardware |
 | [`synth-analysis/`](synth-analysis) | Host-only audio analysis: loading, spectra, pitch, separation |
 | [`synth-desktop-core/`](synth-desktop-core) | Desktop host shared by every instrument app |
 | [`synth-desktop-prophet-rev2/`](synth-desktop-prophet-rev2) | Prophet Rev2 desktop app |

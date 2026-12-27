@@ -13,12 +13,15 @@ use crate::{
 
 const ITEM_PITCH: i32 = 27;
 const ITEM_HEIGHT: i32 = 24;
+/// Entries that fit on the screen.
+#[cfg(feature = "models")]
+pub const PICKS: usize = 6;
 /// Above the first item and below the last.
 const PADDING: i32 = 10;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Menu<'a> {
-    /// At most six.
+    /// At most six, which is what fits.
     pub items: &'a [&'a str],
     pub selected: usize,
 }

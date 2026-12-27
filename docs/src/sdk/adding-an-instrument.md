@@ -9,7 +9,7 @@ desktop app for it, involves. The crate map is in the
 
 Two instrument crates exist: `synth-prophet`, with the Prophet Rev2 and a
 Prophet '08 program importer, and [`synth-chimera`](../../../synth-chimera), a
-small mono synth without a desktop app yet. The shared set was shaped by the
+small mono synth with its own desktop app, front panel and Daisy firmware. The shared set was shaped by the
 first and is only starting to be used by the second, so expect it to change.
 
 ## The two kinds of crate
@@ -85,6 +85,27 @@ compiles the shared measured oscillator banks. They do not select an
 instrument: `rev2` and `prophet_08` are always compiled.
 
 The build-shape features are listed in [Shared Parts](shared-parts.md#build-features).
+
+## A front panel
+
+A hardware front panel is a third crate, `synth-<front_panel_name>-panel`, on
+[`synth-panel`](../../../synth-panel/README.md) and the instrument. The shared
+crate has the menu, patch browser, parameter pages, drawing and encoder decoding.
+The instrument's crate implements `nav::InstrumentUi`:
+
+- its pages, as data, and the knobs that data cannot describe;
+- its banks of stored patches;
+- the copy of the playing patch that the audio task hands over (`Mirror<T>`);
+- its pictures and views of its own.
+
+[`synth-chimera-panel`](../../../synth-chimera-panel) is the smaller of the two
+examples. Tests draw every screen on a computer and compare hashes.
+
+A firmware then needs, as
+[`src/ui/display/chimera.rs`](../../../hardware/daisy/firmware/src/ui/display/chimera.rs)
+shows on the Daisy: a screen task of its own that implements `Host`, the `Feed`
+and `UiStatus` reports in the audio task, and on the Daisy the linker rules that
+put the new crate in D2 SRAM.
 
 ## Hosts
 

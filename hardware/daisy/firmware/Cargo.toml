@@ -63,7 +63,7 @@ bench-factory-banks = ["dep:tools-micro"]
 bench-chimera = ["dep:synth-chimera"]
 # The Chimera firmware (src/bin/chimera-micro.rs and src/chimera). The Rev2
 # firmware neither needs it nor changes with it.
-chimera = ["dep:synth-chimera"]
+chimera = ["dep:synth-chimera", "dep:synth-chimera-panel"]
 # Gives the codec silence, and USB audio and the meter what the engine plays: for
 # tests that nobody should have to hear.
 chimera-silent-codec = ["chimera"]
@@ -79,6 +79,7 @@ embedded-graphics = "0.8"
 heapless = "0.9"
 u8g2-fonts = "0.7"
 synth-chimera = { workspace = true, optional = true }
+synth-chimera-panel = { workspace = true, optional = true }
 synth-core.workspace = true
 synth-panel.workspace = true
 synth-prophet.workspace = true

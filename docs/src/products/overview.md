@@ -12,7 +12,7 @@ platform configured for a single voice. **Micro 6**, with six voices, is the
 default Micro model.
 
 [Chimera](../instruments/chimera/overview.md) is not a product yet: its
-firmware for the Daisy Seed has no screen and is only started by a debug probe.
+firmware for the Daisy Seed is only started by a debug probe.
 
 | Model | Platform | Voices | Internal Rate | Output Rate | Status |
 | --- | --- | --- | --- | --- | --- |

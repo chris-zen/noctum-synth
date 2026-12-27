@@ -11,6 +11,7 @@ rust-version = "1.93"
 [workspace.dependencies]
 embassy-daisy = { path = "embassy-daisy", features = ["seed_1_1"] }
 synth-chimera = { path = "../../synth-chimera", default-features = false }
+synth-chimera-panel = { path = "../../synth-chimera-panel", default-features = false }
 synth-core = { path = "../../synth-core", default-features = false }
 synth-panel = { path = "../../synth-panel", default-features = false }
 synth-prophet-rev2-panel = { path = "../../synth-prophet-rev2-panel", default-features = false }
@@ -56,6 +57,9 @@ opt-level = 2
 opt-level = 2
 
 [profile.release.package.synth-panel]
+opt-level = 2
+
+[profile.release.package.synth-chimera-panel]
 opt-level = 2
 
 # Screen drawing and logging run outside the audio deadline, so these crates are

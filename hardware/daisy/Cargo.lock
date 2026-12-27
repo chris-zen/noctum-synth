@@ -948,6 +948,7 @@ dependencies = [
  "panic-probe",
  "static_cell",
  "synth-chimera",
+ "synth-chimera-panel",
  "synth-core",
  "synth-panel",
  "synth-prophet",
@@ -1290,6 +1291,17 @@ dependencies = [
  "libm",
  "synth-core",
  "synth-placement",
+]
+
+[[package]]
+name = "synth-chimera-panel"
+version = "0.1.0"
+dependencies = [
+ "embedded-graphics",
+ "heapless",
+ "synth-chimera",
+ "synth-core",
+ "synth-panel",
 ]
 
 [[package]]

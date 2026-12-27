@@ -30,6 +30,11 @@ call them *generic*. For how the crates fit together see the
 public so that instrument crates can use them. Their settings types
 (`ArpMode`, `ArpParams`, `KeyMode`) are also exported from the crate root.
 
+A hardware front panel is shared too, outside `synth-core`:
+[`synth-panel`](../../../synth-panel/README.md) has navigation, the patch
+browser, pages, drawing, the status bar and encoder decoding for the panel crate
+of any instrument.
+
 ## What is not shared yet
 
 Moving files did not make everything clean. These remain:

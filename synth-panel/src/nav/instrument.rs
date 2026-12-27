@@ -94,6 +94,20 @@ pub trait InstrumentUi: Sized {
         None
     }
 
+    /// Whether the key [`Key::Custom`] of `id` is lit.
+    ///
+    /// [`Key::Custom`]: crate::nav::page::Key::Custom
+    #[cfg(feature = "models")]
+    fn custom_is_on(&self, _id: ParamIndex, _values: &Values) -> bool {
+        false
+    }
+
+    /// The key [`Key::Custom`] of `id` was pushed.
+    ///
+    /// [`Key::Custom`]: crate::nav::page::Key::Custom
+    #[cfg(feature = "models")]
+    fn push_custom(&mut self, _id: ParamIndex, _edit: &mut Edit<'_>) {}
+
     /// The control encoder turned in an own view. Returns whether the screen may
     /// have changed, as the next two do.
     fn turn_view(&mut self, _view: Self::OwnView, _detents: i8) -> bool {

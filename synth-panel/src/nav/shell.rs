@@ -1,7 +1,11 @@
 //! The state machine that every instrument's panel runs on.
 
 use synth_core::control::{ControlMessage, LayerTarget};
+#[cfg(feature = "models")]
+use synth_core::param::{ParamIndex, ParamKind};
 
+#[cfg(feature = "models")]
+use crate::views::menu::PICKS;
 #[cfg(feature = "settings")]
 use crate::{nav::settings, settings::PageSpec};
 use crate::{
@@ -35,6 +39,8 @@ pub struct Buffers<'a, I: InstrumentUi + 'a> {
     room: I::Room<'a>,
     #[cfg(feature = "settings")]
     choices: settings::Entries<'a>,
+    #[cfg(feature = "models")]
+    picks: [&'a str; PICKS],
 }
 
 impl<'a, I: InstrumentUi + 'a> Default for Buffers<'a, I> {
@@ -45,6 +51,8 @@ impl<'a, I: InstrumentUi + 'a> Default for Buffers<'a, I> {
             room: Default::default(),
             #[cfg(feature = "settings")]
             choices: [[""; LONG_LIST]; COLUMNS],
+            #[cfg(feature = "models")]
+            picks: [""; PICKS],
         }
     }
 }
@@ -69,6 +77,9 @@ pub struct Nav<I: InstrumentUi> {
     /// The page has the knobs of its model.
     #[cfg(feature = "models")]
     more: bool,
+    /// The choice whose list is open over the page.
+    #[cfg(feature = "models")]
+    picking: Option<ParamIndex>,
     /// The row under the cursor of the view menu, while it is open.
     menu: Option<usize>,
     control: Option<Push>,
@@ -95,6 +106,8 @@ impl<I: InstrumentUi> Nav<I> {
             tab: 0,
             #[cfg(feature = "models")]
             more: false,
+            #[cfg(feature = "models")]
+            picking: None,
             menu: None,
             control: None,
             shift: false,
@@ -240,6 +253,12 @@ impl<I: InstrumentUi> Nav<I> {
         self.menu.is_some()
     }
 
+    /// Whether the list of a [`Key::Pick`] is open.
+    #[cfg(feature = "models")]
+    pub fn is_picking(&self) -> bool {
+        self.picking.is_some()
+    }
+
     /// The open tab of the view.
     pub fn tab(&self) -> usize {
         match self.view {
@@ -283,6 +302,8 @@ impl<I: InstrumentUi> Nav<I> {
                     used: false,
                     shifted,
                 }) => {
+                    #[cfg(feature = "models")]
+                    let shifted = shifted && self.picking.is_none();
                     if shifted && self.menu.is_none() {
                         let (ui, mut edit) = self.edit();
                         ui.shifted_click(&mut edit)
@@ -364,6 +385,7 @@ impl<I: InstrumentUi> Nav<I> {
         #[cfg(feature = "models")]
         {
             self.more = false;
+            self.picking = None;
         }
     }
 
@@ -385,6 +407,11 @@ impl<I: InstrumentUi> Nav<I> {
         let count = self.ui.views(self.has_settings()).views.len();
         if let Some(row) = &mut self.menu {
             *row = stepped(*row, detents, count);
+            return true;
+        }
+        #[cfg(feature = "models")]
+        if let Some(id) = self.picking {
+            self.step_choice(id, detents);
             return true;
         }
         match self.view {
@@ -423,6 +450,16 @@ impl<I: InstrumentUi> Nav<I> {
             self.view = views.get(row).copied().unwrap_or(self.view);
             self.open_tab(self.tab);
             return true;
+        }
+        #[cfg(feature = "models")]
+        if self.view == ViewId::Parameters {
+            if self.picking.take().is_some() {
+                return true;
+            }
+            self.picking = self.page_pick();
+            if self.picking.is_some() {
+                return true;
+            }
         }
         if self.view == ViewId::Patches {
             let (bank, program) = self.patches.selected();
@@ -470,6 +507,10 @@ impl<I: InstrumentUi> Nav<I> {
     }
 
     fn toggle_menu(&mut self) {
+        #[cfg(feature = "models")]
+        {
+            self.picking = None;
+        }
         self.menu = match self.menu {
             Some(_) => None,
             None => {
@@ -501,6 +542,20 @@ impl<I: InstrumentUi> Nav<I> {
         }
         if self.menu.is_some() {
             return false;
+        }
+        #[cfg(feature = "models")]
+        if self.view == ViewId::Parameters {
+            if column == 0
+                && self.is_shifted()
+                && let Some(id) = self.page_pick()
+            {
+                self.use_control();
+                self.step_choice(id, detents);
+                return true;
+            }
+            if self.picking.is_some() {
+                return false;
+            }
         }
         match self.view {
             ViewId::Patches if column == 0 => self.patches.turn_bank(turn.detents),
@@ -539,6 +594,11 @@ impl<I: InstrumentUi> Nav<I> {
             },
             ViewId::Patches => false,
             ViewId::Parameters => {
+                // Only its own key acts while a list is open.
+                #[cfg(feature = "models")]
+                if self.picking.is_some() && !matches!(self.key(column), Some(Key::Pick { .. })) {
+                    return false;
+                }
                 self.push_key(column);
                 true
             }
@@ -600,6 +660,45 @@ impl<I: InstrumentUi> Nav<I> {
         }
     }
 
+    /// The choice of the page's [`Key::Pick`].
+    #[cfg(feature = "models")]
+    #[inline(never)]
+    fn page_pick(&self) -> Option<ParamIndex> {
+        self.page().keys.iter().find_map(|key| match key {
+            Some(Key::Pick { id, .. }) => Some(*id),
+            _ => None,
+        })
+    }
+
+    #[cfg(feature = "models")]
+    fn step_choice(&mut self, id: ParamIndex, detents: i8) {
+        let count = match self.values.spec(id).map(|spec| spec.kind) {
+            Some(ParamKind::Choice { count, .. }) => count,
+            _ => return,
+        };
+        let next = stepped(self.values.choice(id), detents, count);
+        self.values.set(id, next as f32);
+        self.send_changes();
+    }
+
+    /// The list of the open [`Key::Pick`], drawn as the menu is.
+    #[cfg(feature = "models")]
+    #[inline(never)]
+    fn pick_list<'a>(&self, names: &'a mut [&'a str; PICKS]) -> Option<Menu<'a>> {
+        let id = self.picking?;
+        let ParamKind::Choice { count, label } = self.values.spec(id)?.kind else {
+            return None;
+        };
+        let shown = count.min(PICKS);
+        for (at, name) in names.iter_mut().take(shown).enumerate() {
+            *name = label(at);
+        }
+        Some(Menu {
+            items: &names[..shown],
+            selected: self.values.choice(id),
+        })
+    }
+
     /// The key under `column`, if the page has one now.
     #[inline(never)]
     fn key(&self, column: usize) -> Option<Key> {
@@ -608,6 +707,10 @@ impl<I: InstrumentUi> Nav<I> {
             Key::Switch { id, .. } => self.ui.key_is_shown(id, &self.values),
             #[cfg(feature = "models")]
             Key::More { .. } => self.ui.more(self.tab, &self.values).is_some(),
+            #[cfg(feature = "models")]
+            Key::Pick { .. } => true,
+            #[cfg(feature = "models")]
+            Key::Custom { id, .. } => self.ui.key_is_shown(id, &self.values),
         };
         shown.then_some(key)
     }
@@ -617,6 +720,18 @@ impl<I: InstrumentUi> Nav<I> {
             Some(Key::Switch { id, .. }) => self.values.flip(id),
             #[cfg(feature = "models")]
             Some(Key::More { .. }) => self.more = !self.more,
+            #[cfg(feature = "models")]
+            Some(Key::Pick { id, .. }) => {
+                self.picking = match self.picking {
+                    Some(_) => None,
+                    None => Some(id),
+                };
+            }
+            #[cfg(feature = "models")]
+            Some(Key::Custom { id, .. }) => {
+                let (ui, mut edit) = self.edit();
+                ui.push_custom(id, &mut edit);
+            }
             None => {}
         }
     }
@@ -636,6 +751,16 @@ impl<I: InstrumentUi> Nav<I> {
                 label,
                 on: self.more,
             },
+            #[cfg(feature = "models")]
+            Key::Pick { label, .. } => Toggle {
+                label,
+                on: self.picking.is_some(),
+            },
+            #[cfg(feature = "models")]
+            Key::Custom { label, id } => Toggle {
+                label,
+                on: self.ui.custom_is_on(id, &self.values),
+            },
         };
         Some(toggle)
     }
@@ -652,6 +777,8 @@ impl<I: InstrumentUi> Nav<I> {
             room,
             #[cfg(feature = "settings")]
             choices,
+            #[cfg(feature = "models")]
+            picks,
         } = buffers;
         let view = match self.view {
             ViewId::Patches => View::Patches(self.patches.view(rows, self.ui.is_playing())),
@@ -664,6 +791,11 @@ impl<I: InstrumentUi> Nav<I> {
             items: self.ui.views(self.has_settings()).names,
             selected,
         });
+        #[cfg(feature = "models")]
+        let menu = match menu {
+            Some(menu) => Some(menu),
+            None => self.pick_list(picks),
+        };
         Frame { view, menu }
     }
 

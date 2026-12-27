@@ -59,6 +59,17 @@ pub enum Key {
     /// takes them away again.
     #[cfg(feature = "models")]
     More { label: &'static str },
+    /// Opens the list of the choices of `id` over the page, where each turn of
+    /// the control encoder is chosen at once. A click of the control encoder does
+    /// the same, and shift with a turn of the first value encoder steps the
+    /// choice without the list. At most [`PICKS`](crate::views::menu::PICKS)
+    /// choices.
+    #[cfg(feature = "models")]
+    Pick { label: &'static str, id: ParamIndex },
+    /// A switch that the instrument carries out itself: see
+    /// [`InstrumentUi::push_custom`](crate::nav::instrument::InstrumentUi::push_custom).
+    #[cfg(feature = "models")]
+    Custom { label: &'static str, id: ParamIndex },
 }
 
 /// A page without keys and picture; `..page(..)` fills in the rest of one that
@@ -101,6 +112,16 @@ pub const fn switch(label: &'static str, id: ParamIndex) -> Option<Key> {
 /// The switch of the whole page: "On" or "Off".
 pub const fn power(id: ParamIndex) -> Option<Key> {
     Some(Key::Switch { label: None, id })
+}
+
+#[cfg(feature = "models")]
+pub const fn pick(label: &'static str, id: ParamIndex) -> Option<Key> {
+    Some(Key::Pick { label, id })
+}
+
+#[cfg(feature = "models")]
+pub const fn custom(label: &'static str, id: ParamIndex) -> Option<Key> {
+    Some(Key::Custom { label, id })
 }
 
 pub const fn tab_names<S, P, const N: usize>(pages: &[Page<S, P>; N]) -> [&'static str; N] {

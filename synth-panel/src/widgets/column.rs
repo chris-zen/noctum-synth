@@ -2,6 +2,8 @@
 
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 
+#[cfg(feature = "models")]
+use crate::draw::theme::SECOND;
 use crate::{
     draw::{
         canvas::{Align, Canvas, Font},
@@ -25,6 +27,14 @@ const KNOB_START: f32 = 135.0;
 const KNOB_SWEEP: f32 = 270.0;
 const KNOB_MIDDLE: f32 = KNOB_START + KNOB_SWEEP / 2.0;
 const VALUE_Y: i32 = 128;
+/// The arc outside a knob that shows how far routes take it.
+#[cfg(feature = "models")]
+const REACH_RADIUS: i32 = 31;
+#[cfg(feature = "models")]
+const REACH_THICKNESS: i32 = 2;
+/// The widest big value that a column holds; a wider one is written smaller.
+#[cfg(feature = "models")]
+const BIG_ROOM: i32 = 76;
 #[cfg(feature = "settings")]
 const WORDS_Y: i32 = 128;
 const BIG_Y: i32 = 80;
@@ -78,6 +88,17 @@ impl Column<'_> {
                 knob(canvas, x, value, bipolar);
                 value_text(canvas, x, text);
             }
+            #[cfg(feature = "models")]
+            Widget::Modulated {
+                value,
+                from,
+                to,
+                text,
+            } => {
+                knob(canvas, x, value, false);
+                reach(canvas, x, from, to);
+                value_text(canvas, x, text);
+            }
             Widget::List { options, selected } => list(canvas, x, options, selected, None, rows),
             #[cfg(feature = "settings")]
             Widget::Choice {
@@ -91,7 +112,13 @@ impl Column<'_> {
                 text,
                 selected,
                 count,
-            } => big_value(canvas, x, text, selected, count),
+            } => big_value(canvas, x, Font::Large, text, selected, count),
+            #[cfg(feature = "models")]
+            Widget::FittedValue {
+                text,
+                selected,
+                count,
+            } => big_value(canvas, x, fitting(text), text, selected, count),
             Widget::Shape {
                 wave,
                 name,
@@ -118,6 +145,15 @@ pub enum Widget<'a> {
         bipolar: bool,
         text: &'a str,
     },
+    /// A knob that routes move, between `from` and `to` of its travel, which a
+    /// thin outer arc shows.
+    #[cfg(feature = "models")]
+    Modulated {
+        value: f32,
+        from: f32,
+        to: f32,
+        text: &'a str,
+    },
     List {
         options: &'a [&'a str],
         selected: usize,
@@ -136,6 +172,14 @@ pub enum Widget<'a> {
     Text { text: &'a str, span: u8 },
     /// One value in big letters, the `selected` of `count`.
     Value {
+        text: &'a str,
+        selected: usize,
+        count: usize,
+    },
+    /// Like [`Widget::Value`], in smaller letters when the text is too wide for
+    /// its column.
+    #[cfg(feature = "models")]
+    FittedValue {
         text: &'a str,
         selected: usize,
         count: usize,
@@ -165,6 +209,22 @@ where
         arc(KNOB_START, angle, ACCENT);
     }
     canvas.pointer(center, 14, 23, angle, TEXT);
+}
+
+#[cfg(feature = "models")]
+fn reach<D>(canvas: &mut Canvas<'_, D>, x: i32, from: f32, to: f32)
+where
+    D: DrawTarget<Color = Rgb565>,
+{
+    let angle = |value: f32| KNOB_START + value.clamp(0.0, 1.0) * KNOB_SWEEP;
+    canvas.arc(
+        Point::new(x, KNOB_Y),
+        REACH_RADIUS,
+        REACH_THICKNESS,
+        angle(from),
+        angle(to),
+        SECOND,
+    );
 }
 
 fn value_text<D>(canvas: &mut Canvas<'_, D>, x: i32, text: &str)
@@ -215,21 +275,20 @@ fn list<D>(
 
 /// The value of a choice alone and big, with its place among the others as a
 /// row of squares under it, one for each, if there are more than two.
-fn big_value<D>(canvas: &mut Canvas<'_, D>, x: i32, text: &str, selected: usize, count: usize)
-where
+fn big_value<D>(
+    canvas: &mut Canvas<'_, D>,
+    x: i32,
+    font: Font,
+    text: &str,
+    selected: usize,
+    count: usize,
+) where
     D: DrawTarget<Color = Rgb565>,
 {
     // As the squares of a shape, closer together when there are many.
     const ROOM: i32 = 72;
     const SQUARES_Y: i32 = 104;
-    canvas.text(
-        Font::Large,
-        format_args!("{text}"),
-        x,
-        BIG_Y,
-        Align::Center,
-        TEXT,
-    );
+    canvas.text(font, format_args!("{text}"), x, BIG_Y, Align::Center, TEXT);
     if count > 2 {
         let pitch = (ROOM / count as i32).clamp(4, 8);
         let side = if pitch <= 4 { 3 } else { pitch / 2 };
@@ -239,6 +298,15 @@ where
             canvas.fill(left + n as i32 * pitch, SQUARES_Y, side, side, color);
         }
     }
+}
+
+/// The biggest of the fonts that `text` fits a column in.
+#[cfg(feature = "models")]
+fn fitting(text: &str) -> Font {
+    [Font::Large, Font::Medium]
+        .into_iter()
+        .find(|font| font.width(format_args!("{text}")) <= BIG_ROOM)
+        .unwrap_or(Font::Bold)
 }
 
 /// Lines of words one above the other, around the middle of the column area.

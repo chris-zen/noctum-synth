@@ -9,6 +9,8 @@
 //! exit, with an error if a check failed.
 
 use core::cell::RefCell;
+#[cfg(feature = "screen")]
+use core::sync::atomic::Ordering;
 
 use embassy_daisy::{
     qspi::QspiFlash,
@@ -16,8 +18,17 @@ use embassy_daisy::{
 };
 use embassy_time::{Duration, Instant, Ticker, Timer};
 
+#[cfg(feature = "screen")]
+use synth_chimera::Patch;
 use synth_chimera::{FACTORY_PATCHES, ParamId};
+#[cfg(feature = "screen")]
+use synth_panel::nav::Input;
 
+#[cfg(feature = "screen")]
+use crate::ui::{
+    chimera::{FRAMES, WORST_FRAME_MICROS},
+    encoders::InputQueue,
+};
 use crate::{
     chimera::{
         meter::{Meter, Window, log},
@@ -77,7 +88,7 @@ impl SelfTest {
         }
     }
 
-    pub async fn run(mut self) -> ! {
+    pub async fn run(mut self, #[cfg(feature = "screen")] inputs: &'static InputQueue) -> ! {
         Timer::after_millis(200).await;
         let start = self.meter.take();
         self.check("audio runs", start.blocks > 200);
@@ -101,6 +112,8 @@ impl SelfTest {
         self.bursts().await;
         self.panic().await;
         self.clock().await;
+        #[cfg(feature = "screen")]
+        self.screen(inputs).await;
 
         self.check_stack("playing");
         let flash_after = self.chip.map(checksum);
@@ -352,6 +365,123 @@ impl SelfTest {
         self.check("clock: silent after its keys", silent_after.is_some());
     }
 
+    /// Walks the panel through every view and tab while the heaviest program
+    /// plays, as the encoders would, and saves and starts over from it.
+    #[cfg(feature = "screen")]
+    async fn screen(&mut self, inputs: &InputQueue) {
+        /// A slot nothing else here uses.
+        const SLOT: u8 = 50;
+        /// Rows of the list from the first factory patch to that slot.
+        const ROWS_TO_SLOT: i8 = (FACTORY_PATCHES.len() + SLOT as usize) as i8;
+        /// The factory patch that the panel loads.
+        const LOADED: i8 = 7;
+
+        self.send(&[0xc0, 0]).await;
+        Timer::after_millis(200).await;
+        self.meter.take();
+        let frames = FRAMES.load(Ordering::Relaxed);
+        self.check("screen: drawn at the start", frames > 0);
+
+        // A knob of the panel reaches the sound: Exciter's second, then Save
+        // into an empty slot.
+        jump(inputs, 1).await;
+        turn_to_first_tab(inputs).await;
+        input(inputs, Input::ValueSpin(1, 20, 4)).await;
+        jump(inputs, 0).await;
+        input(inputs, Input::Turn(ROWS_TO_SLOT)).await;
+        push(inputs, 1).await;
+        push(inputs, 1).await;
+        self.wait_for_saves().await;
+        let saved = self.programs.patch(Program::User(SLOT));
+        self.check(
+            "screen: a knob turned and saved",
+            saved.is_some_and(|patch| patch != FACTORY_PATCHES[0].patch),
+        );
+        // Init, and save that over the same slot.
+        push(inputs, 2).await;
+        push(inputs, 1).await;
+        push(inputs, 1).await;
+        self.wait_for_saves().await;
+        let init = self.programs.patch(Program::User(SLOT));
+        self.check("screen: init and saved", init == Some(Patch::DEFAULT));
+        // Load a factory patch with a click, and save that to see that it plays.
+        input(inputs, Input::Turn(LOADED - ROWS_TO_SLOT)).await;
+        click(inputs).await;
+        input(inputs, Input::Turn(ROWS_TO_SLOT - LOADED)).await;
+        push(inputs, 1).await;
+        push(inputs, 1).await;
+        self.wait_for_saves().await;
+        let loaded = self.programs.patch(Program::User(SLOT));
+        self.check(
+            "screen: a program loaded",
+            loaded == Some(FACTORY_PATCHES[LOADED as usize].patch),
+        );
+
+        // The longest of the walk alone. A frame can still wait for an erase, as
+        // the program for the next start is written.
+        WORST_FRAME_MICROS.store(0, Ordering::Relaxed);
+        for key in [48, 55, 60] {
+            self.send(&[0x90, key, 127]).await;
+        }
+        for round in 0..3 {
+            self.send(&[0xc0, HEAVY_PROGRAM]).await;
+            // Every tab: its knobs both ways, its keys, and its list or More.
+            jump(inputs, 1).await;
+            turn_to_first_tab(inputs).await;
+            for _tab in 0..10 {
+                for column in 0..4 {
+                    input(inputs, Input::ValueTurn(column, 3)).await;
+                    input(inputs, Input::ValueTurn(column, -3)).await;
+                }
+                push(inputs, 0).await;
+                input(inputs, Input::Turn(1)).await;
+                push(inputs, 0).await;
+                push(inputs, 1).await;
+                for column in 0..4 {
+                    input(inputs, Input::ValueTurn(column, 2)).await;
+                }
+                push(inputs, 1).await;
+                input(inputs, Input::Turn(1)).await;
+            }
+            // The list of patches, down and up, then a load of where it stops.
+            jump(inputs, 0).await;
+            for _ in 0..30 {
+                input(inputs, Input::Turn(if round % 2 == 0 { 1 } else { -1 })).await;
+            }
+            click(inputs).await;
+            // The mod matrix: every route.
+            jump(inputs, 2).await;
+            for _ in 0..8 {
+                input(inputs, Input::Turn(1)).await;
+                input(inputs, Input::ValueTurn(2, 4)).await;
+            }
+            // The menu, over the busiest page.
+            jump(inputs, 3).await;
+            input(inputs, Input::Press).await;
+            input(inputs, Input::Hold).await;
+            input(inputs, Input::Release).await;
+            input(inputs, Input::Turn(1)).await;
+            input(inputs, Input::Turn(-1)).await;
+            input(inputs, Input::Press).await;
+            input(inputs, Input::Release).await;
+        }
+        let window = self.meter.take();
+        let drawn = FRAMES.load(Ordering::Relaxed) - frames;
+        for key in [48, 55, 60] {
+            self.send(&[0x80, key, 0]).await;
+        }
+        self.send(&[0xb0, 120, 0]).await;
+        self.send(&[0xb0, 121, 0]).await;
+        log("screen", &window);
+        defmt::info!(
+            "screen: {} frames, the longest {} us",
+            drawn,
+            WORST_FRAME_MICROS.load(Ordering::Relaxed)
+        );
+        self.check("screen: drawing", drawn > 200);
+        self.check("screen: in time", in_time(&window));
+    }
+
     /// Sends one MIDI message the way the USB task does.
     async fn send(&mut self, message: &[u8]) {
         let mut packet = [message[0] >> 4, 0, 0, 0];
@@ -423,6 +553,41 @@ impl SelfTest {
             self.failures += 1;
         }
     }
+}
+
+/// Puts one input where the encoders do, and leaves the screen time for it.
+#[cfg(feature = "screen")]
+async fn input(inputs: &InputQueue, input: Input) {
+    inputs.send(input).await;
+    Timer::after_millis(30).await;
+}
+
+/// The push of value encoder `column`.
+#[cfg(feature = "screen")]
+async fn push(inputs: &InputQueue, column: usize) {
+    input(inputs, Input::ValuePress(column)).await;
+    input(inputs, Input::ValueRelease(column)).await;
+}
+
+/// The push of the control encoder.
+#[cfg(feature = "screen")]
+async fn click(inputs: &InputQueue) {
+    input(inputs, Input::Press).await;
+    input(inputs, Input::Release).await;
+}
+
+/// Shift and the push of value encoder `column`: Patches, Parameters, Mod Matrix
+/// and the MISC tab.
+#[cfg(feature = "screen")]
+async fn jump(inputs: &InputQueue, column: usize) {
+    input(inputs, Input::Shift(true)).await;
+    input(inputs, Input::ValuePress(column)).await;
+    input(inputs, Input::Shift(false)).await;
+}
+
+#[cfg(feature = "screen")]
+async fn turn_to_first_tab(inputs: &InputQueue) {
+    input(inputs, Input::Turn(-20)).await;
 }
 
 /// CRC-32 of all 8 MiB.

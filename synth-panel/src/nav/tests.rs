@@ -24,7 +24,7 @@ use crate::{
         column::{Cell, knob},
         format,
         input::Turn,
-        page::{self, Control, Page, Pages, page, param, power, special, switch, tab_names},
+        page::{self, Control, Page, Pages, page, param, power, special, switch},
         patches::{Bank, ConfirmWords, ProgramList},
         stepped,
         values::Values,
@@ -122,13 +122,29 @@ const SOUND: Page<Both, ()> = Page {
         ],
     )
 };
-const PAGES: [Page<Both, ()>; 2] = [
+#[cfg(feature = "models")]
+const PICK: Page<Both, ()> = Page {
+    keys: [
+        page::pick("Model", MODEL),
+        page::custom("Loud", LEVEL),
+        switch("Mute", MUTE),
+        None,
+    ],
+    ..page("PICK", 2, [param("Level", LEVEL), None, None, None])
+};
+const PAGES: &[Page<Both, ()>] = &[
     SOUND,
     Page {
         keys: [power(MUTE), None, None, None],
         ..page("BOTH", 1, [special("Both", Both), None, None, None])
     },
+    #[cfg(feature = "models")]
+    PICK,
 ];
+#[cfg(feature = "models")]
+const TABS: &[&str] = &["SOUND", "BOTH", "PICK"];
+#[cfg(not(feature = "models"))]
+const TABS: &[&str] = &["SOUND", "BOTH"];
 
 struct Snapshot {
     level: f32,
@@ -152,8 +168,8 @@ impl InstrumentUi for Toy {
     type Snapshot = Snapshot;
 
     const PAGES: Pages<Both, ()> = Pages {
-        pages: &PAGES,
-        tabs: &tab_names(&PAGES),
+        pages: PAGES,
+        tabs: TABS,
     };
     const PROGRAMS: &'static ProgramList = &ProgramList {
         banks: &[
@@ -237,6 +253,16 @@ impl InstrumentUi for Toy {
     fn more(&self, tab: usize, values: &Values) -> Option<&'static page::Knobs<Both>> {
         const DRIVEN_KNOBS: page::Knobs<Both> = [param("Drive", DRIVE), None, None, None];
         (tab == 0 && values.choice(MODEL) == DRIVEN).then_some(&DRIVEN_KNOBS)
+    }
+
+    #[cfg(feature = "models")]
+    fn custom_is_on(&self, _id: ParamIndex, values: &Values) -> bool {
+        values.get(LEVEL) >= 1.0
+    }
+
+    #[cfg(feature = "models")]
+    fn push_custom(&mut self, id: ParamIndex, edit: &mut Edit<'_>) {
+        edit.values.set(id, 1.0);
     }
 
     fn turn_view(&mut self, _view: Dial, detents: i8) -> bool {
@@ -344,6 +370,51 @@ fn more_stays_closed_after_a_model_that_has_none() {
     nav.sync(&program(2));
     nav.handle(Input::ValueTurn(2, -1));
     assert_eq!(columns(&nav), ["Level 25 %", "Tone 0 %", "Model Driven"]);
+}
+
+#[cfg(feature = "models")]
+#[test]
+fn a_pick_key_opens_a_list_in_which_each_turn_is_chosen_at_once() {
+    let mut nav = toy();
+    nav.handle(Input::Turn(2));
+    push(&mut nav, 0);
+    assert!(nav.is_picking());
+    assert_eq!(list(&nav), Some((MODELS.len(), 0)));
+    nav.handle(Input::Turn(1));
+    assert_eq!(sent(&mut nav), [(MODEL, 1.0)]);
+    assert_eq!(list(&nav), Some((MODELS.len(), 1)));
+    // The knobs and the other keys rest while it is open.
+    assert!(!nav.handle(Input::ValueTurn(0, 1)));
+    assert!(!push(&mut nav, 2));
+    assert_eq!(sent(&mut nav), []);
+    // A click closes it, and the next one opens it again.
+    click(&mut nav);
+    assert!(!nav.is_picking());
+    click(&mut nav);
+    assert!(nav.is_picking());
+    push(&mut nav, 0);
+    assert!(!nav.is_picking());
+    // Shift and the first encoder step the choice, also with the list open.
+    nav.handle(Input::Shift(true));
+    nav.handle(Input::ValueTurn(0, 1));
+    assert_eq!(sent(&mut nav), [(MODEL, 2.0)]);
+    assert!(!nav.is_picking());
+    nav.handle(Input::Shift(false));
+    // The view menu takes its place.
+    click(&mut nav);
+    open(&mut nav, 1);
+    assert!(!nav.is_picking());
+}
+
+#[cfg(feature = "models")]
+#[test]
+fn a_custom_key_is_carried_out_by_the_instrument() {
+    let mut nav = toy();
+    nav.handle(Input::Turn(2));
+    assert_eq!(keys(&nav)[1], ("Loud".into(), false));
+    push(&mut nav, 1);
+    assert_eq!(sent(&mut nav), [(LEVEL, 1.0)]);
+    assert_eq!(keys(&nav)[1], ("Loud".into(), true));
 }
 
 #[test]
@@ -508,6 +579,20 @@ fn open(nav: &mut Nav<Toy>, view: i8) {
     ] {
         nav.handle(input);
     }
+}
+
+#[cfg(feature = "models")]
+fn click(nav: &mut Nav<Toy>) {
+    nav.handle(Input::Press);
+    nav.handle(Input::Release);
+}
+
+/// The length of the list over the page, and the row chosen in it.
+#[cfg(feature = "models")]
+fn list(nav: &Nav<Toy>) -> Option<(usize, usize)> {
+    let mut buffers = Buffers::default();
+    let menu = nav.frame(&mut buffers).menu;
+    menu.map(|menu| (menu.items.len(), menu.selected))
 }
 
 fn push(nav: &mut Nav<Toy>, column: usize) -> bool {

@@ -50,8 +50,8 @@ pub use factory::{FACTORY_PATCHES, FactoryPatch};
 pub use global_param::{GLOBAL_PARAMS, GlobalParam};
 pub use macros::{
     comb_tuning_semitones, delay_feedback, delay_time_seconds, delay_tone_hz, envelope_seconds,
-    fm_fine_semitones, lfo_rate_hz, pitch_mod_semitones, reverb_decay_seconds, reverb_tone_hz,
-    wavetable_detune_cents,
+    fm_fine_semitones, glide_seconds, lfo_rate_hz, pitch_mod_semitones, reverb_decay_seconds,
+    reverb_tone_hz, wavetable_detune_cents,
 };
 pub use models::{
     AdditiveModel, CombModel, CombPolarity, ExciterModels, FilterMode, FilterModel, FmModel,

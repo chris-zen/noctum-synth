@@ -12,17 +12,18 @@
 //! - the debug probe would load a part of it anywhere but into AXI SRAM, and so
 //!   write flash.
 //!
-//! `--standalone` is for a firmware that runs from RAM alone. It has no D2 code,
-//! so no rule has to match, and it fails if it does. It also fails if anything
-//! that writes to the QSPI flash is linked, unless `--writes-flash` says that
-//! the build is meant to.
+//! `--standalone` is for a firmware that runs from RAM alone, the Chimera's.
+//! Without `--screen` it has no D2 code, so no rule has to match, and it fails if
+//! it does; with it, only screen code may be there. It also fails if anything
+//! that writes to the QSPI flash is linked, unless `--writes-flash` says that the
+//! build is meant to.
 //!
 //! `--calls` also lists the functions that ITCM code calls outside ITCM. A new
 //! per-sample helper without `#[audio_rate]` shows up there. Calls through
 //! pointers are not followed.
 //!
 //! usage: check-layout <elf> <linker script>
-//!     [--screen | --standalone [--writes-flash]] [--calls]
+//!     [--standalone [--writes-flash]] [--screen] [--calls]
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -36,16 +37,21 @@ const D2_CODE: std::ops::Range<u32> = 0x3000_8000..0x3004_8000;
 const ITCM_MINIMUM: u32 = 16 * 1024;
 const ITCM_SIZE: u32 = 64 * 1024;
 /// Rules for code that a build without the screen does not have.
-const SCREEN_RULES: [&str; 6] = [
+const SCREEN_RULES: [&str; 7] = [
     "noctum_micro2ui",
     "synth_panel",
     "synth_prophet_rev2_panel",
+    "synth_chimera_panel",
     "u8g2",
     "embedded_graphics",
     "lcd_async",
 ];
 /// The crates that are the front panel.
-const PANEL_CRATES: [&str; 2] = ["synth_panel", "synth_prophet_rev2_panel"];
+const PANEL_CRATES: [&str; 3] = [
+    "synth_panel",
+    "synth_prophet_rev2_panel",
+    "synth_chimera_panel",
+];
 /// Their modules that the audio and encoder tasks call.
 const PANEL_OUTSIDE_D2: [&str; 4] = ["status", "mirror", "pattern", "encoders"];
 /// The one function of the QSPI driver that every change of the flash goes
@@ -59,7 +65,7 @@ enum Kind {
     /// The Rev2 firmware, part of which runs from D2 and comes from flash.
     Installed { screen: bool },
     /// Runs from what the probe loads into RAM, alone.
-    Standalone { writes_flash: bool },
+    Standalone { writes_flash: bool, screen: bool },
 }
 
 struct Function {
@@ -72,7 +78,7 @@ fn main() -> ExitCode {
     let arguments: Vec<String> = env::args().skip(1).collect();
     let [elf, script, flags @ ..] = arguments.as_slice() else {
         eprintln!(
-            "usage: check-layout <elf> <linker script> [--screen | --standalone [--writes-flash]] [--calls]"
+            "usage: check-layout <elf> <linker script> [--standalone [--writes-flash]] [--screen] [--calls]"
         );
         return ExitCode::FAILURE;
     };
@@ -80,6 +86,7 @@ fn main() -> ExitCode {
     let kind = if flag("--standalone") {
         Kind::Standalone {
             writes_flash: flag("--writes-flash"),
+            screen: flag("--screen"),
         }
     } else {
         Kind::Installed {
@@ -132,7 +139,8 @@ fn check(elf: &str, script: &str, kind: Kind, list_calls: bool) -> Result<Vec<St
     let may_write = !matches!(
         kind,
         Kind::Standalone {
-            writes_flash: false
+            writes_flash: false,
+            ..
         }
     );
     if may_write && writers.is_empty() {
@@ -142,23 +150,35 @@ fn check(elf: &str, script: &str, kind: Kind, list_calls: bool) -> Result<Vec<St
             problems.push(format!("{} writes the flash", readable(name)));
         }
     }
-    match kind {
-        Kind::Installed { screen } => {
-            for rule in unmatched_d2_rules(&script, &functions, screen) {
-                problems.push(format!(
-                    "the D2 rule `{rule}` matches nothing: was the code renamed?"
-                ));
-            }
-            if screen {
-                for name in panel_code_outside_d2(&functions) {
-                    problems.push(format!("{name} is panel code that no D2 rule matches"));
-                }
-            }
+    let (screen, other_panel) = match kind {
+        Kind::Installed { screen } => (screen, "synth_chimera_panel"),
+        Kind::Standalone { screen, .. } => (screen, "synth_prophet_rev2_panel"),
+    };
+    let rules = d2_rules(&script, |rule| {
+        let is_screen = SCREEN_RULES.iter().any(|name| rule.contains(name));
+        match kind {
+            _ if rule.contains(other_panel) => false,
+            Kind::Installed { .. } => screen || !is_screen,
+            // The rest of D2 is the Rev2's.
+            Kind::Standalone { .. } => screen && is_screen,
         }
-        Kind::Standalone { .. } => {
-            for name in functions_in_d2(&functions) {
-                problems.push(format!("{} is in D2", readable(name)));
-            }
+    });
+    if d2_rules(&script, |_| true).is_empty() {
+        problems.push("no `.d2` rules found in the linker script".into());
+    }
+    for rule in unmatched_d2_rules(&rules, &functions) {
+        problems.push(format!(
+            "the D2 rule `{rule}` matches nothing: was the code renamed?"
+        ));
+    }
+    if screen {
+        for name in panel_code_outside_d2(&functions) {
+            problems.push(format!("{name} is panel code that no D2 rule matches"));
+        }
+    }
+    if matches!(kind, Kind::Standalone { .. }) {
+        for name in unruled_functions_in_d2(&rules, &functions) {
+            problems.push(format!("{} is in D2", readable(name)));
         }
     }
     if list_calls {
@@ -218,7 +238,10 @@ fn parse_load_segments(headers: &str) -> Vec<(u32, u32)> {
 
 /// Functions in D2, which an installed firmware reads from flash.
 fn functions_in_d2(functions: &BTreeMap<String, Function>) -> Vec<&str> {
-    let in_d2 = |function: &&Function| D2_CODE.contains(&function.address);
+    // Names with two underscores are the linker script's marks.
+    let in_d2 = |function: &&Function| {
+        D2_CODE.contains(&function.address) && !function.name.starts_with("__")
+    };
     let names = functions.values().filter(in_d2);
     names.map(|function| function.name.as_str()).collect()
 }
@@ -313,39 +336,47 @@ fn audio_calls_into_d2(functions: &BTreeMap<String, Function>) -> Vec<(String, S
     found
 }
 
-/// Lines of the `.d2` section none of whose patterns matches a function in D2.
-fn unmatched_d2_rules(
-    script: &str,
-    functions: &BTreeMap<String, Function>,
-    screen: bool,
-) -> Vec<String> {
-    let in_d2: Vec<String> = functions
-        .values()
-        .filter(|function| D2_CODE.contains(&function.address))
-        .map(|function| format!(".text.{}", function.name))
-        .collect();
+/// The lines of the `.d2` section that place code by name and that `applies`
+/// picks.
+fn d2_rules(script: &str, applies: impl Fn(&str) -> bool) -> Vec<&str> {
     let body = script
         .split_once(".d2 : ALIGN")
         .and_then(|(_, rest)| rest.split_once("} > D2_CODE"))
         .map_or("", |(body, _)| body);
-    let rules: Vec<&str> = body
-        .lines()
+    body.lines()
         .filter_map(|line| line.trim().strip_prefix("*(")?.strip_suffix(')'))
-        .filter(|rule| rule.starts_with(".text."))
-        .collect();
-    if rules.is_empty() {
-        return vec!["(no `.d2` rules found in the linker script)".into()];
-    }
-    rules
-        .into_iter()
-        .filter(|rule| screen || !SCREEN_RULES.iter().any(|name| rule.contains(name)))
-        .filter(|rule| {
-            !rule
-                .split_whitespace()
-                .any(|pattern| in_d2.iter().any(|section| matches(pattern, section)))
-        })
-        .map(str::to_owned)
+        .filter(|rule| rule.starts_with(".text.") && applies(rule))
         .collect()
+}
+
+/// Whether `rule` places the function `name`.
+fn places(rule: &str, name: &str) -> bool {
+    let section = format!(".text.{name}");
+    rule.split_whitespace()
+        .any(|pattern| matches(pattern, &section))
+}
+
+/// Rules none of whose patterns matches a function in D2.
+fn unmatched_d2_rules<'a>(
+    rules: &[&'a str],
+    functions: &BTreeMap<String, Function>,
+) -> Vec<&'a str> {
+    let in_d2 = functions_in_d2(functions);
+    rules
+        .iter()
+        .copied()
+        .filter(|rule| !in_d2.iter().any(|name| places(rule, name)))
+        .collect()
+}
+
+/// Functions in D2 that none of `rules` put there.
+fn unruled_functions_in_d2<'a>(
+    rules: &[&str],
+    functions: &'a BTreeMap<String, Function>,
+) -> Vec<&'a str> {
+    let mut in_d2 = functions_in_d2(functions);
+    in_d2.retain(|name| !rules.iter().any(|rule| places(rule, name)));
+    in_d2
 }
 
 /// Panel code that only draws or navigates, and is not in D2.
@@ -495,6 +526,11 @@ Program Headers:
             calling(0x2400_4000, "wake", &[WRITE_ENABLE]),
         ]);
         assert_eq!(functions_in_d2(&functions), ["draw"]);
+        let script = ".d2 : ALIGN(32)\n{\n *(.text.*dr* .text.*x*)\n *(.text.*gone*)\n} > D2_CODE";
+        let rules = d2_rules(script, |_| true);
+        assert_eq!(unmatched_d2_rules(&rules, &functions), [".text.*gone*"]);
+        assert!(unruled_functions_in_d2(&rules, &functions).is_empty());
+        assert_eq!(unruled_functions_in_d2(&[], &functions), ["draw"]);
         assert_eq!(
             functions_that_write_flash(&functions),
             [WRITE_ENABLE, "wake"]
