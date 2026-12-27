@@ -1,7 +1,7 @@
 //! The patterns of a layer: choosing and naming one, putting them in order, and
 //! adding, copying and removing them.
 
-use eframe::egui::{self, Color32, CursorIcon, Rect, Sense, pos2, vec2};
+use eframe::egui::{self, CursorIcon, Rect, Sense, pos2, vec2};
 
 use synth_core::sequencer::{
     BankEdit, MAX_PATTERNS, Pattern, PatternBank, PatternEdit, PatternName, PatternPosition,
@@ -10,11 +10,11 @@ use synth_core::sequencer::{
 use crate::{
     icons::{ICON_WIDTH, Icon, icon_button},
     sequencer::SequencerHost,
+    theme,
 };
 
 const PATTERN_WIDTH: f32 = 36.0;
 const NAME_WIDTH: f32 = 180.0;
-pub(super) const DROP_MARK: Color32 = Color32::from_rgb(0x5f, 0xb0, 0xe6);
 
 /// The patterns of a layer, with what an edit of them needs.
 pub(super) struct BankEditor<'a, H> {
@@ -131,7 +131,8 @@ fn pattern_tiles(
     if let (Some(_), Some(pointer)) = (dragged, pointer) {
         ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
         let mark = gap_mark(&tiles, gap_at(&tiles, pointer));
-        ui.painter().rect_filled(mark, 1.0, DROP_MARK);
+        ui.painter()
+            .rect_filled(mark, 1.0, theme::drop_mark(ui.visuals()));
     }
     if let (Some(pattern), Some(pointer)) = (dropped, pointer) {
         let gap = gap_at(&tiles, pointer) as u8;

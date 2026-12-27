@@ -113,6 +113,6 @@ text [463.9 198.5 25.8 15.0] #1e1e1e80@13.0 "Rest"
 rect [501.7 197.0 25.3 18.0] fill #73737380 stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
 text [505.7 198.5 17.3 15.0] #1e1e1e80@13.0 "Tie"
 line [19.0 221.0 864.0 0.0] n 2 from 19.0 221.0 to 883.0 221.0 mean 451.0 221.0 stroke 1.0 #bebebeff
-rect [19.0 231.0 160.0 22.0] fill #2b2b2bff stroke 0.0 #00000000 Inside round [4, 4, 4, 4]
+rect [19.0 231.0 160.0 22.0] fill #e4e4e4ff stroke 0.0 #00000000 Inside round [4, 4, 4, 4]
 text [95.3 234.5 7.3 15.0] #3c3c3cff@13.0 "+"
 text [187.0 234.5 253.7 15.0] #505050ff@13.0 "Empty pattern. Add a row or record to start."

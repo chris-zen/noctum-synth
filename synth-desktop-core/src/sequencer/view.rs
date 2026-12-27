@@ -25,8 +25,9 @@ use crate::{
     note_name::NoteNaming,
     sequencer::{
         MAX_LAYERS, SequencerHost,
-        list::{self, BankEditor, DROP_MARK},
+        list::{self, BankEditor},
     },
+    theme,
 };
 
 const HEADER_WIDTH: f32 = 200.0;
@@ -90,26 +91,6 @@ const DRAG_SCROLL_SPEED: f32 = 400.0;
 /// Glide time of a new parameter row, in percent. Its steps only glide when
 /// they are told to.
 const FIRST_GLIDE: f32 = 40.0;
-
-const NOTE_COLOR: Color32 = Color32::from_rgb(0x5f, 0xb0, 0xe6);
-const NOTE_SHADE: Color32 = Color32::from_rgb(0x2c, 0x56, 0x73);
-const PARAM_COLOR: Color32 = Color32::from_rgb(0xbb, 0xa2, 0xee);
-const PARAM_SHADE: Color32 = Color32::from_rgb(0x4a, 0x3d, 0x6b);
-const PARAM_ZERO: Color32 = Color32::from_gray(0x58);
-const NOTE_PLAYING: Color32 = Color32::from_rgb(0xf4, 0xf4, 0xf4);
-const NOTE_TEXT: Color32 = Color32::from_rgb(0x10, 0x14, 0x18);
-const CELL_ON_BEAT: Color32 = Color32::from_gray(0x33);
-const CELL_OFF_BEAT: Color32 = Color32::from_gray(0x29);
-const CELL_PLAYING: Color32 = Color32::from_gray(0x68);
-const HEADER_FILL: Color32 = Color32::from_gray(0x2b);
-const SELECTED_FILL: Color32 = Color32::from_rgb(0x00, 0x5c, 0x80);
-const RECORDING: Color32 = Color32::from_rgb(0xa0, 0x20, 0x20);
-const TEXT: Color32 = Color32::from_gray(0xe4);
-const BAR_LINE: Color32 = Color32::from_gray(0xb0);
-const BEAT_LINE: Color32 = Color32::from_gray(0x88);
-/// The name of a row whose note is not in the scale.
-const OUTSIDE_SCALE: Color32 = Color32::from_rgb(0xe8, 0xa0, 0x60);
-const FAINT_TEXT: Color32 = Color32::from_gray(0xb0);
 
 const NOTE_KEYS: &str = "\
 Arrows: move
@@ -287,7 +268,7 @@ impl PatternView {
         let recording = host.playback(layer).recording;
         let mut button = switch(recording, "Record");
         if recording {
-            button = button.fill(RECORDING);
+            button = button.fill(theme::recording(ui.visuals()));
         }
         let response = ui.add(button).on_hover_text(
             "Stopped, each key or chord fills the step at the cursor. While the pattern plays, \
@@ -883,7 +864,7 @@ impl PatternView {
                     }
                     _ => rect,
                 };
-                let stroke = Stroke::new(1.5_f32, Color32::WHITE);
+                let stroke = Stroke::new(1.5_f32, theme::cursor(ui.visuals()));
                 ui.painter()
                     .rect_stroke(rect, 3.0, stroke, StrokeKind::Inside);
             }
@@ -901,7 +882,7 @@ impl PatternView {
         playing: Option<u8>,
         full: Option<f32>,
     ) {
-        let painter = ui.painter();
+        let (painter, visuals) = (ui.painter(), ui.visuals());
         let row = &pattern.rows[index];
         let rate = row.settings.rate.sixteenths();
         let width = rate * self.zoom;
@@ -922,11 +903,11 @@ impl PatternView {
         for step in visible.clone() {
             let on_beat = ((step as f32 * rate) as usize / 4).is_multiple_of(2);
             let fill = if is_playing(step) {
-                CELL_PLAYING
+                theme::step_playing(visuals)
             } else if on_beat {
-                CELL_ON_BEAT
+                theme::step_on_beat(visuals)
             } else {
-                CELL_OFF_BEAT
+                theme::step_off_beat(visuals)
             };
             let rect = self.step_rect(pattern, content.min, index, step);
             painter.rect_filled(rect, 3.0, fill.gamma_multiply(opacity(step)));
@@ -939,7 +920,12 @@ impl PatternView {
                     let rect = self.step_rect(pattern, content.min, index, step);
                     let rect = rect.with_max_x(rect.left() + self.note_width(row, steps, step));
                     if steps[step].on && rect.right() >= content.left() + viewport.left() {
-                        self.paint_note(painter, row, steps, step, rect, playing, opacity(step));
+                        let note = NoteCell {
+                            rect,
+                            playing,
+                            opacity: opacity(step),
+                        };
+                        self.paint_note(painter, visuals, row, steps, step, note);
                     }
                 }
             }
@@ -962,25 +948,32 @@ impl PatternView {
                         is_playing: is_playing(step),
                         opacity: opacity(step),
                     };
-                    self.paint_value(painter, value, cell);
+                    self.paint_value(painter, visuals, value, cell);
                 }
             }
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn paint_note(
         &self,
         painter: &egui::Painter,
+        visuals: &egui::Visuals,
         row: &PatternRow,
         steps: &[NoteStep],
         step: usize,
-        rect: Rect,
-        playing: Option<u8>,
-        opacity: f32,
+        note: NoteCell,
     ) {
+        let NoteCell {
+            rect,
+            playing,
+            opacity,
+        } = note;
         let value = &steps[step];
-        painter.rect_filled(rect, 3.0, NOTE_SHADE.gamma_multiply(opacity));
+        painter.rect_filled(
+            rect,
+            3.0,
+            theme::note_shade(visuals).gamma_multiply(opacity),
+        );
         let sounding = playing.is_some_and(|playing| {
             let playing = usize::from(playing);
             let reached = step + note_steps(steps, step);
@@ -989,12 +982,16 @@ impl PatternView {
                     .iter()
                     .any(|later| later.on)
         });
-        let color = if sounding { NOTE_PLAYING } else { NOTE_COLOR };
+        let color = if sounding {
+            theme::note_playing(visuals)
+        } else {
+            theme::note(visuals)
+        };
         let bright = rect.shrink(1.0);
         let height = bright.height() * bar_height(value.velocity);
         let bright = bright.with_min_y(bright.bottom() - height);
         painter.rect_filled(bright, 2.0, color.gamma_multiply(opacity));
-        let ink = NOTE_TEXT.gamma_multiply(opacity);
+        let ink = theme::note_ink(visuals).gamma_multiply(opacity);
         let mut corner = rect.left_bottom() + vec2(4.0, -2.0);
         if value.slide {
             painter.add(slide_mark(corner - vec2(1.0, 7.0), ink));
@@ -1008,7 +1005,13 @@ impl PatternView {
 
     /// A bar from the middle up or down to the value, or a line where the value
     /// before stays.
-    fn paint_value(&self, painter: &egui::Painter, step: &ParamStep, cell: ParamCell) {
+    fn paint_value(
+        &self,
+        painter: &egui::Painter,
+        visuals: &egui::Visuals,
+        step: &ParamStep,
+        cell: ParamCell,
+    ) {
         let ParamCell {
             rect,
             full,
@@ -1019,21 +1022,26 @@ impl PatternView {
         let inner = rect.shrink(2.0);
         let y_of = |value: f32| inner.center().y - value * inner.height() / 2.0;
         if step.on {
-            painter.rect_filled(rect, 3.0, PARAM_SHADE.gamma_multiply(opacity));
+            painter.rect_filled(
+                rect,
+                3.0,
+                theme::param_shade(visuals).gamma_multiply(opacity),
+            );
         }
-        let zero = Stroke::new(1.0_f32, PARAM_ZERO.gamma_multiply(opacity));
+        let zero = Stroke::new(1.0_f32, theme::param_zero(visuals).gamma_multiply(opacity));
         painter.hline(rect.x_range(), y_of(0.0), zero);
         if !step.on {
             if let Some(value) = before {
-                let stroke = Stroke::new(2.0_f32, PARAM_COLOR.gamma_multiply(0.6 * opacity));
+                let faded = theme::param(visuals).gamma_multiply(0.6 * opacity);
+                let stroke = Stroke::new(2.0_f32, faded);
                 painter.hline(rect.x_range(), y_of(value), stroke);
             }
             return;
         }
         let color = if is_playing {
-            NOTE_PLAYING
+            theme::note_playing(visuals)
         } else {
-            PARAM_COLOR
+            theme::param(visuals)
         };
         let value = step.value.share();
         let bar =
@@ -1065,7 +1073,7 @@ impl PatternView {
                 corner,
                 align,
                 text,
-                TEXT.gamma_multiply(opacity),
+                theme::grid_text(visuals).gamma_multiply(opacity),
             );
         }
     }
@@ -1088,15 +1096,17 @@ impl PatternView {
             pos2(area.right(), area.top() + RULER_HEIGHT),
         );
         let painter = ui.painter_at(rect);
+        let visuals = ui.visuals();
         let x_of = |sixteenth: f32| rect.left() + sixteenth * self.zoom - offset;
         let end = x_of(f32::from(pattern.repeat.length));
         painter.rect_filled(
             Rect::from_x_y_ranges(x_of(0.0)..=end, rect.y_range()),
             CornerRadius::ZERO,
-            CELL_ON_BEAT,
+            theme::step_on_beat(visuals),
         );
-        self.bar_lines(&painter, pattern, rect, offset);
-        painter.vline(end - 1.0, rect.y_range(), Stroke::new(2.0_f32, TEXT));
+        self.bar_lines(&painter, visuals, pattern, rect, offset);
+        let loop_end = Stroke::new(2.0_f32, theme::grid_text(visuals));
+        painter.vline(end - 1.0, rect.y_range(), loop_end);
         // A number on every beat, or on every bar when the beats are narrow.
         let every = if self.zoom * 4.0 >= TEXT_WIDTH * 2.0 {
             4
@@ -1116,7 +1126,7 @@ impl PatternView {
                 Align2::LEFT_CENTER,
                 format!("{bar}.{beat}"),
                 FontId::proportional(12.0),
-                FAINT_TEXT,
+                theme::grid_faint_text(visuals),
             );
         }
         if let Some(position) = position
@@ -1126,22 +1136,29 @@ impl PatternView {
             painter.vline(
                 x + 1.5,
                 rect.y_range(),
-                Stroke::new(3.0_f32, Color32::WHITE),
+                Stroke::new(3.0_f32, theme::cursor(visuals)),
             );
         }
     }
 
     /// A line at the start of every bar, and a short one at every other beat
     /// unless they are too narrow.
-    fn bar_lines(&self, painter: &egui::Painter, pattern: &Pattern, ruler: Rect, offset: f32) {
+    fn bar_lines(
+        &self,
+        painter: &egui::Painter,
+        visuals: &egui::Visuals,
+        pattern: &Pattern,
+        ruler: Rect,
+        offset: f32,
+    ) {
         let every = if self.zoom * 4.0 >= 8.0 { 4 } else { 16 };
         let last = pattern_sixteenths(pattern) as usize;
         for sixteenth in (0..=last).step_by(every) {
             let x = ruler.left() + sixteenth as f32 * self.zoom - offset;
             let (top, color) = if sixteenth.is_multiple_of(16) {
-                (ruler.top(), BAR_LINE)
+                (ruler.top(), theme::bar_line(visuals))
             } else {
-                (ruler.center().y, BEAT_LINE)
+                (ruler.center().y, theme::beat_line(visuals))
             };
             if ruler.x_range().contains(x) {
                 painter.vline(x + 0.5, top..=ruler.bottom(), Stroke::new(1.0_f32, color));
@@ -1189,19 +1206,30 @@ impl PatternView {
                 self.dragged_row = Some(index);
             }
             let selected = cursor.is_some_and(|cursor| cursor.row == index);
-            let fill = if selected { SELECTED_FILL } else { HEADER_FILL };
+            let visuals = ui.visuals();
+            let text = theme::grid_text(visuals);
+            let faint_text = theme::grid_faint_text(visuals);
+            let header_fill = theme::row_header(visuals);
+            let outside_scale = theme::outside_scale(visuals);
+            let (muted_fill, muted_text) =
+                (theme::row_muted(visuals), theme::row_muted_text(visuals));
+            let fill = if selected {
+                theme::row_selected(visuals)
+            } else {
+                header_fill
+            };
             ui.painter().rect_filled(header, 4.0, fill);
             if response.hovered() || self.dragged_row == Some(index) {
-                let stroke = Stroke::new(1.0_f32, FAINT_TEXT);
+                let stroke = Stroke::new(1.0_f32, faint_text);
                 ui.painter()
                     .rect_stroke(header, 4.0, stroke, StrokeKind::Inside);
             }
-            let faint = if selected { TEXT } else { FAINT_TEXT };
-            let label = |at, align, text: String, size, color| {
+            let faint = if selected { text } else { faint_text };
+            let label = |at, align, shown: String, size, color| {
                 let painter = ui
                     .painter()
                     .with_clip_rect(ui.clip_rect().intersect(header.shrink2(vec2(4.0, 0.0))));
-                painter.text(at, align, text, FontId::proportional(size), color);
+                painter.text(at, align, shown, FontId::proportional(size), color);
             };
             let steps = format!("{} x {}", settings.step_count, settings.rate.name());
             let number = header.left_top() + vec2(8.0, NOTE_ROW_HEIGHT / 2.0);
@@ -1218,18 +1246,18 @@ impl PatternView {
                 RowKind::Note { note, .. } => {
                     let scale = editor.pattern().scale.scale;
                     let in_scale = scale.is_none_or(|scale| scale.contains(note));
-                    let color = if in_scale { TEXT } else { OUTSIDE_SCALE };
+                    let color = if in_scale { text } else { outside_scale };
                     label(name, Align2::LEFT_CENTER, note_name(note), 13.0, color);
                 }
                 RowKind::Param(param) => {
                     let target = target_name(editor.host, param.target);
-                    label(name, Align2::LEFT_CENTER, target, 13.0, TEXT);
+                    label(name, Align2::LEFT_CENTER, target, 13.0, text);
                     let amount = percent_text(param.amount.percent());
                     let at = pos2(name.x, second_line);
                     label(at, Align2::LEFT_CENTER, amount, 12.0, faint);
                 }
                 RowKind::Gate => {
-                    label(name, Align2::LEFT_CENTER, "Gate".to_owned(), 13.0, TEXT);
+                    label(name, Align2::LEFT_CENTER, "Gate".to_owned(), 13.0, text);
                 }
             }
             let right = pos2(header.right() - 8.0, second_line);
@@ -1239,9 +1267,9 @@ impl PatternView {
                 self.move_cursor(layer, Cursor { row: index, step });
             }
             let (fill, color) = if settings.muted {
-                (TEXT, NOTE_TEXT)
+                (muted_fill, muted_text)
             } else {
-                (HEADER_FILL, TEXT)
+                (header_fill, text)
             };
             let button = egui::Button::new(egui::RichText::new("M").color(color)).fill(fill);
             if ui.put(mute, button).on_hover_text("Mute").clicked() {
@@ -1285,7 +1313,8 @@ impl PatternView {
             let y = column.top() + row_top(editor.pattern(), gap) - offset - ROW_GAP / 2.0;
             let y = y.clamp(column.top() + 1.5, column.bottom() - 1.5);
             let mark = Rect::from_x_y_ranges(column.x_range(), y - 1.5..=y + 1.5);
-            ui.painter().rect_filled(mark, 1.0, DROP_MARK);
+            ui.painter()
+                .rect_filled(mark, 1.0, theme::drop_mark(ui.visuals()));
             let step = DRAG_SCROLL_SPEED * time.min(0.1);
             return if pointer.y < column.top() + SCROLL_EDGE {
                 -step
@@ -1326,7 +1355,7 @@ impl PatternView {
         editor: &mut PatternEditor<'_, impl SequencerHost>,
     ) {
         let button = egui::Button::new("+")
-            .fill(HEADER_FILL)
+            .fill(theme::row_header(ui.visuals()))
             .corner_radius(4.0)
             .min_size(vec2(ROW_NAME_WIDTH, ADD_ROW_HEIGHT));
         let button = ui
@@ -2013,6 +2042,14 @@ struct Drawing {
     row: usize,
     /// Where the pointer was, from the top left of the steps.
     last: egui::Vec2,
+}
+
+/// Where and how a note is drawn.
+struct NoteCell {
+    rect: Rect,
+    /// The step of the row that plays.
+    playing: Option<u8>,
+    opacity: f32,
 }
 
 /// Where and how a step of a parameter row is drawn.
