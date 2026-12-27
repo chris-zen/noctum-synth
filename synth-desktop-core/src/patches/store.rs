@@ -27,8 +27,9 @@ const AUTOSAVE_FILE: &str = "patch.json";
 pub struct PatchStore<F: PatchFormat> {
     /// The files, for moving and trashing them and for the marks of the AI's.
     pub library: LibraryStore,
-    /// Why the last patch chosen in the app or by MIDI did not load.
-    pub load_error: Option<String>,
+    /// Why the last load, save, send, import or change to the library failed,
+    /// for the patch bar to show. The next try or load replaces it.
+    pub last_error: Option<String>,
     loaded: LoadedPatch<F::Patch>,
     /// The library as of the last [`Self::refresh`].
     snapshot: Arc<Snapshot>,
@@ -49,7 +50,7 @@ impl<F: PatchFormat> PatchStore<F> {
         let snapshot = Arc::new(library.scan());
         Self {
             library,
-            load_error: None,
+            last_error: None,
             loaded: LoadedPatch {
                 name: String::new(),
                 baseline: None,
@@ -116,7 +117,7 @@ impl<F: PatchFormat> PatchStore<F> {
     /// empty.
     pub fn set_loaded_patch(&mut self, path: &str, patch: &F::Patch) {
         self.loaded.name = path.to_string();
-        self.load_error = None;
+        self.last_error = None;
         self.loaded.baseline = (!path.is_empty()).then(|| patch.clone());
     }
 
@@ -124,7 +125,7 @@ impl<F: PatchFormat> PatchStore<F> {
     /// mix is unsaved, so that Save asks for a name, and counts as modified.
     pub fn set_mixed(&mut self, before: F::Patch) {
         self.loaded.name.clear();
-        self.load_error = None;
+        self.last_error = None;
         self.loaded.baseline.get_or_insert(before);
     }
 

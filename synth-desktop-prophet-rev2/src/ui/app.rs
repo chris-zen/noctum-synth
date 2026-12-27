@@ -16,6 +16,7 @@ use synth_prophet::rev2::{LayerId, Program, SourceEngineKind};
 use synth_desktop_core::{
     computer_keyboard::{ComputerKeyboard, KeyboardNote},
     config::{DesktopSettings, SettingsFile},
+    library::ItemKind,
     midi::MidiInputEntry,
     patches::history::Source,
     viewport::{DeferredViewport, RootViewport},
@@ -356,7 +357,7 @@ impl App {
                 },
                 *loaded,
             ),
-            MidiUiUpdate::ProgramChangeFailed(error) => self.deck.store.load_error = Some(error),
+            MidiUiUpdate::ProgramChangeFailed(error) => self.deck.store.last_error = Some(error),
             MidiUiUpdate::EditLayer(layer) => self.select_edit_layer(layer),
             MidiUiUpdate::LayerMode(mode) => self.deck.patch.mode = mode,
             MidiUiUpdate::SplitPoint(split_point) => self.deck.patch.set_split_point(split_point),
@@ -478,14 +479,14 @@ impl eframe::App for App {
         let mut saved_any = false;
         for program in imports {
             let Some(path) = midi::midi_program_import_path(&program) else {
-                eprintln!(
-                    "Failed to import bank {} program {}: unsupported library slot",
+                self.deck.store.last_error = Some(format!(
+                    "Could not import bank {} program {}: the library has no place for it",
                     program.bank(),
                     program.program()
-                );
+                ));
                 continue;
             };
-            let (bank, number, source) = (program.bank(), program.program(), program.source());
+            let source = program.source();
             let patch = program.into_stored().into_program();
             match self.deck.store.import(&path, &patch) {
                 Ok(written) => {
@@ -493,7 +494,11 @@ impl eframe::App for App {
                     eprintln!("Imported {source:?} program to {written}");
                 }
                 Err(err) => {
-                    eprintln!("Failed to import bank {bank} program {number}: {err}");
+                    let library = &self.deck.store.library;
+                    let why = library.failure("import", ItemKind::Patch, &path, &err);
+                    // A dump brings many, and the bar has room for the last.
+                    eprintln!("{why}");
+                    self.deck.store.last_error = Some(why);
                 }
             }
         }

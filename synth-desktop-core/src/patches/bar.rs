@@ -2,6 +2,9 @@
 //! browser. [`patch_bar`] draws all of it over a [`PatchDeck`]; the instrument
 //! adds its own buttons and says what Init loads. It does not draw the dialogs:
 //! call [`PatchDeck::show_dialogs`] for those.
+//!
+//! Under its buttons the bar says why the last thing did not work, from the
+//! store's `last_error`.
 
 use eframe::egui;
 
@@ -22,13 +25,14 @@ const UNSAVED_NAME: &str = "Unsaved";
 ///
 /// `init` gives the patch that Init loads. `extra` draws the instrument's own
 /// buttons, between Init and History; they are as tall as egui's
-/// `interact_size`.
+/// `interact_size`. It returns `Some` once one of them was used, with what to
+/// tell the user if that failed.
 pub fn patch_bar<F, P>(
     ui: &mut egui::Ui,
     deck: &mut PatchDeck<F, P::View>,
     player: &mut P,
     init: impl FnOnce() -> F::Patch,
-    extra: impl FnOnce(&mut egui::Ui, &mut P, &F::Patch),
+    extra: impl FnOnce(&mut egui::Ui, &mut P, &F::Patch) -> Option<Result<(), String>>,
 ) where
     F: PatchFormat,
     P: PatchPlayer<F::Patch>,
@@ -82,7 +86,9 @@ pub fn patch_bar<F, P>(
                 }
                 ui.separator();
 
-                extra(ui, player, &deck.patch);
+                if let Some(result) = extra(ui, player, &deck.patch) {
+                    deck.store.last_error = result.err();
+                }
                 let history_button = ui
                     .add(egui::Button::new("History").selected(deck.history_open))
                     .on_hover_text("Earlier states of the program, yours and the AI's");
@@ -105,7 +111,7 @@ pub fn patch_bar<F, P>(
                     }
                 });
             });
-            if let Some(error) = &deck.store.load_error {
+            if let Some(error) = &deck.store.last_error {
                 ui.colored_label(ui.visuals().error_fg_color, error);
             }
             // The history and the browser share the room; the last asked for wins.
@@ -170,14 +176,7 @@ fn save_buttons<F: PatchFormat, V>(ui: &mut egui::Ui, deck: &mut PatchDeck<F, V>
         .on_hover_text(hover)
         .clicked()
     {
-        match in_place {
-            Some(path) => {
-                if let Err(err) = deck.store.save(&path, &deck.patch) {
-                    eprintln!("Failed to save patch {path}: {err}");
-                }
-            }
-            None => deck.open_save_as(),
-        }
+        deck.save();
     }
     if ui
         .add(egui::Button::new("Save As…").min_size(size))
@@ -189,7 +188,17 @@ fn save_buttons<F: PatchFormat, V>(ui: &mut egui::Ui, deck: &mut PatchDeck<F, V>
 
 #[cfg(test)]
 mod tests {
-    use crate::{library::LibraryPath, patches::bar::bar_name};
+    use eframe::egui;
+    use tempfile::TempDir;
+
+    use crate::{
+        library::LibraryPath,
+        patches::{
+            bar::{bar_name, patch_bar},
+            deck::PatchDeck,
+            test_patches::{Recorder, TestPatch, TestPatches, deck},
+        },
+    };
 
     #[test]
     fn the_bar_shows_the_top_folder_and_the_name() {
@@ -200,5 +209,146 @@ mod tests {
             shown("Factory/Synth/Bank 1/F1-001-Pad"),
             "Factory › … › F1-001-Pad"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_into_a_folder_that_cannot_be_written_says_so_in_the_bar() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+
+        use crate::library::ItemKind;
+
+        let mut bar = Bar::new();
+        let path = LibraryPath::parse("Locked/Pad").unwrap();
+        bar.deck.store.save(&path, &TestPatch::default()).unwrap();
+        let library = &bar.deck.store.library;
+        let file = library.file_path(ItemKind::Patch, &path);
+        let folder = library.file_path(ItemKind::Folder, &path.parent());
+        let written = fs::read_to_string(&file).unwrap();
+        bar.deck.patch.cutoff = 300.0;
+
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o500)).unwrap();
+        bar.click("Save");
+        // Restored before any assert, so that the folder can always be removed.
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+
+        let told = format!(
+            "Could not save {}: the app is not allowed to write there",
+            file.display()
+        );
+        assert!(bar.shows(&told), "{:?}", bar.deck.store.last_error);
+        assert!(bar.deck.store.is_modified(&bar.deck.patch));
+        assert_eq!(fs::read_to_string(&file).unwrap(), written);
+
+        bar.click("Save");
+        assert!(!bar.shows(&told));
+        assert!(!bar.deck.store.is_modified(&bar.deck.patch));
+    }
+
+    #[test]
+    fn what_an_instrument_button_reports_stays_until_a_load() {
+        let mut bar = Bar::new();
+        bar.click("Extra");
+        assert!(bar.shows(FAILURE));
+        bar.frame(Vec::new());
+        assert!(bar.shows(FAILURE));
+
+        bar.click("▶");
+        assert!(!bar.shows(FAILURE));
+    }
+
+    #[test]
+    fn init_loads_what_the_instrument_gives() {
+        let mut bar = Bar::new();
+        bar.deck.patch.cutoff = 300.0;
+        bar.click("Init");
+        assert_eq!(bar.deck.patch.cutoff, INIT_CUTOFF);
+        assert_eq!(bar.player.calls, ["play 100", "send 100"]);
+    }
+
+    const FAILURE: &str = "Could not reach it";
+    const INIT_CUTOFF: f32 = 100.0;
+
+    /// The bar in a window that is not there, with one button of an instrument
+    /// that always fails.
+    struct Bar {
+        _root: TempDir,
+        ctx: egui::Context,
+        deck: PatchDeck<TestPatches, u8>,
+        player: Recorder,
+        /// What the last frame painted, and where.
+        texts: Vec<(String, egui::Pos2)>,
+    }
+
+    impl Bar {
+        fn new() -> Self {
+            let (root, deck) = deck();
+            let mut bar = Self {
+                _root: root,
+                ctx: egui::Context::default(),
+                deck,
+                player: Recorder::new(0),
+                texts: Vec::new(),
+            };
+            bar.frame(Vec::new());
+            bar
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>) {
+            let size = egui::vec2(1300.0, 600.0);
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                events,
+                ..Default::default()
+            };
+            let output = self.ctx.run_ui(input, |ui| {
+                patch_bar(
+                    ui,
+                    &mut self.deck,
+                    &mut self.player,
+                    || TestPatch {
+                        cutoff: INIT_CUTOFF,
+                        ..TestPatch::default()
+                    },
+                    |ui, _, _| {
+                        let clicked = ui.button("Extra").clicked();
+                        clicked.then(|| Err(FAILURE.to_owned()))
+                    },
+                );
+            });
+            self.texts.clear();
+            for clipped in output.shapes {
+                if let egui::Shape::Text(text) = clipped.shape {
+                    let area = text.galley.rect.translate(text.pos.to_vec2());
+                    self.texts
+                        .push((text.galley.text().to_owned(), area.center()));
+                }
+            }
+        }
+
+        fn click(&mut self, label: &str) {
+            let (_, pos) = self
+                .texts
+                .iter()
+                .find(|(text, _)| text == label)
+                .unwrap_or_else(|| panic!("{label:?} is not drawn"));
+            let pos = *pos;
+            for pressed in [true, false] {
+                self.frame(vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ]);
+            }
+            self.frame(vec![egui::Event::PointerGone]);
+        }
+
+        fn shows(&self, wanted: &str) -> bool {
+            self.texts.iter().any(|(text, _)| text == wanted)
+        }
     }
 }

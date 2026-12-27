@@ -7,6 +7,7 @@
 
 use std::{
     collections::BTreeSet,
+    io::ErrorKind,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -99,6 +100,28 @@ impl LibraryStore {
                 .join(path.parent().to_relative())
                 .join(self.file_name(kind, path.name())),
         }
+    }
+
+    /// Why `action`, a verb such as "save", did not work on an item: words for
+    /// the screen, with where on disk the item is.
+    pub fn failure(
+        &self,
+        action: &str,
+        kind: ItemKind,
+        path: &LibraryPath,
+        error: &LibraryError,
+    ) -> String {
+        let reason = match error {
+            LibraryError::Io(io) => match io.kind() {
+                ErrorKind::PermissionDenied => "the app is not allowed to write there".to_owned(),
+                ErrorKind::ReadOnlyFilesystem => "the disk is read-only".to_owned(),
+                ErrorKind::StorageFull => "the disk is full".to_owned(),
+                _ => io.to_string(),
+            },
+            other => other.to_string(),
+        };
+        let file = self.file_path(kind, path);
+        format!("Could not {action} {}: {reason}", file.display())
     }
 
     pub fn exists(&self, kind: ItemKind, path: &LibraryPath) -> bool {

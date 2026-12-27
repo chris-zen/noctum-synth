@@ -15,9 +15,12 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 
 use crate::{
-    library::ui::{
-        Browser, BrowserAction, BrowserKey, BrowserSettings, Change, Manager, SaveDialog,
-        SaveDialogAction, take_browser_keys,
+    library::{
+        ItemKind,
+        ui::{
+            Browser, BrowserAction, BrowserKey, BrowserSettings, Change, Command, Manager,
+            SaveDialog, SaveDialogAction, take_browser_keys,
+        },
     },
     patches::{
         PatchFormat, PatchPlayer,
@@ -229,17 +232,27 @@ impl<F: PatchFormat, V> PatchDeck<F, V> {
                 }
                 BrowserAction::Keep => self.keep_browsed(),
                 BrowserAction::Revert => self.revert(player),
-                BrowserAction::Manage(command) => {
-                    let changes =
-                        self.manager
-                            .run(command, &mut self.store.library, &mut self.browser);
-                    self.follow(changes);
-                }
+                BrowserAction::Manage(command) => self.manage(command),
             }
         }
     }
 
+    /// What Save does: writes over the loaded patch, or asks for a name where it
+    /// may not. A failure is left in the store's `last_error`.
+    pub fn save(&mut self) {
+        let Some(path) = self.store.save_in_place() else {
+            self.open_save_as();
+            return;
+        };
+        if let Err(error) = self.store.save(&path, &self.patch) {
+            let library = &self.store.library;
+            let why = library.failure("save", ItemKind::Patch, &path, &error);
+            self.store.last_error = Some(why);
+        }
+    }
+
     pub fn open_save_as(&mut self) {
+        self.store.last_error = None;
         self.store.refresh();
         let name = match self.store.loaded_path() {
             Some(path) => path.name().to_owned(),
@@ -325,14 +338,29 @@ impl<F: PatchFormat, V> PatchDeck<F, V> {
             Some(SaveDialogAction::Save { patch, .. }) => {
                 match self.store.save_as(&patch, &self.patch) {
                     Ok(_) => self.save_dialog = None,
-                    Err(error) => dialog.failed(error.to_string()),
+                    Err(error) => {
+                        let library = &self.store.library;
+                        dialog.failed(library.failure("save", ItemKind::Patch, &patch, &error));
+                    }
                 }
             }
         }
     }
 
-    /// Takes in what was done to the library, if anything was.
+    fn manage(&mut self, command: Command) {
+        let changes = self
+            .manager
+            .run(command, &mut self.store.library, &mut self.browser);
+        self.follow(changes);
+    }
+
+    /// Takes in what was done to the library, if anything was, and what failed.
     fn follow(&mut self, changes: Option<Vec<Change>>) {
+        let failure = self.manager.take_failure();
+        // Something was tried, so what failed before is old news.
+        if changes.is_some() || failure.is_some() {
+            self.store.last_error = failure;
+        }
         let Some(changes) = changes else {
             return;
         };
@@ -348,7 +376,7 @@ impl<F: PatchFormat, V> PatchDeck<F, V> {
         let loaded = match self.store.load_patch(path) {
             Ok(loaded) => loaded,
             Err(error) => {
-                self.store.load_error = Some(error);
+                self.store.last_error = Some(error);
                 return;
             }
         };
@@ -407,17 +435,13 @@ mod tests {
     use std::time::Instant;
 
     use eframe::egui;
-    use tempfile::TempDir;
 
     use crate::{
-        library::{LibraryPath, ui::BrowserSettings},
-        patches::{
-            PatchPlayer,
-            deck::PatchDeck,
-            history::History,
-            store::PatchStore,
-            test_patches::{TestPatch, TestPatches},
+        library::{
+            LibraryPath,
+            ui::{Command, Item},
         },
+        patches::test_patches::{Recorder, TestPatch, deck},
     };
 
     #[test]
@@ -476,6 +500,27 @@ mod tests {
     }
 
     #[test]
+    fn a_library_action_that_fails_says_so_until_one_works() {
+        let (_root, mut deck) = deck();
+        let path = |text| LibraryPath::parse(text).unwrap();
+        deck.manage(Command::Duplicate(vec![path("Bright")]));
+        assert_eq!(deck.store.last_error, None);
+
+        let copy = Item::patch(path("Bright 2"));
+        let rename = |name: &str| Command::Rename {
+            item: copy.clone(),
+            name: name.to_owned(),
+        };
+        deck.manage(rename("Bright"));
+        let told = deck.store.last_error.clone().unwrap();
+        assert!(told.starts_with("Could not rename "), "{told}");
+        assert!(told.contains("Bright 2.test"), "{told}");
+
+        deck.manage(rename("Dark"));
+        assert_eq!(deck.store.last_error, None);
+    }
+
+    #[test]
     fn undo_and_redo_hand_the_player_both_patches_and_keep_the_name() {
         let (_root, mut deck) = deck();
         let mut player = Recorder::new(0);
@@ -490,74 +535,5 @@ mod tests {
         assert_eq!(player.calls.last().unwrap(), "restore 2000 to 300");
         deck.redo(&mut player);
         assert_eq!(player.calls.len(), 2);
-    }
-
-    /// Notes what the deck asks of it.
-    struct Recorder {
-        view: u8,
-        calls: Vec<String>,
-    }
-
-    impl Recorder {
-        fn new(view: u8) -> Self {
-            Self {
-                view,
-                calls: Vec::new(),
-            }
-        }
-    }
-
-    impl PatchPlayer<TestPatch> for Recorder {
-        type View = u8;
-
-        fn view(&self) -> u8 {
-            self.view
-        }
-
-        fn play(&mut self, patch: &TestPatch) {
-            self.calls.push(format!("play {}", patch.cutoff));
-        }
-
-        fn send(&mut self, patch: &TestPatch) {
-            self.calls.push(format!("send {}", patch.cutoff));
-        }
-
-        fn restore(&mut self, from: &TestPatch, to: &TestPatch) {
-            self.calls
-                .push(format!("restore {} to {}", from.cutoff, to.cutoff));
-        }
-
-        fn revert(&mut self, patch: &TestPatch, view: u8) {
-            self.calls
-                .push(format!("revert {} view {view}", patch.cutoff));
-        }
-
-        fn preview_note(&mut self, on: bool) {
-            self.calls.push(format!("preview {on}"));
-        }
-
-        fn muted(&self) -> bool {
-            false
-        }
-    }
-
-    /// A deck on the default patch, with a brighter one in its library.
-    fn deck() -> (TempDir, PatchDeck<TestPatches, u8>) {
-        let root = tempfile::tempdir().unwrap();
-        let mut store = PatchStore::open(root.path(), |_, _| {});
-        let bright = TestPatch {
-            cutoff: 900.0,
-            ..TestPatch::default()
-        };
-        store
-            .write_patch(&LibraryPath::parse("Bright").unwrap(), &bright)
-            .unwrap();
-        let deck = PatchDeck::new(
-            store,
-            History::default(),
-            BrowserSettings::default(),
-            TestPatch::default(),
-        );
-        (root, deck)
     }
 }

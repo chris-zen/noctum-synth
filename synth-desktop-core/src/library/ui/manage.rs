@@ -50,12 +50,19 @@ impl Change {
 pub struct Manager {
     dialog: Option<Dialog>,
     notice: Option<Notice>,
+    failure: Option<String>,
 }
 
 impl Manager {
     /// Whether a dialog has the keyboard.
     pub fn is_asking(&self) -> bool {
         self.dialog.is_some()
+    }
+
+    /// Why something last did not work, once. Ask after [`Self::run`] and
+    /// [`Self::show`], and put it where the user looks.
+    pub fn take_failure(&mut self) -> Option<String> {
+        self.failure.take()
     }
 
     /// Returns `Some` if the library changed, with what moved: scan it again.
@@ -69,7 +76,9 @@ impl Manager {
         match command {
             Command::Rename { item, name } => match item.path.parent().join(&name) {
                 Ok(to) => self.move_item(library, item, &to, &mut changes),
-                Err(error) => self.failed(&error),
+                Err(error) => {
+                    self.failure = Some(library.failure("rename", item.kind, &item.path, &error));
+                }
             },
             Command::Move { items, to } => self.move_into(library, items, &to, &mut changes),
             Command::ChooseDestination(items) => {
@@ -96,7 +105,11 @@ impl Manager {
                         browser.open_folder(parent);
                         browser.start_rename(Item::folder(created));
                     }
-                    Err(error) => self.failed(&error),
+                    Err(error) => {
+                        let action = "make a folder in";
+                        self.failure =
+                            Some(library.failure(action, ItemKind::Folder, &parent, &error));
+                    }
                 }
             }
             Command::Trash(items) => {
@@ -110,12 +123,16 @@ impl Manager {
                     notice.undo.retain(|other| *other != id);
                     offered && notice.undo.is_empty()
                 });
-                if let Err(error) = library.restore(&id) {
-                    self.failed(&error);
-                }
+                self.restore(library, &id);
             }
             Command::Reveal(item) => {
-                reveal(&library.file_path(item.kind, &item.path));
+                let path = library.file_path(item.kind, &item.path);
+                if reveal(&path).is_err() {
+                    self.failure = Some(format!(
+                        "Could not show {}: the file manager did not start",
+                        path.display()
+                    ));
+                }
                 return None;
             }
         }
@@ -212,9 +229,7 @@ impl Manager {
             return None;
         }
         for id in ids {
-            if let Err(error) = library.restore(&id) {
-                self.failed(&error);
-            }
+            self.restore(library, &id);
         }
         Some(Vec::new())
     }
@@ -229,7 +244,9 @@ impl Manager {
         for item in items {
             match folder.join(item.path.name()) {
                 Ok(to) => self.move_item(library, item, &to, changes),
-                Err(error) => self.failed(&error),
+                Err(error) => {
+                    self.failure = Some(library.failure("move", item.kind, &item.path, &error));
+                }
             }
         }
     }
@@ -244,7 +261,11 @@ impl Manager {
         match library.move_item(item.kind, &item.path, to) {
             Ok(to) if to != item.path => changes.push(Change::Moved { item, to }),
             Ok(_) => {}
-            Err(error) => self.failed(&error),
+            Err(error) => {
+                let renaming = to.parent() == item.path.parent();
+                let action = if renaming { "rename" } else { "move" };
+                self.failure = Some(library.failure(action, item.kind, &item.path, &error));
+            }
         }
     }
 
@@ -253,7 +274,7 @@ impl Manager {
         let copied = free_path(library, ItemKind::Patch, folder, patch.name())
             .and_then(|to| library.duplicate(patch, &to));
         if let Err(error) = copied {
-            self.failed(&error);
+            self.failure = Some(library.failure("copy", ItemKind::Patch, patch, &error));
         }
     }
 
@@ -272,7 +293,9 @@ impl Manager {
                     undo.push(entry.id);
                     changes.push(Change::Trashed(item));
                 }
-                Err(error) => self.failed(&error),
+                Err(error) => {
+                    self.failure = Some(library.failure("trash", item.kind, &item.path, &error));
+                }
             }
         }
         if !undo.is_empty() {
@@ -284,11 +307,17 @@ impl Manager {
         }
     }
 
-    fn failed(&mut self, error: &LibraryError) {
-        self.notice = Some(Notice {
-            text: error.to_string(),
-            undo: Vec::new(),
-            until: Instant::now() + NOTICE_TIME,
+    fn restore(&mut self, library: &mut LibraryStore, id: &str) {
+        let Err(error) = library.restore(id) else {
+            return;
+        };
+        let entry = library
+            .trash_entries()
+            .into_iter()
+            .find(|entry| entry.id == id);
+        self.failure = Some(match entry {
+            Some(entry) => library.failure("restore", entry.kind, &entry.path, &error),
+            None => format!("Could not restore from the trash: {error}"),
         });
     }
 }
@@ -401,7 +430,7 @@ fn free_path(
 }
 
 /// Shows a file or folder in the system's file manager.
-fn reveal(path: &Path) {
+fn reveal(path: &Path) -> std::io::Result<()> {
     let mut command;
     if cfg!(target_os = "macos") {
         command = std::process::Command::new("open");
@@ -413,12 +442,10 @@ fn reveal(path: &Path) {
         command = std::process::Command::new("xdg-open");
         command.arg(path.parent().unwrap_or(path));
     }
+    let mut shown = command.spawn()?;
     // Waited for elsewhere, so that the window does not stall.
-    std::thread::spawn(move || {
-        if let Err(error) = command.status() {
-            eprintln!("Cannot show the file: {error}");
-        }
-    });
+    std::thread::spawn(move || shown.wait());
+    Ok(())
 }
 
 #[cfg(test)]
@@ -459,12 +486,13 @@ mod tests {
         for patch in ["Deep", "Bass/Deep"] {
             library.write(&path(patch), "{}").unwrap();
         }
-        let mut run = |library: &mut LibraryStore, command| {
+        let mut run = |manager: &mut Manager, library: &mut LibraryStore, command| {
             manager.run(command, library, &mut browser).unwrap()
         };
 
         // The name is taken, so nothing moves.
         let refused = run(
+            &mut manager,
             &mut library,
             Command::Move {
                 items: vec![Item::patch(path("Deep"))],
@@ -472,11 +500,19 @@ mod tests {
             },
         );
         assert!(refused.is_empty());
+        let told = manager.take_failure().unwrap();
+        assert!(told.starts_with("Could not move "), "{told}");
+        assert!(told.ends_with("\"Bass/Deep\" already exists"), "{told}");
 
-        run(&mut library, Command::Duplicate(vec![path("Deep")]));
+        run(
+            &mut manager,
+            &mut library,
+            Command::Duplicate(vec![path("Deep")]),
+        );
         assert!(library.exists(ItemKind::Patch, &path("Deep 2")));
 
         let renamed = run(
+            &mut manager,
             &mut library,
             Command::Rename {
                 item: Item::folder(path("Bass")),
@@ -486,8 +522,8 @@ mod tests {
         assert_eq!(renamed.len(), 1);
         assert!(library.exists(ItemKind::Patch, &path("Low/Deep")));
 
-        run(&mut library, Command::NewFolder(path("Low")));
-        run(&mut library, Command::NewFolder(path("Low")));
+        run(&mut manager, &mut library, Command::NewFolder(path("Low")));
+        run(&mut manager, &mut library, Command::NewFolder(path("Low")));
         assert!(library.exists(ItemKind::Folder, &path("Low/New folder 2")));
     }
 

@@ -54,7 +54,12 @@ edit it or stop on it (close the browser, or rest three seconds after an arrow).
 The bar shows the loaded patch and its folder. ◀ ▶ step through the list it was
 picked from, or through its folder. **Save** writes over your own patch; for a
 factory or unsaved sound it opens **Save As**, which takes a name and a folder
-and can create folders. **Init** starts from the init sound.
+and can create folders. **Init** starts from the init sound. **Send** sends the
+program to the MIDI output.
+
+If a save, **Send**, an import or something done to a patch or folder fails,
+the bar says why, with the file or the MIDI port, until you try again or load a
+patch.
 
 Click the patch name, the arrow at the right end of the bar, or press
 Cmd/Ctrl+O to open the browser under the bar. The path at its top shows where

@@ -213,5 +213,5 @@ Where the Rev2 app differs from the guide today. Do not copy these.
 | Checkboxes for on and off outside Settings | Sequencer and Analysis |
 | Keys, Stop All, Analysis and Master only on the first tab | Window |
 | Settings of the Rev2 sit among those of the app | Settings |
-| Failed saves and sends are printed to the console | Patches bar |
+| A failed write of the autosave or of the history is not reported | Patches bar |
 | The step panel is cut off near 900 points | Sequencer |
