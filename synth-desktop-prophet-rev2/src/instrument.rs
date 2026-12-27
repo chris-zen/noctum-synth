@@ -155,7 +155,10 @@ impl Rev2 {
     /// settings, and sends the patch to the MIDI output again.
     pub fn audio_started(&mut self, host: &HostState) {
         let settings = &self.config.settings;
-        self.threads_in_use = settings.render_threads;
+        // With an error it is the session from before that started again.
+        if host.audio.error.is_none() {
+            self.threads_in_use = settings.render_threads;
+        }
         let control = &self.engine.control;
         control.all_notes_off();
         control.reload_program_preserving_edit(
@@ -652,7 +655,6 @@ mod tests {
 
     use synth_core::sequencer::{BankEdit, PatternEdit, RowSettings};
     use synth_desktop_core::{
-        audio::AppliedAudioConfig,
         config::{DesktopSettings, SettingsFile},
         host::{HostState, Tab},
         render::Monitor,
@@ -663,6 +665,7 @@ mod tests {
         config::Config,
         engine::{AudioCommand, SynthEngineAudio, SynthEngineBridge},
         instrument::Rev2,
+        render_threads::RenderThreads,
     };
 
     #[test]
@@ -707,6 +710,25 @@ mod tests {
         app.host.monitor = Monitor::External;
         app.restart_audio();
         assert_eq!(app.engine_volumes(), [0.0]);
+    }
+
+    #[test]
+    fn a_session_that_fell_back_gets_the_sound_but_keeps_the_choice_waiting() {
+        let mut app = Fixture::new();
+        let before = app.rev2.threads_in_use;
+        let chosen = RenderThreads::fixed(3);
+        assert_ne!(before, chosen);
+        app.rev2.config.settings.render_threads = chosen;
+
+        app.host.master_volume = 0.5;
+        app.host.audio.error = Some("no such device".into());
+        app.restart_audio();
+        assert_eq!(app.engine_volumes(), [0.5]);
+        assert_eq!(app.rev2.threads_in_use, before);
+
+        app.host.audio.error = None;
+        app.restart_audio();
+        assert_eq!(app.rev2.threads_in_use, chosen);
     }
 
     #[test]
@@ -775,7 +797,7 @@ mod tests {
         fn open(dir: TempDir) -> Self {
             let ctx = egui::Context::default();
             let desktop = SettingsFile::new(PathBuf::new(), DesktopSettings::default());
-            let host = HostState::new(desktop, AppliedAudioConfig::default());
+            let host = HostState::new(desktop);
             let bridge = SynthEngineBridge::new();
             let audio = bridge.rebind();
             let config = Config::load(dir.path().join("config.json")).unwrap();

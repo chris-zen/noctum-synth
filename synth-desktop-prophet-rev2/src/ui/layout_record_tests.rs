@@ -28,7 +28,6 @@ use synth_core::{
     },
 };
 use synth_desktop_core::{
-    audio::AppliedAudioConfig,
     config::{DesktopSettings, SettingsFile},
     host::HostState,
     layout_record::{self, Screen},
@@ -464,7 +463,7 @@ impl SettingsPage {
         Self {
             engine,
             settings,
-            host: HostState::new(desktop, AppliedAudioConfig::default()),
+            host: HostState::new(desktop),
             midi_inputs,
             mcp: McpServerManager::new(),
             machine: Machine {

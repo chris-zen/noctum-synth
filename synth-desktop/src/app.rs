@@ -75,9 +75,6 @@ impl App {
             ..AnalysisState::default()
         };
         window.real_time.apply_to(&mut analysis.real_time);
-        if host.audio.sample_rate > 0 {
-            analysis.real_time.sample_rate = host.audio.sample_rate as f32;
-        }
 
         Self {
             instrument,
@@ -108,9 +105,7 @@ impl App {
         if applied.sample_rate > 0 {
             self.analysis.lock().real_time.sample_rate = applied.sample_rate as f32;
         }
-        if applied.error.is_none() {
-            self.instrument.audio_started(&self.host);
-        }
+        self.instrument.audio_started(&self.host);
     }
 
     fn persist(&mut self) {

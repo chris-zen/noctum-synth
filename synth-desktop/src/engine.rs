@@ -100,7 +100,7 @@ mod tests {
     use eframe::egui;
 
     use synth_desktop_core::{
-        audio::{AppliedAudioConfig, AudioBuffers, RenderSetup},
+        audio::{AudioBuffers, RenderSetup},
         computer_keyboard::KeyboardNote,
         config::{DesktopSettings, SettingsFile},
         host::HostState,
@@ -120,7 +120,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let links = EngineLinks::default();
         let desktop = SettingsFile::new(PathBuf::new(), DesktopSettings::default());
-        let host = HostState::new(desktop, AppliedAudioConfig::default());
+        let host = HostState::new(desktop);
         let config = rev2::Config::load(dir.path().join("config.json")).unwrap();
         let mut instrument = Instrument::Rev2(Rev2::new(
             &egui::Context::default(),

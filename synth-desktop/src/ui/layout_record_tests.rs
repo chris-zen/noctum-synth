@@ -11,7 +11,6 @@ use std::path::{Path, PathBuf};
 use eframe::egui;
 
 use synth_desktop_core::{
-    audio::AppliedAudioConfig,
     computer_keyboard::ComputerKeyboard,
     config::{DesktopSettings, SettingsFile},
     host::{EngineStatus, HostState, InstrumentInfo, Tab},
@@ -153,7 +152,7 @@ impl Bars {
         Self {
             info: &Rev2::INFO,
             used: Used::default(),
-            host: HostState::new(desktop, AppliedAudioConfig::default()),
+            host: HostState::new(desktop),
             analysis_open: false,
             keyboard: ComputerKeyboard::new(false),
         }

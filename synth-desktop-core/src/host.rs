@@ -70,11 +70,13 @@ pub struct HostState {
 }
 
 impl HostState {
-    pub fn new(desktop: SettingsFile<DesktopSettings>, audio: AppliedAudioConfig) -> Self {
+    /// Knows of no audio session yet, so [`Self::follow_audio`] reports also one
+    /// that plays already.
+    pub fn new(desktop: SettingsFile<DesktopSettings>) -> Self {
         Self {
             audio_in_use: desktop.audio_config(()),
             desktop,
-            audio,
+            audio: AppliedAudioConfig::default(),
             restart_audio: false,
             tab: Tab::default(),
             monitor: Monitor::default(),
@@ -83,7 +85,8 @@ impl HostState {
     }
 
     /// Takes over what the audio manager reports. Returns whether a new session
-    /// started since the last report.
+    /// started since the last report, also one with the settings from before,
+    /// because the new ones failed. Its engine is new in any case.
     pub fn follow_audio(&mut self, applied: AppliedAudioConfig) -> bool {
         let started = applied.generation != self.audio.generation;
         self.audio = applied;
@@ -184,6 +187,6 @@ mod tests {
 
     fn host() -> HostState {
         let desktop = SettingsFile::new(PathBuf::new(), DesktopSettings::default());
-        HostState::new(desktop, AppliedAudioConfig::default())
+        HostState::new(desktop)
     }
 }

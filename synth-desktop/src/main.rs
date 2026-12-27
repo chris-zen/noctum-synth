@@ -79,7 +79,7 @@ fn main() -> eframe::Result {
         APP_TITLE,
         native_options,
         Box::new(move |cc| {
-            let mut host = HostState::new(desktop, audio_manager.applied());
+            let mut host = HostState::new(desktop);
             host.tab = window.tab;
             host.monitor = window.monitor;
             let rev2 = Rev2::new(&cc.egui_ctx, links.rev2, rev2_config, midi_port, &host);
