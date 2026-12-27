@@ -1546,7 +1546,7 @@ mod tests {
                 start,
             },
         },
-        patch_store::PatchManager,
+        patch_store,
         render_threads::RenderThreads,
         ui::params::ParamsState,
     };
@@ -2105,7 +2105,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut patch = Program::default();
         let mut edit_layer = LayerId::A;
-        let mut patch_mgr = PatchManager::at(dir.path());
+        let mut patch_mgr = patch_store::open_at(dir.path());
         let mut params_state = ParamsState::default();
         let mut filter_type = FilterType::default();
         let mut created = BTreeSet::new();

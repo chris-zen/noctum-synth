@@ -69,7 +69,7 @@ pub(crate) fn step(
     // What was changed since the last look belongs in the history first, and
     // so does a patch stepped to and not yet stopped on.
     history.settle();
-    history.observe(patch, &patch_mgr.loaded_name, Source::User);
+    history.observe(patch, patch_mgr.loaded_name(), Source::User);
     let program = if forward {
         history.redo()
     } else {
@@ -188,7 +188,7 @@ pub(crate) fn history_panel(
     }
     if let Some(id) = go_to {
         history.settle();
-        history.observe(patch, &patch_mgr.loaded_name, Source::User);
+        history.observe(patch, patch_mgr.loaded_name(), Source::User);
         if let Some(program) = history.go_to(id) {
             load_program(patch, patch_mgr, edit_layer, engine, muted, program);
         }

@@ -33,7 +33,7 @@ use crate::{
     },
     midi::{self, MidiInputManager},
     patch_format::History,
-    patch_store::PatchManager,
+    patch_store::{self, PatchManager},
     ui::{
         analysis::{self, AnalysisState, config::AnalysisConfig},
         params::{self, LivePatch, Monitor, ParamsState, PatchBrowser},
@@ -161,7 +161,7 @@ impl App {
             analysis.real_time.sample_rate = applied.sample_rate as f32;
         }
 
-        let mut patch_mgr = PatchManager::new();
+        let mut patch_mgr = patch_store::open();
         let mut params_state = ParamsState::default();
         let (source_engine, blep_method, measured_bank) = restore_oscillator_selection(&config);
         params_state.source_engine = source_engine;
@@ -264,7 +264,7 @@ impl App {
             let _ = reply.send(dispatch::handle(&mut ctx, op));
             self.history.observe_labelled(
                 ctx.patch,
-                &ctx.patch_mgr.loaded_name,
+                ctx.patch_mgr.loaded_name(),
                 Source::Ai(tool.to_owned()),
                 label.as_deref(),
             );
@@ -347,7 +347,7 @@ impl App {
         self.config.settings.blep_method_id = Some(self.params_state.blep_method.id().to_owned());
         self.config.save();
         self.desktop.save();
-        self.patch_mgr.save_program_autosave(&self.patch);
+        self.patch_mgr.save_autosave(&self.patch);
         self.history.save();
     }
 
@@ -422,7 +422,7 @@ impl eframe::App for App {
         self.patch_browser.keep(&mut self.history);
         self.history.settle();
         self.history
-            .observe(&self.patch, &self.patch_mgr.loaded_name, Source::User);
+            .observe(&self.patch, self.patch_mgr.loaded_name(), Source::User);
         self.engine.control.midi_output().release_notes();
         self.persist();
     }
@@ -481,7 +481,7 @@ impl eframe::App for App {
         if !self.pattern_view.is_drawing(ctx) {
             self.history.observe_labelled(
                 &self.patch,
-                &self.patch_mgr.loaded_name,
+                self.patch_mgr.loaded_name(),
                 Source::User,
                 self.pattern_view.take_change().as_deref(),
             );

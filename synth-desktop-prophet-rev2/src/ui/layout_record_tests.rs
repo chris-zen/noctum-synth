@@ -44,7 +44,7 @@ use crate::{
     mcp::McpServerManager,
     midi::MidiInputManager,
     patch_format::History,
-    patch_store::PatchManager,
+    patch_store::{self, PatchManager},
     render_threads::RenderThreads,
     ui::{
         app::{Tab, status_bar, tab_bar},
@@ -494,11 +494,11 @@ struct ParamsPage {
 impl ParamsPage {
     fn new() -> Self {
         let library = tempfile::tempdir().unwrap();
-        let mut patch_mgr = PatchManager::at(library.path());
+        let mut patch_mgr = patch_store::open_at(library.path());
         let patch = Program::default();
         for name in ["Bass/Deep", "Pads/Slow", "Lead"] {
             let path = LibraryPath::parse(name).unwrap();
-            patch_mgr.save_program(&path, &patch).unwrap();
+            patch_mgr.save(&path, &patch).unwrap();
         }
         patch_mgr.set_loaded_patch("", &patch);
         Self {

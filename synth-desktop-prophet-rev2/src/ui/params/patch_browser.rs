@@ -10,14 +10,11 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 
 use synth_desktop_core::{
-    library::{
-        LibraryPath,
-        ui::{
-            Browser, BrowserAction, BrowserKey, BrowserSettings, Change, Item, Manager, SaveDialog,
-            SaveDialogAction, take_browser_keys,
-        },
+    library::ui::{
+        Browser, BrowserAction, BrowserKey, BrowserSettings, Change, Manager, SaveDialog,
+        SaveDialogAction, take_browser_keys,
     },
-    patches::{PatchFormat, history::Source},
+    patches::{PatchFormat, history::Source, store::LoadedPatch},
 };
 use synth_prophet::rev2::{LayerId, Program, midi::ProgramTarget};
 
@@ -49,7 +46,7 @@ impl LivePatch<'_> {
     /// Keeps what was changed since the last look, before it is replaced.
     fn record(&mut self) {
         self.history
-            .observe(self.patch, &self.patch_mgr.loaded_name, Source::User);
+            .observe(self.patch, self.patch_mgr.loaded_name(), Source::User);
     }
 }
 
@@ -114,8 +111,7 @@ impl PatchBrowser {
         self.before = Some(Before {
             patch: live.patch.clone(),
             edit_layer: *live.edit_layer,
-            loaded_name: live.patch_mgr.loaded_name.clone(),
-            baseline: live.patch_mgr.baseline.clone(),
+            loaded: live.patch_mgr.loaded_state(),
         });
     }
 
@@ -163,7 +159,7 @@ impl PatchBrowser {
             }
         }
         live.history
-            .audition(live.patch, &live.patch_mgr.loaded_name);
+            .audition(live.patch, live.patch_mgr.loaded_name());
         self.settle_at = (!self.is_open()).then(|| Instant::now() + STEP_REST);
     }
 
@@ -255,7 +251,7 @@ impl PatchBrowser {
     pub fn library_changed(&mut self, changes: &[Change]) {
         for change in changes {
             if let Some(before) = &mut self.before {
-                before.follow(change);
+                before.loaded.follow(change);
             }
             self.browser.follow(change);
         }
@@ -300,7 +296,7 @@ impl PatchBrowser {
         }
         live.patch_mgr.set_loaded_patch(path, live.patch);
         live.history
-            .audition(live.patch, &live.patch_mgr.loaded_name);
+            .audition(live.patch, live.patch_mgr.loaded_name());
         let now = Instant::now();
         self.send_at = Some(now + MIDI_REST);
         self.settle_at = (!self.is_open()).then(|| now + STEP_REST);
@@ -316,7 +312,7 @@ impl PatchBrowser {
             return;
         };
         self.release_preview(live.engine);
-        if live.patch_mgr.loaded_name == before.loaded_name {
+        if live.patch_mgr.loaded_name() == before.loaded.name() {
             live.history.settle();
             return;
         }
@@ -324,8 +320,7 @@ impl PatchBrowser {
         live.history.settle();
         *live.patch = before.patch;
         *live.edit_layer = before.edit_layer;
-        live.patch_mgr.loaded_name = before.loaded_name;
-        live.patch_mgr.baseline = before.baseline;
+        live.patch_mgr.restore_loaded_state(before.loaded);
         self.send_at = None;
         live.engine
             .reload_program_preserving_edit(live.patch, *live.edit_layer, live.muted);
@@ -341,23 +336,7 @@ impl PatchBrowser {
 struct Before {
     patch: Program,
     edit_layer: LayerId,
-    loaded_name: String,
-    baseline: Option<Program>,
-}
-
-impl Before {
-    fn follow(&mut self, change: &Change) {
-        let Ok(path) = LibraryPath::parse(&self.loaded_name) else {
-            return;
-        };
-        match change.follow(&Item::patch(path)) {
-            Some(path) => self.loaded_name = path.to_string(),
-            None => {
-                self.loaded_name.clear();
-                self.baseline = None;
-            }
-        }
-    }
+    loaded: LoadedPatch<Program>,
 }
 
 /// Whether the time at `at` has come; if so it is cleared.
@@ -379,7 +358,7 @@ mod tests {
     use crate::{
         engine::{MidiProgram, SynthEngineBridge, create_synth_engine_bridge},
         patch_format::History,
-        patch_store::PatchManager,
+        patch_store::{self, PatchManager},
         ui::params::{
             history_panel,
             patch_browser::{LivePatch, PatchBrowser},
@@ -395,10 +374,10 @@ mod tests {
         app.edit_layer = LayerId::B;
         app.show(ProgramTarget::Whole);
 
-        assert_eq!(app.patch_mgr.loaded_name, FACTORY);
+        assert_eq!(app.patch_mgr.loaded_name(), FACTORY);
         assert_eq!(app.edit_layer, LayerId::A);
         assert_eq!(app.patch.mode, LayerMode::Split);
-        assert!(!app.patch_mgr.is_program_modified(&app.patch));
+        assert!(!app.patch_mgr.is_modified(&app.patch));
     }
 
     #[test]
@@ -416,15 +395,15 @@ mod tests {
         assert_eq!(app.patch.mode, before.mode);
         assert_eq!(app.edit_layer, LayerId::B);
 
-        assert!(app.patch_mgr.is_program_modified(&app.patch));
+        assert!(app.patch_mgr.is_modified(&app.patch));
         assert_eq!(app.patch_mgr.save_in_place(), None);
 
         // Also after a restart.
-        app.patch_mgr.save_program_autosave(&app.patch);
-        let mut again = PatchManager::at(app.root.path());
+        app.patch_mgr.save_autosave(&app.patch);
+        let mut again = patch_store::open_at(app.root.path());
         let (patch, name, baseline) = again.load_autosave().unwrap();
         again.restore_autosave_metadata(&name, baseline);
-        assert!(again.is_program_modified(&patch));
+        assert!(again.is_modified(&patch));
         assert_eq!(again.save_in_place(), None);
     }
 
@@ -440,8 +419,8 @@ mod tests {
             app.undo();
             assert_eq!(app.patch.layer_a.filter.cutoff, 321.0);
             assert_eq!(app.patch.mode, LayerMode::Normal);
-            assert_eq!(app.patch_mgr.loaded_name, MINE);
-            assert!(app.patch_mgr.is_program_modified(&app.patch));
+            assert_eq!(app.patch_mgr.loaded_name(), MINE);
+            assert!(app.patch_mgr.is_modified(&app.patch));
         }
     }
 
@@ -484,10 +463,10 @@ mod tests {
     impl Fixture {
         fn new() -> Self {
             let root = tempfile::tempdir().unwrap();
-            let mut patch_mgr = PatchManager::at(root.path());
+            let mut patch_mgr = patch_store::open_at(root.path());
             let patch = Program::default();
             let mine = LibraryPath::parse(MINE).unwrap();
-            patch_mgr.save_program(&mine, &patch).unwrap();
+            patch_mgr.save(&mine, &patch).unwrap();
             let factory = LibraryPath::parse(FACTORY).unwrap();
             patch_mgr.import(&factory, &stored()).unwrap();
             let mut app = Self {
@@ -516,7 +495,7 @@ mod tests {
         /// What the app does once per frame.
         fn look(&mut self) {
             self.history
-                .observe(&self.patch, &self.patch_mgr.loaded_name, Source::User);
+                .observe(&self.patch, self.patch_mgr.loaded_name(), Source::User);
         }
 
         fn undo(&mut self) {

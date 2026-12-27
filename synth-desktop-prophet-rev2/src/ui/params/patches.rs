@@ -144,7 +144,7 @@ pub(crate) fn patch_control_bar(
                     .clicked()
                 {
                     live.history
-                        .observe(live.patch, &live.patch_mgr.loaded_name, Source::User);
+                        .observe(live.patch, live.patch_mgr.loaded_name(), Source::User);
                     *live.patch = Program::default();
                     *live.edit_layer = LayerId::A;
                     live.engine
@@ -208,7 +208,7 @@ fn patch_name(ui: &mut egui::Ui, live: &LivePatch<'_>, row_height: f32) -> egui:
             name => name.to_owned(),
         },
     };
-    if live.patch_mgr.is_program_modified(live.patch) {
+    if live.patch_mgr.is_modified(live.patch) {
         text.push_str(MODIFIED_SUFFIX);
     }
     let response = ui.add_sized(
@@ -252,7 +252,7 @@ fn save_buttons(
     {
         match in_place {
             Some(path) => {
-                if let Err(err) = live.patch_mgr.save_program(&path, live.patch) {
+                if let Err(err) = live.patch_mgr.save(&path, live.patch) {
                     eprintln!("Failed to save patch {path}: {err}");
                 }
             }

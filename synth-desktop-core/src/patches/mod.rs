@@ -1,7 +1,11 @@
-//! What any instrument does with its patches: so far, the [`history`] of the
-//! live one. An instrument says what its patches are with [`PatchFormat`].
+//! What any instrument does with its patches: the library and which of them is
+//! loaded ([`store`]), and the [`history`] of the live one. An instrument says
+//! what its patches are with [`PatchFormat`].
 
 pub mod history;
+pub mod store;
+#[cfg(test)]
+mod test_patches;
 
 use serde::{Serialize, de::DeserializeOwned};
 

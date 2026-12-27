@@ -550,17 +550,15 @@ fn bulk_label<F: PatchFormat>(before: &str, after: &F::Patch) -> String {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use serde::{Deserialize, Serialize};
-
     use crate::patches::{
-        PatchFormat,
         history::{History, MAX_UNPINNED, Source},
+        test_patches::{LEVELS, TestPatch, TestPatches},
     };
 
     #[test]
     fn the_first_look_records_the_program_at_start() {
         let mut history = History::<TestPatches>::default();
-        let patch = Patch::default();
+        let patch = TestPatch::default();
         assert!(history.observe(&patch, "", Source::User));
         assert!(!history.observe(&patch, "", Source::User));
         assert_eq!(history.entries().len(), 1);
@@ -571,7 +569,7 @@ mod tests {
     fn moving_one_value_again_merges_and_keeps_the_first_value() {
         let mut history = History::<TestPatches>::default();
         let start = Instant::now();
-        let base = Patch::default();
+        let base = TestPatch::default();
         let first_cutoff = base.cutoff;
         observe(&mut history, &base, Source::User, start, 100);
         let mut at = start;
@@ -591,7 +589,7 @@ mod tests {
     fn a_knob_brought_back_to_where_it_started_leaves_no_entry() {
         let mut history = History::<TestPatches>::default();
         let start = Instant::now();
-        let base = Patch::default();
+        let base = TestPatch::default();
         observe(&mut history, &base, Source::User, start, 100);
         observe(
             &mut history,
@@ -620,7 +618,7 @@ mod tests {
     #[test]
     fn another_value_another_source_or_a_pause_starts_a_new_entry() {
         let start = Instant::now();
-        let base = Patch::default();
+        let base = TestPatch::default();
         let moved = with_cutoff(&base, 900.0);
         let mut other = moved.clone();
         other.resonance = 0.9;
@@ -660,7 +658,7 @@ mod tests {
     #[test]
     fn going_back_keeps_later_entries_and_the_next_change_goes_at_the_end() {
         let start = Instant::now();
-        let base = Patch::default();
+        let base = TestPatch::default();
         let mut history = History::<TestPatches>::default();
         observe(&mut history, &base, Source::User, start, 1);
         let one = with_cutoff(&base, 800.0);
@@ -698,12 +696,12 @@ mod tests {
     #[test]
     fn replacing_the_program_is_one_entry_named_after_the_new_patch() {
         let start = Instant::now();
-        let base = Patch::default();
+        let base = TestPatch::default();
         let mut history = History::<TestPatches>::default();
         observe(&mut history, &base, Source::User, start, 1);
-        let loaded = Patch {
+        let loaded = TestPatch {
             levels: [0.5; LEVELS],
-            ..Patch::default()
+            ..TestPatch::default()
         };
         observe(
             &mut history,
@@ -721,11 +719,11 @@ mod tests {
     fn a_patch_replaced_by_one_of_another_name_is_named_after_it() {
         let start = Instant::now();
         let mut history = History::<TestPatches>::default();
-        observe(&mut history, &Patch::default(), Source::User, start, 1);
-        let mut brass = Patch {
+        observe(&mut history, &TestPatch::default(), Source::User, start, 1);
+        let mut brass = TestPatch {
             name: "Brass".into(),
             levels: [0.5; LEVELS],
-            ..Patch::default()
+            ..TestPatch::default()
         };
         observe(&mut history, &brass, Source::User, start, 1);
         assert_eq!(history.entries()[1].label, "Loaded Brass");
@@ -738,7 +736,7 @@ mod tests {
     #[test]
     fn the_oldest_unpinned_entries_go_first_and_pinned_ones_stay() {
         let start = Instant::now();
-        let base = Patch::default();
+        let base = TestPatch::default();
         let mut history = History::<TestPatches>::default();
         observe(&mut history, &base, Source::User, start, 1);
         let first = history.entries()[0].id;
@@ -761,7 +759,7 @@ mod tests {
     #[test]
     fn an_entry_keeps_the_preset_name_that_was_loaded_with_it() {
         let start = Instant::now();
-        let base = Patch::default();
+        let base = TestPatch::default();
         let mut history = History::<TestPatches>::default();
         history.observe_at(&base, "Deep", Source::User, None, start, 1);
         history.observe_at(
@@ -793,7 +791,7 @@ mod tests {
         let mut history = History::<TestPatches>::load(dir.path());
         observe(
             &mut history,
-            &Patch::default(),
+            &TestPatch::default(),
             Source::User,
             Instant::now(),
             1,
@@ -808,7 +806,7 @@ mod tests {
     #[test]
     fn an_auditioned_patch_is_recorded_only_once_edited_or_settled_on() {
         let mut history = History::<TestPatches>::default();
-        let start = Patch::default();
+        let start = TestPatch::default();
         let now = Instant::now();
         observe(&mut history, &start, Source::User, now, 0);
         let first = with_cutoff(&start, 500.0);
@@ -835,7 +833,7 @@ mod tests {
     fn the_history_survives_a_restart() {
         let dir = tempfile::tempdir().unwrap();
         let start = Instant::now();
-        let base = Patch::default();
+        let base = TestPatch::default();
         let mut history = History::<TestPatches>::load(dir.path());
         observe(&mut history, &base, Source::User, start, 1);
         observe(
@@ -857,56 +855,7 @@ mod tests {
         assert_eq!(restored.patch.cutoff, 700.0);
     }
 
-    /// More values than a change can move and still be listed.
-    const LEVELS: usize = 30;
-
-    #[derive(Clone, Serialize, Deserialize)]
-    struct Patch {
-        name: String,
-        cutoff: f32,
-        resonance: f32,
-        levels: [f32; LEVELS],
-    }
-
-    impl Default for Patch {
-        fn default() -> Self {
-            Self {
-                name: String::new(),
-                cutoff: 2000.0,
-                resonance: 0.0,
-                levels: [0.0; LEVELS],
-            }
-        }
-    }
-
-    /// A patch that is its own file.
-    enum TestPatches {}
-
-    impl PatchFormat for TestPatches {
-        type Patch = Patch;
-        type File = Patch;
-
-        const EXTENSION: &'static str = "test";
-        const SCHEMA_VERSION: u8 = 1;
-
-        fn to_file(patch: &Patch) -> Patch {
-            patch.clone()
-        }
-
-        fn from_file(file: Patch) -> Option<Patch> {
-            Some(file)
-        }
-
-        fn title(patch: &Patch) -> &str {
-            &patch.name
-        }
-
-        fn value_name(path: &str) -> String {
-            path.to_owned()
-        }
-    }
-
-    fn with_cutoff(patch: &Patch, cutoff: f32) -> Patch {
+    fn with_cutoff(patch: &TestPatch, cutoff: f32) -> TestPatch {
         let mut next = patch.clone();
         next.cutoff = cutoff;
         next
@@ -914,7 +863,7 @@ mod tests {
 
     fn observe(
         history: &mut History<TestPatches>,
-        patch: &Patch,
+        patch: &TestPatch,
         source: Source,
         at: Instant,
         unix: u64,

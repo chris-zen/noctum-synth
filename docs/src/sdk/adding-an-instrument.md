@@ -117,7 +117,7 @@ synth-desktop-core/src/          shared; names no instrument
 ├── audio.rs, midi.rs            devices, streams, ports, MIDI clock
 ├── analysis/, viewport.rs       oscilloscope, spectrum, VU meter, windows
 ├── config.rs                    config root, desktop settings, MIDI settings type
-├── library/, patches/           patch files in folders, history of the live patch
+├── library/, patches/           patch files in folders, loaded patch, autosave, history
 ├── widgets.rs, layout.rs        knobs and toggles, module frames
 ├── icons.rs, theme.rs           icon buttons, colours by role
 └── mcp/                         MCP transport, note names, analysis types

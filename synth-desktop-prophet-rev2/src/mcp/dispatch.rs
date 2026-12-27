@@ -298,7 +298,7 @@ fn list_patches(
         "factory_patches": matching.len() - user,
         "truncated": matching.len() > PATCH_LIST_LIMIT,
         "names": matching.into_iter().take(PATCH_LIST_LIMIT).collect::<Vec<_>>(),
-        "loaded": ctx.patch_mgr.loaded_name,
+        "loaded": ctx.patch_mgr.loaded_name(),
     }))
 }
 
@@ -358,7 +358,7 @@ fn save_patch(
 ) -> Result<Value, String> {
     let name = match name {
         Some(name) => name.to_owned(),
-        None => ctx.patch_mgr.loaded_name.clone(),
+        None => ctx.patch_mgr.loaded_name().to_owned(),
     };
     if name.trim().is_empty() {
         return Err("The current patch has no name yet; pass a name to save it".into());
@@ -606,7 +606,7 @@ fn write_named_patch(ctx: &mut McpContext<'_>, target: &SaveTarget) -> Result<()
     ctx.patch.layer_a.name = target.display_name.clone();
     let written = ctx
         .patch_mgr
-        .save_program(&target.path, ctx.patch)
+        .save(&target.path, ctx.patch)
         .map_err(|error| format!("Could not save \"{}\": {error}", target.path))?;
     ctx.created_patches.insert(written.to_string());
     if !existed {
@@ -869,7 +869,7 @@ fn patch_summary(ctx: &McpContext<'_>) -> Value {
     let patch = &*ctx.patch;
     json!({
         "name": current_name(ctx),
-        "modified": ctx.patch_mgr.is_program_modified(patch),
+        "modified": ctx.patch_mgr.is_modified(patch),
         "layer_mode": layer_mode_label(patch.mode),
         "split_point": {
             "note": patch.split_point,
@@ -895,7 +895,7 @@ fn tempo_json(layer: &LayerPatch) -> Value {
 }
 
 fn current_name(ctx: &McpContext<'_>) -> String {
-    let loaded = ctx.patch_mgr.loaded_name.trim();
+    let loaded = ctx.patch_mgr.loaded_name().trim();
     if loaded.is_empty() {
         ctx.patch.layer_a.name.as_str().to_owned()
     } else {
@@ -993,7 +993,7 @@ mod tests {
             dispatch::{McpContext, display_name, handle},
             sequence::{NoteInput, PolyStepInput, SequenceEdit, build_poly},
         },
-        patch_store::{PatchManager, factory_patch_path},
+        patch_store::{PatchManager, factory_patch_path, open_at},
         render_threads::RenderThreads,
         ui::params::ParamsState,
     };
@@ -1209,7 +1209,7 @@ mod tests {
         // The live program keeps its sequence, arpeggiator and loaded name.
         assert!(fixture.patch.layer_a.arp.enabled);
         assert!(fixture.patch.patterns.layer_a.has_rows());
-        assert_eq!(fixture.patch_mgr.loaded_name, "");
+        assert_eq!(fixture.patch_mgr.loaded_name(), "");
         // The preset on disk has none of them.
         let stored = fixture.patch_mgr.load_patch("U10-Tone").unwrap();
         assert!(!stored.layer_a.arp.enabled);
@@ -1330,13 +1330,13 @@ mod tests {
             overwrite: false,
         });
         assert!(dir.path().join("patches/My Bass/Deep one.json").exists());
-        assert_eq!(fixture.patch_mgr.loaded_name, "My Bass/Deep one");
+        assert_eq!(fixture.patch_mgr.loaded_name(), "My Bass/Deep one");
         // The loaded patch's own name means that patch, wherever it is.
         fixture.run(McpOp::SavePatch {
             name: Some("Deep one".into()),
             overwrite: false,
         });
-        assert_eq!(fixture.patch_mgr.loaded_name, "My Bass/Deep one");
+        assert_eq!(fixture.patch_mgr.loaded_name(), "My Bass/Deep one");
         assert!(!dir.path().join("patches/Deep one.json").exists());
         // What cannot be a file name is refused, not rewritten.
         let refused = fixture.try_run(McpOp::SavePatch {
@@ -1402,7 +1402,7 @@ mod tests {
             name: Some("my sounds/Soft pad".into()),
             overwrite: false,
         });
-        assert_eq!(fixture.patch_mgr.loaded_name, "My sounds/Soft pad");
+        assert_eq!(fixture.patch_mgr.loaded_name(), "My sounds/Soft pad");
         let made = fixture.run(McpOp::CreateFolder {
             path: "My sounds/More pads".into(),
         });
@@ -1429,12 +1429,12 @@ mod tests {
             from: "Idea".into(),
             to: "Ideas/".into(),
         });
-        assert_eq!(fixture.patch_mgr.loaded_name, "Ideas/Idea");
+        assert_eq!(fixture.patch_mgr.loaded_name(), "Ideas/Idea");
         fixture.run(McpOp::MovePatch {
             from: "Ideas/".into(),
             to: "Kept".into(),
         });
-        assert_eq!(fixture.patch_mgr.loaded_name, "Kept/Idea");
+        assert_eq!(fixture.patch_mgr.loaded_name(), "Kept/Idea");
         assert_eq!(fixture.changes.len(), 2);
         // It can still be saved again without asking.
         fixture.run(McpOp::SavePatch {
@@ -1481,7 +1481,7 @@ mod tests {
             name: "Idea".into(),
         });
         assert!(!dir.path().join("patches/Ideas/Idea.json").exists());
-        assert_eq!(fixture.patch_mgr.loaded_name, "");
+        assert_eq!(fixture.patch_mgr.loaded_name(), "");
         assert_eq!(fixture.patch_mgr.snapshot().trash().len(), 1);
     }
 
@@ -1542,7 +1542,7 @@ mod tests {
             Self {
                 patch: Program::default(),
                 edit_layer: LayerId::A,
-                patch_mgr: PatchManager::at(dir),
+                patch_mgr: open_at(dir),
                 audio,
                 control: bridge.control,
                 params_state: ParamsState::default(),
