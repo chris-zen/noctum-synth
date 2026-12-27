@@ -22,6 +22,7 @@ Usage, views and threading are in the book:
 | [`src/ui/`](src/ui) | Panels, Settings page, sequencer view, Rev2 analysis views |
 | [`src/mcp/`](src/mcp) | MCP tools, rendering and sound-design guides |
 | [`src/patch_format.rs`](src/patch_format.rs) | What a Rev2 patch is to the desktop host: its file, its title, its history labels |
+| [`src/patch_player.rs`](src/patch_player.rs) | How the engine, MIDI output and layer on screen take a patch of the desktop host's deck, and a Program Change for one layer |
 | [`src/patch_store.rs`](src/patch_store.rs) | Opens the desktop host's patch store; factory banks and the library names of received programs |
 | [`src/library_migration.rs`](src/library_migration.rs) | One-time move of a flat patch folder into folders |
 | [`src/config.rs`](src/config.rs) | The Rev2 settings file |

@@ -1,97 +1,25 @@
-//! The list of earlier states of the program, below the patch bar.
+//! The list of earlier states of the patch, below the patch bar.
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use eframe::egui;
 
-use synth_core::sequencer::BankEdit;
-use synth_desktop_core::patches::history::{Entry, Restored, Source};
-use synth_prophet::rev2::{LayerId, PatchFile, Program};
-
-use crate::{
-    engine::{MAX_PATTERN_EDITS, SynthEngineControl},
-    patch_format::History,
-    patch_store::PatchManager,
+use crate::patches::{
+    PatchFormat,
+    history::{Entry, History, Source},
 };
 
 const AGE_WIDTH: f32 = 64.0;
 const SOURCE_WIDTH: f32 = 120.0;
-
-/// Loads a state from the history into the live synth, with the preset name it had.
-fn load_program(
-    patch: &mut Program,
-    patch_mgr: &mut PatchManager,
-    edit_layer: LayerId,
-    engine: &SynthEngineControl,
-    muted: bool,
-    restored: Restored<Program>,
-) {
-    let previous = std::mem::replace(patch, restored.patch);
-    patch_mgr.restore_loaded_name(&restored.loaded_name, patch);
-    match pattern_edits(&previous, patch) {
-        Some(edits) => {
-            for (layer, edit) in edits {
-                engine.edit_pattern(layer, edit);
-            }
-        }
-        None => engine.reload_program_preserving_edit(patch, edit_layer, muted),
-    }
-}
-
-/// The edits that lead from one program to another when only their patterns
-/// differ, and not by much. A running sequence plays on through them, while a
-/// program that is loaded starts it again.
-fn pattern_edits(from: &Program, to: &Program) -> Option<Vec<(LayerId, BankEdit)>> {
-    let mut edits = Vec::new();
-    let mut with_patterns = from.clone();
-    for layer in [LayerId::A, LayerId::B] {
-        let target = to.patterns.layer(layer);
-        from.patterns
-            .layer(layer)
-            .edits_to(target, |edit| edits.push((layer, edit)));
-        with_patterns.patterns.layer_mut(layer).clone_from(target);
-    }
-    let json = |patch: &Program| serde_json::to_string(&PatchFile::from(patch)).ok();
-    let only_patterns = json(&with_patterns)? == json(to)?;
-    (only_patterns && edits.len() <= MAX_PATTERN_EDITS).then_some(edits)
-}
-
-/// Undo and redo, from the keyboard or the panel.
-pub(crate) fn step(
-    history: &mut History,
-    forward: bool,
-    patch: &mut Program,
-    patch_mgr: &mut PatchManager,
-    edit_layer: LayerId,
-    engine: &SynthEngineControl,
-    muted: bool,
-) {
-    // What was changed since the last look belongs in the history first, and
-    // so does a patch stepped to and not yet stopped on.
-    history.settle();
-    history.observe(patch, patch_mgr.loaded_name(), Source::User);
-    let program = if forward {
-        history.redo()
-    } else {
-        history.undo()
-    };
-    if let Some(program) = program {
-        load_program(patch, patch_mgr, edit_layer, engine, muted, program);
-    }
-}
-
 /// Rows the list shows before it scrolls.
 const VISIBLE_ROWS: f32 = 4.0;
 
-pub(crate) fn history_panel(
+/// Draws the list, where entries are also kept and named. Returns the id of the
+/// entry to go back to, if one was clicked.
+pub(crate) fn history_list<F: PatchFormat>(
     ui: &mut egui::Ui,
-    history: &mut History,
-    patch: &mut Program,
-    patch_mgr: &mut PatchManager,
-    edit_layer: LayerId,
-    engine: &SynthEngineControl,
-    muted: bool,
-) {
+    history: &mut History<F>,
+) -> Option<u64> {
     ui.separator();
     let current = history.current();
     let now = SystemTime::now()
@@ -186,13 +114,7 @@ pub(crate) fn history_panel(
     if let Some((id, text)) = name {
         history.set_name(id, &text);
     }
-    if let Some(id) = go_to {
-        history.settle();
-        history.observe(patch, patch_mgr.loaded_name(), Source::User);
-        if let Some(program) = history.go_to(id) {
-            load_program(patch, patch_mgr, edit_layer, engine, muted, program);
-        }
-    }
+    go_to
 }
 
 fn entry_text(entry: &Entry) -> String {
@@ -227,30 +149,7 @@ fn age(now: u64, at: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use synth_core::sequencer::{BankEdit, PatternEdit, RowSettings};
-    use synth_prophet::rev2::{LayerId, Program};
-
-    use crate::ui::params::history_panel::{age, pattern_edits};
-
-    #[test]
-    fn only_a_change_of_patterns_alone_becomes_edits() {
-        let before = Program::default();
-        let mut after = before.clone();
-        let insert = BankEdit::Pattern {
-            pattern: 0,
-            edit: PatternEdit::InsertRow {
-                row: 0,
-                settings: RowSettings::default(),
-            },
-        };
-        after.patterns.layer_b.apply(insert);
-        assert_eq!(
-            pattern_edits(&before, &after),
-            Some(vec![(LayerId::B, insert)])
-        );
-        after.layer_a.filter.cutoff = 300.0;
-        assert_eq!(pattern_edits(&before, &after), None);
-    }
+    use crate::patches::history_list::age;
 
     #[test]
     fn ages_read_in_the_nearest_unit() {

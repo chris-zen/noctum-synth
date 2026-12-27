@@ -8,12 +8,11 @@ use synth_desktop_core::{
         module_panel_with_header, module_panel_with_width,
     },
 };
-use synth_prophet::rev2::{LayerId, LayerPatch, LayerPlaybackStatus, ParamId, Program, VoiceParam};
+use synth_prophet::rev2::{LayerId, LayerPatch, LayerPlaybackStatus, ParamId, VoiceParam};
 
 use crate::{
     engine::{SequencerPlaybackStatus, SynthEngineControl},
-    patch_format::History,
-    patch_store::PatchManager,
+    patch_player::{PatchDeck, Rev2Player},
     ui::{
         params::{
             amplifier::amplifier_module,
@@ -26,7 +25,6 @@ use crate::{
             modulation::modulation_matrix_panel,
             monitor::Monitor,
             oscillators::{oscillators_module, source_engine_combo},
-            patch_browser::{LivePatch, PatchBrowser},
             patches::{command_row, patch_control_bar},
             state::ParamsState,
         },
@@ -45,36 +43,30 @@ const ARP_EFFECTS_MISC_MIN_WIDTH: f32 = 2.0 * ARP_PANEL_WIDTH + MISC_PANEL_WIDTH
 pub fn show(
     ui: &mut egui::Ui,
     state: &mut ParamsState,
-    patch: &mut Program,
+    deck: &mut PatchDeck,
     edit_layer: &mut LayerId,
     playback_status: LayerPlaybackStatus,
     sequencer_playback: [SequencerPlaybackStatus; 2],
     pattern_view: &mut PatternView,
     engine: &SynthEngineControl,
     analysis_open: &mut bool,
-    patch_mgr: &mut PatchManager,
     filter_type: &mut FilterType,
     midi_output_port: Option<&str>,
     monitor: &mut Monitor,
     keyboard: &mut ComputerKeyboard,
-    history: &mut History,
-    history_open: &mut bool,
-    browser: &mut PatchBrowser,
 ) {
     command_row(ui, engine, analysis_open, state, monitor, keyboard);
 
     ui.add_space(6.0);
 
-    let mut live = LivePatch {
-        patch: &mut *patch,
-        edit_layer: &mut *edit_layer,
-        patch_mgr,
+    let mut player = Rev2Player {
         engine,
-        history,
+        edit_layer: &mut *edit_layer,
         muted: monitor.synth_muted(),
     };
-    patch_control_bar(ui, &mut live, browser, midi_output_port, history_open);
-    browser.show_dialogs(ui.ctx(), &mut live);
+    patch_control_bar(ui, deck, &mut player, midi_output_port);
+    deck.show_dialogs(ui.ctx());
+    let patch = &mut deck.patch;
 
     ui.add_space(8.0);
 

@@ -3,7 +3,7 @@ use eframe::egui;
 use synth_desktop_core::{
     computer_keyboard::ComputerKeyboard,
     library::LibraryPath,
-    patches::{PatchFormat, history::Source},
+    patches::PatchFormat,
     widgets::master::{MASTER_KNOB_SIZE, MASTER_KNOB_STROKE},
 };
 use synth_prophet::rev2::{LayerId, Program};
@@ -11,12 +11,11 @@ use synth_prophet::rev2::{LayerId, Program};
 use crate::{
     engine::SynthEngineControl,
     patch_format::Rev2Patches,
+    patch_player::{PatchDeck, Rev2Player},
     ui::{
         params::{
-            history_panel::history_panel,
             keyboard::keyboard_selector,
             monitor::{Monitor, monitor_selector},
-            patch_browser::{LivePatch, PatchBrowser},
             state::ParamsState,
         },
         widgets::master_volume,
@@ -93,17 +92,16 @@ pub(crate) fn command_row(
 
 pub(crate) fn patch_control_bar(
     ui: &mut egui::Ui,
-    live: &mut LivePatch<'_>,
-    browser: &mut PatchBrowser,
+    deck: &mut PatchDeck,
+    player: &mut Rev2Player<'_>,
     midi_output_port: Option<&str>,
-    history_open: &mut bool,
 ) {
     let available_width = ui.available_width();
-    let was_browsing = browser.is_open();
-    browser.apply_shortcut(live);
+    let was_browsing = deck.is_browsing();
+    deck.apply_browser_shortcut(player);
     // The browser reaches down to the frame's border.
     let mut margin = egui::Margin::symmetric(FRAME_MARGIN_X, FRAME_MARGIN_Y);
-    if browser.is_open() {
+    if deck.is_browsing() {
         margin.bottom = 0;
     }
     egui::Frame::group(ui.style())
@@ -123,92 +121,84 @@ pub(crate) fn patch_control_bar(
                 );
                 ui.separator();
 
-                let has_patches = !live.patch_mgr.snapshot().patches().is_empty();
+                let has_patches = !deck.store.snapshot().patches().is_empty();
                 let previous = ui.add_enabled(has_patches, button("◀"));
                 if previous.on_hover_text("Previous patch").clicked() {
-                    browser.step(live, -1);
+                    deck.step(player, -1);
                 }
-                if patch_name(ui, live, row_height).clicked() {
-                    browser.toggle(live);
+                if patch_name(ui, deck, row_height).clicked() {
+                    deck.toggle_browser(player);
                 }
                 let next = ui.add_enabled(has_patches, button("▶"));
                 if next.on_hover_text("Next patch").clicked() {
-                    browser.step(live, 1);
+                    deck.step(player, 1);
                 }
                 ui.separator();
 
-                save_buttons(ui, live, browser, row_height);
+                save_buttons(ui, deck, row_height);
                 if ui
                     .add(button("Init"))
                     .on_hover_text("Start from the init sound")
                     .clicked()
                 {
-                    live.history
-                        .observe(live.patch, live.patch_mgr.loaded_name(), Source::User);
-                    *live.patch = Program::default();
-                    *live.edit_layer = LayerId::A;
-                    live.engine
-                        .load_program_respecting_mute(live.patch, live.muted);
-                    live.patch_mgr.set_loaded_patch("", live.patch);
+                    deck.record();
+                    deck.patch = Program::default();
+                    *player.edit_layer = LayerId::A;
+                    player
+                        .engine
+                        .load_program_respecting_mute(&deck.patch, player.muted);
+                    deck.store.set_loaded_patch("", &deck.patch);
                 }
                 ui.separator();
 
-                send_button(ui, live, midi_output_port, row_height);
+                send_button(ui, player.engine, &deck.patch, midi_output_port, row_height);
                 let history_button = ui
-                    .add(egui::Button::new("History").selected(*history_open))
+                    .add(egui::Button::new("History").selected(deck.history_open))
                     .on_hover_text("Earlier states of the program, yours and the AI's");
                 if history_button.clicked() {
-                    *history_open = !*history_open;
-                    if *history_open {
-                        browser.keep(live.history);
+                    deck.history_open = !deck.history_open;
+                    if deck.history_open {
+                        deck.keep_browsed();
                     }
                 }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let open = browser.is_open();
+                    let open = deck.is_browsing();
                     let icon = if open { "⏶" } else { "⏷" };
                     if ui
                         .add(button(icon).selected(open))
                         .on_hover_text("Browse patches. Enter keeps the pick, Esc goes back")
                         .clicked()
                     {
-                        browser.toggle(live);
+                        deck.toggle_browser(player);
                     }
                 });
             });
-            if let Some(error) = &live.patch_mgr.load_error {
+            if let Some(error) = &deck.store.load_error {
                 ui.colored_label(ui.visuals().error_fg_color, error);
             }
             // The history and the browser share the room; the last asked for wins.
-            if browser.is_open() && !was_browsing {
-                *history_open = false;
+            if deck.is_browsing() && !was_browsing {
+                deck.history_open = false;
             }
-            browser.show_panel(ui, live, f32::from(FRAME_MARGIN_X));
-            if *history_open {
-                history_panel(
-                    ui,
-                    live.history,
-                    live.patch,
-                    live.patch_mgr,
-                    *live.edit_layer,
-                    live.engine,
-                    live.muted,
-                );
+            deck.show_browser(ui, player, f32::from(FRAME_MARGIN_X));
+            if deck.history_open {
+                deck.show_history(ui, player);
             }
         });
 }
 
 /// The loaded patch and where it is; clicking it opens the browser.
-fn patch_name(ui: &mut egui::Ui, live: &LivePatch<'_>, row_height: f32) -> egui::Response {
-    let loaded = live.patch_mgr.loaded_path();
+fn patch_name(ui: &mut egui::Ui, deck: &PatchDeck, row_height: f32) -> egui::Response {
+    let loaded = deck.store.loaded_path();
     let mut text = match &loaded {
         Some(path) => bar_name(path),
-        None => match Rev2Patches::title(live.patch).trim() {
+        None => match Rev2Patches::title(&deck.patch).trim() {
             "" => UNSAVED_NAME.to_owned(),
             name => name.to_owned(),
         },
     };
-    if live.patch_mgr.is_modified(live.patch) {
+    if deck.store.is_modified(&deck.patch) {
         text.push_str(MODIFIED_SUFFIX);
     }
     let response = ui.add_sized(
@@ -233,13 +223,8 @@ fn bar_name(path: &LibraryPath) -> String {
     }
 }
 
-fn save_buttons(
-    ui: &mut egui::Ui,
-    live: &mut LivePatch<'_>,
-    browser: &mut PatchBrowser,
-    row_height: f32,
-) {
-    let in_place = live.patch_mgr.save_in_place();
+fn save_buttons(ui: &mut egui::Ui, deck: &mut PatchDeck, row_height: f32) {
+    let in_place = deck.store.save_in_place();
     let size = egui::vec2(0.0, row_height);
     let hover = match &in_place {
         Some(path) => format!("Save over {path}"),
@@ -252,36 +237,35 @@ fn save_buttons(
     {
         match in_place {
             Some(path) => {
-                if let Err(err) = live.patch_mgr.save(&path, live.patch) {
+                if let Err(err) = deck.store.save(&path, &deck.patch) {
                     eprintln!("Failed to save patch {path}: {err}");
                 }
             }
-            None => browser.open_save_as(live.patch, live.patch_mgr),
+            None => deck.open_save_as(),
         }
     }
     if ui
         .add(egui::Button::new("Save As…").min_size(size))
         .clicked()
     {
-        browser.open_save_as(live.patch, live.patch_mgr);
+        deck.open_save_as();
     }
 }
 
 fn send_button(
     ui: &mut egui::Ui,
-    live: &LivePatch<'_>,
+    engine: &SynthEngineControl,
+    patch: &Program,
     midi_output_port: Option<&str>,
     row_height: f32,
 ) {
-    let engine: &SynthEngineControl = live.engine;
     let send = ui.add_enabled(
         midi_output_port.is_some(),
         egui::Button::new("Send").min_size(egui::vec2(0.0, row_height)),
     );
     if send.clicked() {
-        let sent = engine.send_midi_program(live.patch)
-            || (engine.set_midi_output_port(midi_output_port)
-                && engine.send_midi_program(live.patch));
+        let sent = engine.send_midi_program(patch)
+            || (engine.set_midi_output_port(midi_output_port) && engine.send_midi_program(patch));
         if !sent {
             eprintln!("Failed to send Rev2 Program Edit Buffer");
         }

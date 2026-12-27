@@ -28,8 +28,12 @@ use synth_core::{
     },
 };
 use synth_desktop_core::{
-    audio::AppliedAudioConfig, computer_keyboard::ComputerKeyboard, config::DesktopSettings,
-    library::LibraryPath, midi::MidiInputEntry, patches::history::Source,
+    audio::AppliedAudioConfig,
+    computer_keyboard::ComputerKeyboard,
+    config::DesktopSettings,
+    library::{LibraryPath, ui::BrowserSettings},
+    midi::MidiInputEntry,
+    patches::history::Source,
 };
 use synth_prophet::rev2::{
     EffectType, GlideMode, LayerId, LayerMode, LayerPatch, LayerPlaybackStatus, ModDestination,
@@ -44,11 +48,12 @@ use crate::{
     mcp::McpServerManager,
     midi::MidiInputManager,
     patch_format::History,
-    patch_store::{self, PatchManager},
+    patch_player::PatchDeck,
+    patch_store,
     render_threads::RenderThreads,
     ui::{
         app::{Tab, status_bar, tab_bar},
-        params::{self, Monitor, ParamsState, PatchBrowser},
+        params::{self, Monitor, ParamsState},
         pattern_view::PatternView,
         sequencer_view,
         settings_view::{self, AudioBaseline, Machine, Settings},
@@ -111,8 +116,8 @@ fn parameters_with_the_matrix_and_browser_open_match() {
                 .set_multi_mode(Some(MultiMode::new(MidiChannel::from_index(2))));
             page.state.source_engine = source_engine("analog-rev2");
             page.filter_type = FilterType::OtaLite;
-            page.patch.mode = LayerMode::Stack;
-            use_mod_routes(&mut page.patch.layer_a);
+            page.deck.patch.mode = LayerMode::Stack;
+            use_mod_routes(&mut page.deck.patch.layer_a);
             screen.settle(|ui| page.show(ui));
             // The last one is the matrix's; the patch bar has the same mark.
             screen.click("▶", |ui| page.show(ui));
@@ -475,37 +480,34 @@ struct ParamsPage {
     /// Holds the patch library. Only the patch names are drawn, never its path.
     library: TempDir,
     state: ParamsState,
-    patch: Program,
+    deck: PatchDeck,
     edit_layer: LayerId,
     playback: LayerPlaybackStatus,
     sequencer: [SequencerPlaybackStatus; 2],
     pattern_view: PatternView,
     analysis_open: bool,
-    patch_mgr: PatchManager,
     filter_type: FilterType,
     output_port: Option<&'static str>,
     monitor: Monitor,
     keyboard: ComputerKeyboard,
-    history: History,
-    history_open: bool,
-    browser: PatchBrowser,
 }
 
 impl ParamsPage {
     fn new() -> Self {
         let library = tempfile::tempdir().unwrap();
-        let mut patch_mgr = patch_store::open_at(library.path());
+        let mut store = patch_store::open_at(library.path());
         let patch = Program::default();
         for name in ["Bass/Deep", "Pads/Slow", "Lead"] {
             let path = LibraryPath::parse(name).unwrap();
-            patch_mgr.save(&path, &patch).unwrap();
+            store.save(&path, &patch).unwrap();
         }
-        patch_mgr.set_loaded_patch("", &patch);
+        store.set_loaded_patch("", &patch);
+        let deck = PatchDeck::new(store, History::default(), BrowserSettings::default(), patch);
         Self {
             engine: Engine::new(),
             library,
             state: ParamsState::default(),
-            patch,
+            deck,
             edit_layer: LayerId::A,
             playback: LayerPlaybackStatus {
                 mode: LayerMode::Normal,
@@ -516,20 +518,16 @@ impl ParamsPage {
             sequencer: Default::default(),
             pattern_view: PatternView::default(),
             analysis_open: false,
-            patch_mgr,
             filter_type: FilterType::OtaCascade,
             output_port: None,
             monitor: Monitor::default(),
             keyboard: ComputerKeyboard::new(false),
-            history: History::default(),
-            history_open: false,
-            browser: PatchBrowser::default(),
         }
     }
 
     fn split_program(&mut self) {
-        self.patch.mode = LayerMode::Split;
-        self.patch.set_split_point(52);
+        self.deck.patch.mode = LayerMode::Split;
+        self.deck.patch.set_split_point(52);
         self.edit_layer = LayerId::B;
         self.playback = LayerPlaybackStatus {
             mode: LayerMode::Split,
@@ -537,7 +535,7 @@ impl ParamsPage {
             rendered_mask: 0b11,
             degraded: true,
         };
-        let layer = self.patch.layer_mut(LayerId::B);
+        let layer = self.deck.patch.layer_mut(LayerId::B);
         layer.osc1.keyboard_on = false;
         layer.osc2.keyboard_on = false;
         layer.glide_mode = GlideMode::FixedTime;
@@ -565,31 +563,28 @@ impl ParamsPage {
             recording: true,
         };
         // Changed since it was loaded, so the name is marked.
-        self.patch_mgr
+        self.deck
+            .store
             .set_loaded_patch("Bass/Deep", &Program::default());
-        self.history = fixed_history(&self.library, &self.patch);
-        self.history_open = true;
+        self.deck.history = fixed_history(&self.library, &self.deck.patch);
+        self.deck.history_open = true;
     }
 
     fn show(&mut self, ui: &mut egui::Ui) {
         params::show(
             ui,
             &mut self.state,
-            &mut self.patch,
+            &mut self.deck,
             &mut self.edit_layer,
             self.playback,
             self.sequencer,
             &mut self.pattern_view,
             &self.engine.bridge.control,
             &mut self.analysis_open,
-            &mut self.patch_mgr,
             &mut self.filter_type,
             self.output_port,
             &mut self.monitor,
             &mut self.keyboard,
-            &mut self.history,
-            &mut self.history_open,
-            &mut self.browser,
         );
     }
 }

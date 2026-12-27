@@ -1,8 +1,11 @@
 //! What any instrument does with its patches: the library and which of them is
-//! loaded ([`store`]), and the [`history`] of the live one. An instrument says
-//! what its patches are with [`PatchFormat`].
+//! loaded ([`store`]), the [`history`] of the live one, and the [`deck`] that
+//! holds the live patch with both. An instrument says what its patches are with
+//! [`PatchFormat`] and plays them as a [`PatchPlayer`].
 
+pub mod deck;
 pub mod history;
+mod history_list;
 pub mod store;
 #[cfg(test)]
 mod test_patches;
@@ -54,4 +57,37 @@ pub trait PatchFormat {
     /// How the history names a changed value, given its place in
     /// [`Self::File`] as a path such as `filter.cutoff` or `rows[2].on`.
     fn value_name(path: &str) -> String;
+}
+
+/// What an instrument does when the [`deck::PatchDeck`] replaces the live patch.
+///
+/// The deck takes it by reference for each call, so it can borrow the engine
+/// and the rest of the instrument for as long as that lasts.
+pub trait PatchPlayer<P> {
+    /// What of the instrument's own goes back with the patch when browsing is
+    /// reverted, such as which part of it was being edited.
+    type View;
+
+    fn view(&self) -> Self::View;
+
+    /// Plays a patch loaded from the library. The MIDI output is not told:
+    /// patches passed by while browsing would flood it, so [`Self::send`]
+    /// follows once one is rested on.
+    fn play(&mut self, patch: &P);
+
+    /// Sends the patch rested on to the MIDI output.
+    fn send(&mut self, patch: &P);
+
+    /// Plays `to` in place of `from`, after an undo, a redo or a pick from the
+    /// history. Having both, it can change no more than what differs.
+    fn restore(&mut self, from: &P, to: &P);
+
+    /// Plays the patch from before browsing again, with the view it had then.
+    fn revert(&mut self, patch: &P, view: Self::View);
+
+    /// Starts or ends the note that lets a patch be heard while browsing.
+    fn preview_note(&mut self, on: bool);
+
+    /// Whether the instrument is silenced, so that no preview note is played.
+    fn muted(&self) -> bool;
 }

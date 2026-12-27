@@ -586,6 +586,22 @@ mod tests {
     }
 
     #[test]
+    fn a_change_with_a_label_is_an_entry_of_its_own() {
+        let mut history = History::<TestPatches>::default();
+        let now = Instant::now();
+        let base = TestPatch::default();
+        observe(&mut history, &base, Source::User, now, 1);
+        for (cutoff, label) in [(1.0, Some("first")), (2.0, Some("second")), (3.0, None)] {
+            let patch = with_cutoff(&base, cutoff);
+            history.observe_at(&patch, "", Source::User, label, now, 1);
+        }
+        assert_eq!(history.entries().len(), 4);
+        assert_eq!(history.entries()[1].label, "first");
+        assert_eq!(history.entries()[2].label, "second");
+        assert_eq!(history.undo().unwrap().patch.cutoff, 2.0);
+    }
+
+    #[test]
     fn a_knob_brought_back_to_where_it_started_leaves_no_entry() {
         let mut history = History::<TestPatches>::default();
         let start = Instant::now();

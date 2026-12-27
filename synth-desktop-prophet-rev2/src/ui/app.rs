@@ -33,10 +33,11 @@ use crate::{
     },
     midi::{self, MidiInputManager},
     patch_format::History,
-    patch_store::{self, PatchManager},
+    patch_player::{self, PatchDeck, Rev2Player},
+    patch_store,
     ui::{
         analysis::{self, AnalysisState, config::AnalysisConfig},
-        params::{self, LivePatch, Monitor, ParamsState, PatchBrowser},
+        params::{self, Monitor, ParamsState},
         pattern_view::{self, PatternKey, PatternView},
         sequencer_view,
         settings_view::{self, AudioBaseline},
@@ -69,10 +70,10 @@ pub struct App {
     play_key: bool,
     /// Keys of the pattern editor, likewise.
     pattern_keys: Vec<PatternKey>,
-    pub patch: Program,
+    /// The live program with its library, history and browser.
+    pub deck: PatchDeck,
     pub edit_layer: LayerId,
     pub midi_inputs: MidiInputManager,
-    pub patch_mgr: PatchManager,
     filter_type: Arc<Mutex<FilterType>>,
     config: Config,
     /// Settings shared by every instrument app, saved in `desktop.json`.
@@ -90,10 +91,6 @@ pub struct App {
     mcp_created_patches: BTreeSet<String>,
     /// Working copies the AI edits and compares before applying one.
     mcp_buffers: Buffers,
-    /// What the program went through, for going back.
-    pub history: History,
-    pub history_open: bool,
-    patch_browser: PatchBrowser,
 }
 
 impl App {
@@ -161,22 +158,22 @@ impl App {
             analysis.real_time.sample_rate = applied.sample_rate as f32;
         }
 
-        let mut patch_mgr = patch_store::open();
+        let deck = PatchDeck::new(
+            patch_store::open(),
+            History::load(&crate::config::app_dir().unwrap_or_default()),
+            config.browser.clone(),
+            Program::default(),
+        );
         let mut params_state = ParamsState::default();
         let (source_engine, blep_method, measured_bank) = restore_oscillator_selection(&config);
         params_state.source_engine = source_engine;
         params_state.blep_method = blep_method;
         params_state.measured_bank = measured_bank;
-        let mut patch = Program::default();
-        if let Some((restored, loaded_name, baseline)) = patch_mgr.load_autosave() {
-            patch_mgr.restore_autosave_metadata(&loaded_name, baseline);
-            patch = restored;
-        }
         let monitor = config.monitor;
         let keyboard = ComputerKeyboard::new(config.computer_keyboard);
         engine
             .control
-            .load_program_respecting_mute(&patch, monitor.synth_muted());
+            .load_program_respecting_mute(&deck.patch, monitor.synth_muted());
         engine
             .control
             .set_reverb_algorithm(config.settings.reverb_algorithm);
@@ -188,8 +185,6 @@ impl App {
         if config.settings.mcp.enabled {
             mcp.apply(&config.settings.mcp, &cc.egui_ctx);
         }
-
-        let patch_browser = PatchBrowser::new(config.browser.clone());
 
         Self {
             engine,
@@ -208,9 +203,8 @@ impl App {
             pattern_view: PatternView::default(),
             play_key: false,
             pattern_keys: Vec::new(),
-            patch,
+            deck,
             edit_layer: LayerId::A,
-            patch_mgr,
             filter_type,
             midi_inputs,
             config,
@@ -225,9 +219,6 @@ impl App {
             mcp,
             mcp_created_patches: BTreeSet::new(),
             mcp_buffers: Buffers::default(),
-            history: History::load(&crate::config::app_dir().unwrap_or_default()),
-            history_open: false,
-            patch_browser,
         }
     }
 
@@ -241,9 +232,9 @@ impl App {
         let mut filter_type = self.filter_type.lock();
         let mut library_changes = Vec::new();
         let mut ctx = McpContext {
-            patch: &mut self.patch,
+            patch: &mut self.deck.patch,
             edit_layer: &mut self.edit_layer,
-            patch_mgr: &mut self.patch_mgr,
+            patch_mgr: &mut self.deck.store,
             engine: &self.engine.control,
             params_state: &mut self.params_state,
             filter_type: &mut filter_type,
@@ -262,14 +253,14 @@ impl App {
             let tool = op.tool();
             let label = op.label().map(str::to_owned);
             let _ = reply.send(dispatch::handle(&mut ctx, op));
-            self.history.observe_labelled(
+            self.deck.history.observe_labelled(
                 ctx.patch,
                 ctx.patch_mgr.loaded_name(),
                 Source::Ai(tool.to_owned()),
                 label.as_deref(),
             );
         }
-        self.patch_browser.library_changed(&library_changes);
+        self.deck.library_changed(&library_changes);
     }
 
     fn sync_applied_audio(&mut self) {
@@ -287,7 +278,7 @@ impl App {
                 AudioBaseline::from_settings(&self.desktop, &self.config.settings);
             self.engine.control.all_notes_off();
             self.engine.control.reload_program_preserving_edit(
-                &self.patch,
+                &self.deck.patch,
                 self.edit_layer,
                 self.monitor.synth_muted(),
             );
@@ -341,37 +332,34 @@ impl App {
         self.config.filter_type = *self.filter_type.lock();
         self.config.monitor = self.monitor;
         self.config.computer_keyboard = self.keyboard.enabled;
-        self.config.browser = self.patch_browser.settings().clone();
+        self.config.browser = self.deck.browser_settings().clone();
         self.config.settings.source_engine_id = self.params_state.source_engine.id().to_owned();
         self.config.settings.measured_bank_id = self.params_state.measured_bank.id().to_owned();
         self.config.settings.blep_method_id = Some(self.params_state.blep_method.id().to_owned());
         self.config.save();
         self.desktop.save();
-        self.patch_mgr.save_autosave(&self.patch);
-        self.history.save();
+        self.deck.persist();
     }
 
     fn apply_midi_ui_update(&mut self, update: MidiUiUpdate) {
         match update {
             MidiUiUpdate::Program(program) => {
-                self.patch = *program;
+                self.deck.patch = *program;
                 self.edit_layer = LayerId::A;
             }
-            MidiUiUpdate::ProgramChange(loaded) => self.patch_browser.show_midi_program(
-                &mut LivePatch {
-                    patch: &mut self.patch,
-                    edit_layer: &mut self.edit_layer,
-                    patch_mgr: &mut self.patch_mgr,
+            MidiUiUpdate::ProgramChange(loaded) => patch_player::show_midi_program(
+                &mut self.deck,
+                &mut Rev2Player {
                     engine: &self.engine.control,
-                    history: &mut self.history,
+                    edit_layer: &mut self.edit_layer,
                     muted: self.monitor.synth_muted(),
                 },
                 *loaded,
             ),
-            MidiUiUpdate::ProgramChangeFailed(error) => self.patch_mgr.load_error = Some(error),
+            MidiUiUpdate::ProgramChangeFailed(error) => self.deck.store.load_error = Some(error),
             MidiUiUpdate::EditLayer(layer) => self.select_edit_layer(layer),
-            MidiUiUpdate::LayerMode(mode) => self.patch.mode = mode,
-            MidiUiUpdate::SplitPoint(split_point) => self.patch.set_split_point(split_point),
+            MidiUiUpdate::LayerMode(mode) => self.deck.patch.mode = mode,
+            MidiUiUpdate::SplitPoint(split_point) => self.deck.patch.set_split_point(split_point),
             MidiUiUpdate::MasterVolume(volume) => {
                 if !self.monitor.synth_muted() {
                     self.params_state.master_volume = volume.clamp(0.0, 1.0);
@@ -385,7 +373,7 @@ impl App {
                 let Some(layer) = LayerId::from_target(target, self.edit_layer) else {
                     return;
                 };
-                self.patch.layer_mut(layer).set_param(param, value);
+                self.deck.patch.layer_mut(layer).set_param(param, value);
             }
             MidiUiUpdate::Modulation {
                 target,
@@ -395,12 +383,13 @@ impl App {
                 let Some(layer) = LayerId::from_target(target, self.edit_layer) else {
                     return;
                 };
-                self.patch
+                self.deck
+                    .patch
                     .layer_mut(layer)
                     .set_modulation_param(route, parameter);
             }
             MidiUiUpdate::Patterns { layer, edits } => {
-                let bank = self.patch.patterns.layer_mut(layer);
+                let bank = self.deck.patch.patterns.layer_mut(layer);
                 for edit in edits {
                     bank.apply(edit);
                 }
@@ -419,10 +408,9 @@ impl App {
 impl eframe::App for App {
     fn on_exit(&mut self) {
         // Quitting on a patch is stopping on it.
-        self.patch_browser.keep(&mut self.history);
-        self.history.settle();
-        self.history
-            .observe(&self.patch, self.patch_mgr.loaded_name(), Source::User);
+        self.deck.keep_browsed();
+        self.deck.history.settle();
+        self.deck.record();
         self.engine.control.midi_output().release_notes();
         self.persist();
     }
@@ -432,8 +420,7 @@ impl eframe::App for App {
         let typing = main_window && self.text_field_focused;
         // The patch browser is on the Parameters tab, and takes the arrows first.
         if main_window && self.active_tab == Tab::Parameters {
-            self.patch_browser
-                .take_keys(ctx, input, self.text_field_focused);
+            self.deck.take_keys(ctx, input, self.text_field_focused);
         }
         if main_window && !typing {
             let on_sequencer = self.active_tab == Tab::Sequencer;
@@ -441,7 +428,7 @@ impl eframe::App for App {
                 self.pattern_keys = pattern_view::take_keys(input);
             }
             // Elsewhere only if there is something to play.
-            if on_sequencer || self.patch.patterns.layer(self.edit_layer).has_rows() {
+            if on_sequencer || self.deck.patch.patterns.layer(self.edit_layer).has_rows() {
                 self.play_key = sequencer_view::take_play_key(input);
             }
         }
@@ -467,7 +454,7 @@ impl eframe::App for App {
         }
         for key in self.engine.view.take_recorded_keys() {
             self.pattern_view
-                .record_key(key, &mut self.patch, &self.engine.control);
+                .record_key(key, &mut self.deck.patch, &self.engine.control);
         }
         self.main_viewport.drive(ctx);
 
@@ -479,12 +466,8 @@ impl eframe::App for App {
             self.apply_midi_ui_update(update);
         }
         if !self.pattern_view.is_drawing(ctx) {
-            self.history.observe_labelled(
-                &self.patch,
-                self.patch_mgr.loaded_name(),
-                Source::User,
-                self.pattern_view.take_change().as_deref(),
-            );
+            self.deck
+                .record_labelled(self.pattern_view.take_change().as_deref());
         }
         self.handle_mcp_requests();
 
@@ -504,7 +487,7 @@ impl eframe::App for App {
             };
             let (bank, number, source) = (program.bank(), program.program(), program.source());
             let patch = program.into_stored().into_program();
-            match self.patch_mgr.import(&path, &patch) {
+            match self.deck.store.import(&path, &patch) {
                 Ok(written) => {
                     saved_any = true;
                     eprintln!("Imported {source:?} program to {written}");
@@ -515,17 +498,14 @@ impl eframe::App for App {
             }
         }
         if saved_any {
-            self.patch_mgr.refresh();
+            self.deck.store.refresh();
         }
 
-        self.patch_browser.tick(
+        self.deck.tick(
             ctx,
-            &mut LivePatch {
-                patch: &mut self.patch,
-                edit_layer: &mut self.edit_layer,
-                patch_mgr: &mut self.patch_mgr,
+            &mut Rev2Player {
                 engine: &self.engine.control,
-                history: &mut self.history,
+                edit_layer: &mut self.edit_layer,
                 muted: self.monitor.synth_muted(),
             },
         );
@@ -572,22 +552,23 @@ impl eframe::App for App {
             let undo = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Z);
             let forward = ui.input_mut(|input| input.consume_shortcut(&redo));
             if forward || ui.input_mut(|input| input.consume_shortcut(&undo)) {
-                params::history_step(
-                    &mut self.history,
-                    forward,
-                    &mut self.patch,
-                    &mut self.patch_mgr,
-                    self.edit_layer,
-                    &self.engine.control,
-                    self.monitor.synth_muted(),
-                );
+                let mut player = Rev2Player {
+                    engine: &self.engine.control,
+                    edit_layer: &mut self.edit_layer,
+                    muted: self.monitor.synth_muted(),
+                };
+                if forward {
+                    self.deck.redo(&mut player);
+                } else {
+                    self.deck.undo(&mut player);
+                }
             }
         }
         for key in std::mem::take(&mut self.pattern_keys) {
             let playback = self.engine.view.sequencer_playback_status(self.edit_layer);
             let copied = self.pattern_view.handle_key(
                 key,
-                &mut self.patch,
+                &mut self.deck.patch,
                 self.edit_layer,
                 &self.engine.control,
                 playback,
@@ -599,7 +580,7 @@ impl eframe::App for App {
         if std::mem::take(&mut self.play_key) {
             let playback = self.engine.view.sequencer_playback_status(self.edit_layer);
             sequencer_view::play_or_stop(
-                &self.patch,
+                &self.deck.patch,
                 self.edit_layer,
                 &self.engine.control,
                 playback,
@@ -625,21 +606,17 @@ impl eframe::App for App {
                 params::show(
                     ui,
                     &mut self.params_state,
-                    &mut self.patch,
+                    &mut self.deck,
                     &mut self.edit_layer,
                     playback_status,
                     sequencer_playback,
                     &mut self.pattern_view,
                     &self.engine.control,
                     &mut self.analysis_viewport.open,
-                    &mut self.patch_mgr,
                     &mut filter_type,
                     self.config.settings.midi.output_port.as_deref(),
                     &mut self.monitor,
                     &mut self.keyboard,
-                    &mut self.history,
-                    &mut self.history_open,
-                    &mut self.patch_browser,
                 );
             }
             Tab::Sequencer => {
@@ -651,7 +628,7 @@ impl eframe::App for App {
                 sequencer_view::show(
                     ui,
                     &mut self.pattern_view,
-                    &mut self.patch,
+                    &mut self.deck.patch,
                     &mut self.edit_layer,
                     &self.engine.control,
                     layer_playback,

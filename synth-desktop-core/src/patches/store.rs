@@ -82,11 +82,11 @@ impl<F: PatchFormat> PatchStore<F> {
 
     /// Which patch is loaded, to come back to with
     /// [`Self::restore_loaded_state`].
-    pub fn loaded_state(&self) -> LoadedPatch<F::Patch> {
+    pub(crate) fn loaded_state(&self) -> LoadedPatch<F::Patch> {
         self.loaded.clone()
     }
 
-    pub fn restore_loaded_state(&mut self, loaded: LoadedPatch<F::Patch>) {
+    pub(crate) fn restore_loaded_state(&mut self, loaded: LoadedPatch<F::Patch>) {
         self.loaded = loaded;
     }
 
@@ -102,7 +102,7 @@ impl<F: PatchFormat> PatchStore<F> {
 
     /// Puts back the name that went with a patch from the history. The
     /// baseline is what the file holds now, so the modified mark stays true.
-    pub fn restore_loaded_name(&mut self, name: &str, patch: &F::Patch) {
+    pub(crate) fn restore_loaded_name(&mut self, name: &str, patch: &F::Patch) {
         let found = self.snapshot.resolve(name).ok().map(LibraryPath::to_string);
         match found.and_then(|path| Some((self.load_patch(&path).ok()?, path))) {
             Some((stored, path)) => {
@@ -297,13 +297,13 @@ impl<F: PatchFormat> PatchStore<F> {
         self.loaded.follow(change);
     }
 
-    pub fn set_browse_list(&mut self, list: Vec<LibraryPath>) {
+    pub(crate) fn set_browse_list(&mut self, list: Vec<LibraryPath>) {
         self.browse_list = list;
     }
 
     /// The patch `delta` steps from the loaded one in the list it was picked
     /// from, else in its folder, or in the whole library when none is loaded.
-    pub fn adjacent_patch_name(&self, delta: isize) -> Option<String> {
+    pub(crate) fn adjacent_patch_name(&self, delta: isize) -> Option<String> {
         let loaded = self.loaded_path();
         let listed = loaded
             .as_ref()
@@ -334,19 +334,19 @@ impl<F: PatchFormat> PatchStore<F> {
 
 /// Which patch of the library is loaded, and what it was then.
 #[derive(Clone)]
-pub struct LoadedPatch<P> {
+pub(crate) struct LoadedPatch<P> {
     /// Its library path; empty for none.
     name: String,
     baseline: Option<P>,
 }
 
 impl<P> LoadedPatch<P> {
-    pub fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         &self.name
     }
 
     /// Keeps up with a patch or folder that was moved or trashed.
-    pub fn follow(&mut self, change: &Change) {
+    pub(crate) fn follow(&mut self, change: &Change) {
         let Ok(path) = LibraryPath::parse(&self.name) else {
             return;
         };
