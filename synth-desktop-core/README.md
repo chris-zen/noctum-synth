@@ -2,7 +2,8 @@
 
 What every instrument in the desktop app shares. It opens audio devices and
 MIDI ports, draws the analysis views, handles the windows and the config
-folder, keeps the live patch with its library and history, and carries
+folder, keeps the live patch with its library and history, draws the pattern
+sequencer's views, and carries
 the MCP transport and what its tools can ask of an instrument. It never names one
 and does not depend on [`synth-prophet`](../synth-prophet): Cargo enforces that, the same
 way it keeps [`synth-core`](../synth-core) from naming one.
@@ -18,8 +19,9 @@ way it keeps [`synth-core`](../synth-core) from naming one.
 | [`viewport`](src/viewport.rs) | Main and deferred windows, remembered geometry |
 | [`library`](src/library) | Patches in folders: validated paths, the store (save, move, trash, read-only factory content), search, `library.json`, and the [browser and Save As widgets](src/library/ui) |
 | [`patches`](src/patches) | `PatchDeck`, the live patch with its library, history and browser: stepping, browsing, Init, Save As, undo, redo and the history list, and `patch_bar`, the bar that shows it and says why a save, a library action or an instrument's button failed. Under them `PatchStore` (loaded patch, saving, importing, the autosave `patch.json`) and `History` (`history.json`) |
+| [`sequencer`](src/sequencer) | The pattern editor with its list of patterns, and the bar with tempo and transport. An instrument with a sequencer implements `SequencerHost` |
 | [`widgets`](src/widgets.rs) | Knobs, toggles and framed buttons, and how knob readouts format and parse Hz, seconds, note names and dB. They return the change and leave sending it to the app |
-| [`layout`](src/layout.rs), [`icons`](src/icons.rs) | Module frames, rows of equal height, control cells, and the icon buttons of a pattern editor |
+| [`layout`](src/layout.rs), [`icons`](src/icons.rs) | Module frames, rows of equal height, control cells, and icon buttons |
 | [`theme`](src/theme.rs) | Colours by role, for panels and plots |
 | [`config`](src/config.rs) | Config root, per-instrument folder, `DesktopSettings` with its `MidiSettings`, and the settings file reader |
 | [`settings`](src/settings) | The panels of the Settings page for MIDI, audio, the MCP server and the theme, and the panel and list an instrument draws its own with |
@@ -55,6 +57,8 @@ parameters so the audio thread pays for no `dyn` call:
   and the MIDI output take a patch the deck loads, restores or reverts.
 - **Patch bar.** To `patch_bar`: the patch that Init loads, and a closure that
   draws the instrument's own buttons in it.
+- **Sequencer.** `sequencer::SequencerHost`: the pattern banks of its layers, where
+  edits go, record, run, playback, tempo and the targets of parameter rows.
 - **Panels.** The instrument draws its own pages with egui, using the parts
   above. The window around them is [`synth-desktop`](../synth-desktop)'s.
 

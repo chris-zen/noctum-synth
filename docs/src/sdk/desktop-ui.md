@@ -38,6 +38,7 @@ as there is only the Rev2.
 | --- | --- | --- |
 | Top bar | Shell | The same on every tab and instrument. One row when it fits, else two. An instrument adds nothing to it |
 | Bars | Core, filled by the instrument | Always in this order. They do not scroll |
+| Pattern editor | Core (`sequencer`), over the instrument's patterns | The Sequencer tab below its bars |
 | Modules | Instrument | The only part it designs |
 | Status bar | Shell | Voices, timing. *Planned:* audio errors |
 
@@ -46,7 +47,8 @@ as there is only the Rev2.
 - Pages scroll vertically. Nothing opens by growing the window.
 - Only Analysis has a window of its own.
 - A part the instrument lacks is left out, not greyed: without a sequencer
-  (`InstrumentInfo::sequencer`) there is no Sequencer tab.
+  (`InstrumentInfo::sequencer`) there is no Sequencer tab. If that was the saved
+  tab, Sound opens, and the choice stays saved until another tab is opened.
 
 ## Modules
 
@@ -137,13 +139,17 @@ you are.
 | Plot background, grid, labels | `theme::plot_background`, `plot_grid`, `plot_label` | `#141418`, `#32323A`, `#787882` |
 | Input traces, left and right | `theme::input_left`, `input_right` | `#FF962D`, `#FFCD50` |
 | Output traces, left and right | `theme::output_left`, `output_right` | `#50CDFF`, `#507DFF` |
-| Notes | pattern editor, *planned* in `theme` | `#5FB0E6`, shade `#2C5673` |
-| Parameter rows | pattern editor, *planned* in `theme` | `#BBA2EE`, shade `#4A3D6B` |
-| Recording | pattern editor, *planned* in `theme` | `#A02020` |
+| Notes | `theme::note`, `note_shade` | `#5FB0E6`, shade `#2C5673`; light: shade `#C2DEF2` |
+| The note or value that plays | `theme::note_playing` | `#F4F4F4`; light: `#F29E2E` |
+| Parameter rows | `theme::param`, `param_shade` | `#BBA2EE`, shade `#4A3D6B`; light: `#8B6FD6`, shade `#DED5F6` |
+| Recording | `theme::recording` | `#A02020` |
+
+The pattern grid has roles of its own for its steps, row names, text, lines and
+cursor, in the same module.
 
 - Colour never says something alone: add a word, a shape or a position.
-- Both themes must be readable. *Planned:* a light value for each role; today
-  they are the same in both.
+- Both themes must be readable. The roles of the pattern editor have a light
+  value. *Planned:* one for the others; today those are the same in both.
 - egui's own fonts and sizes. Bold for titles only. Fixed-width digits where a
   number changes while you look at it.
 - Icons only where the action is well known (copy, paste, remove) and always with
@@ -211,7 +217,8 @@ Where the app differs from the guide today. Do not copy these.
 
 | What | Where |
 | --- | --- |
-| Colours written as numbers | Pattern editor and list, oscillator and filter design views, some marks in the analysis views |
+| Colours written as numbers | Oscillator and filter design views, some marks in the analysis views |
+| The text of Record, while it records, is hard to read in the light theme | Sequencer bar |
 | Defaults and ranges written again at each knob | Parameter panels |
 | Knobs have no hover text | Parameter panels |
 | Double-click resets only Shape Mod and the stepped knobs: `egui_knob` does not report the reset as a change | The other knobs, Master included |

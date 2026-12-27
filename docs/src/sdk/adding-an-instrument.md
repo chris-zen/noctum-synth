@@ -121,6 +121,7 @@ synth-desktop-core/src/          shared; names no instrument
 ├── config.rs                    config root, the app's settings, settings files
 ├── settings/                    their panels on the Settings page
 ├── library/, patches/           patch files, live patch, patch bar, browser, history
+├── sequencer/                   pattern editor, list of patterns, transport bar
 ├── widgets.rs, layout.rs        knobs and toggles, module frames
 ├── icons.rs, theme.rs           icon buttons, colours by role
 └── mcp/                         MCP transport and queue, McpOp, note names, analysis types
@@ -129,6 +130,7 @@ synth-desktop-prophet-rev2/src/  depends on synth-desktop-core and synth-prophet
 ├── instrument.rs                Rev2: what the app calls on the UI thread
 ├── audio_render.rs, engine.rs   the Rev2 engine as the host's renderer, and its queues
 ├── midi/, mcp/                  Rev2 MIDI decoding and output, what MCP tools do to it
+├── ui/sequencer.rs              the Rev2 as the host of the sequencer views
 └── ui/, patch_*.rs              panels, its own settings, patch format, store, player
 
 synth-desktop/src/               depends on both; the binary
@@ -169,6 +171,15 @@ checks it, does it and answers with JSON, or with an error that says what it wou
 have accepted. What it does not have it refuses. Two enums hold what the server's
 threads need without the UI thread: `Guide` describes the parameters, and `Snapshot`
 is a copy of the sound that renders on an engine of its own.
+
+An instrument with a sequencer says so in `InstrumentInfo::sequencer`, keeps a
+`synth_desktop_core::sequencer::PatternView` and implements `SequencerHost` over
+what holds its patterns and plays them: the layers and their pattern banks, edits
+to pass on, record and run, playback, tempo, what a parameter row can move and
+how long it glides. The patterns are `synth_core::sequencer`'s. The host is a
+type parameter too. `sequencer_tab` draws the transport bar and the editor, and
+`sequencer_control_bar` draws the bar alone on another page. Without a sequencer
+the app leaves the tab out, and opens Sound instead if the tab was the saved one.
 
 The panels follow the [Desktop UI Style Guide](desktop-ui.md).
 

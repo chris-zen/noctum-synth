@@ -21,7 +21,7 @@ Usage, views and threading are in the book:
 | [`src/audio_render.rs`](src/audio_render.rs) | The Rev2 engine as the desktop host's renderer: commands in, audio and playback state out |
 | [`src/engine.rs`](src/engine.rs) | Bridge between the UI and the audio thread |
 | [`src/midi/`](src/midi) | What the Rev2 makes of the messages of the app's MIDI inputs, and its MIDI output |
-| [`src/ui/`](src/ui) | Panels, the Rev2's part of the Settings page, sequencer view, Rev2 analysis views |
+| [`src/ui/`](src/ui) | Panels, the Rev2's part of the Settings page, what the shared sequencer views ask of the Rev2, Rev2 analysis views |
 | [`src/mcp/`](src/mcp) | What the MCP tools do to the Rev2: checking names and values, changing the live patch, the library or a buffer, offline renders, hints for a comparison, and the guides. The tools themselves are in [`synth-desktop`](../synth-desktop/src/mcp) |
 | [`src/patch_format.rs`](src/patch_format.rs) | What a Rev2 patch is to the desktop host: its file, its title, its history labels |
 | [`src/patch_player.rs`](src/patch_player.rs) | How the engine, MIDI output and layer on screen take a patch of the desktop host's deck, and a Program Change for one layer |
