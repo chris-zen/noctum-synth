@@ -13,7 +13,7 @@ way it keeps [`synth-core`](../synth-core) from naming one.
 | [`audio`](src/audio.rs) | Device lists, the output and input streams on the cpal thread, channel-pair routing, and `AudioManager`, which restarts a session when the device settings change |
 | [`render`](src/render.rs) | What surrounds an instrument in the audio callback: `HostRenderer` with the input mix, the capture for the analysis, output routing and timing, and `RenderBridge`, the UI's side of it. `Monitor` is the choice of what the speakers play |
 | [`host`](src/host.rs) | What the app and an instrument tell each other: `HostState` with the settings, the audio session, the tab, the source and the master volume, `InstrumentInfo`, `EngineStatus` and `WindowSettings` |
-| [`midi`](src/midi.rs) | Port lists, `MidiInputPorts` (one connection per configured input), `MidiOutputHandle`, and the MIDI clock worker |
+| [`midi`](src/midi.rs) | Port lists, `MidiInputPorts` (one connection per configured input), `InputReceiver` (an instrument at one of them), `MidiOutputHandle`, and the MIDI clock worker |
 | [`analysis`](src/analysis) | Oscilloscope, spectrum, spectrum analyzer, VU meter, and the real-time view |
 | [`viewport`](src/viewport.rs) | Main and deferred windows, remembered geometry |
 | [`library`](src/library) | Patches in folders: validated paths, the store (save, move, trash, read-only factory content), search, `library.json`, and the [browser and Save As widgets](src/library/ui) |
@@ -25,7 +25,7 @@ way it keeps [`synth-core`](../synth-core) from naming one.
 | [`settings`](src/settings) | The panels of the Settings page for MIDI, audio, the MCP server and the theme, and the panel and list an instrument draws its own with |
 | [`mcp`](src/mcp) | MCP server settings, the Streamable HTTP transport, note names, and the analysis types the tools return |
 | [`note_name`](src/note_name.rs) | Note number to name |
-| [`layout_record`](src/layout_record.rs), [`allocations`](src/allocations.rs) | For tests, with the feature `test-support`: pages drawn without a window and compared with a record, and a count of allocations. `AudioManager::offline` runs an app without a device |
+| [`layout_record`](src/layout_record.rs), [`allocations`](src/allocations.rs) | For tests, with the feature `test-support`: pages drawn without a window and compared with a record, and a count of allocations. `AudioManager::offline` runs an app without a sound card, and `midi::offline` with MIDI devices that the test plays |
 
 ## What an instrument supplies
 
@@ -39,8 +39,10 @@ parameters so the audio thread pays for no `dyn` call:
   takes the queued messages, `render` fills the mix, `finish` reports back. The
   host keeps `options` with the device settings and hands it back untouched.
 - **MIDI.** `MidiInputPorts::sync` takes a factory that makes one handler per
-  port. A handler receives raw bytes. `MidiOutputState<X>` keeps the instrument's own
-  state in `X`.
+  port. The handler gets raw bytes and gives them to an `InputReceiver` of the
+  instrument that plays, with `InputContext::deliver`: that obeys the Clock and
+  Forward switches, and the instrument decodes the rest. `MidiOutputState<X>` keeps
+  the instrument's own state in `X`.
 - **MCP.** `mcp::start` serves any rmcp service on the configured port; the
   instrument writes the tools.
 - **Patches.** A `PatchFormat`: the patch, the serde type its files hold, its

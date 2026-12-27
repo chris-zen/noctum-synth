@@ -348,6 +348,7 @@ impl SettingsPage {
         self.shown.midi_ports = MidiPorts {
             inputs: vec!["Fixture Keys".into(), "Fixture Pads".into()],
             outputs: vec!["Fixture Synth".into()],
+            connected_inputs: Vec::new(),
         };
         self.shown.midi.channels_set_by = Some("Multi Mode");
         self.shown.audio = AudioDevices {

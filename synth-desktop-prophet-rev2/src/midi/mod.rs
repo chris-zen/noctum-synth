@@ -25,10 +25,7 @@ use synth_core::{
 };
 use synth_desktop_core::{
     library::LibraryPath,
-    midi::{
-        InputContext, InputReceiver, MidiInputEntry, MidiInputFlags, MidiInputPorts,
-        MidiOutputHandle as PortOutput, MidiOutputState, PortConnectionState,
-    },
+    midi::{InputReceiver, MidiInputFlags, MidiOutputHandle as PortOutput, MidiOutputState},
 };
 use synth_prophet::{
     program::ProgramData,
@@ -474,56 +471,6 @@ impl MidiOutputHandle {
                 .set_modulation_param(route, parameter);
         }
     }
-}
-
-/// The Rev2's MIDI inputs: [`MidiInputPorts`] plus what makes a receiver for each.
-pub struct MidiInputManager {
-    ports: MidiInputPorts,
-    input: MidiInput,
-}
-
-impl MidiInputManager {
-    pub fn new(input: MidiInput) -> Self {
-        Self {
-            ports: MidiInputPorts::new(),
-            input,
-        }
-    }
-
-    pub fn sync(
-        &mut self,
-        entries: &[MidiInputEntry],
-        clock_source: Option<&str>,
-        clock_mode: MidiClockMode,
-    ) {
-        let connect = |context| input_handler(context, self.input.receiver());
-        let channel_changed = self.ports.sync(entries, clock_source, clock_mode, connect);
-        if channel_changed {
-            // Notes held on the old channel would never see their note off.
-            self.input.control.all_notes_off();
-        }
-    }
-
-    pub fn tick(&mut self) {
-        self.ports
-            .tick(|context| input_handler(context, self.input.receiver()));
-    }
-
-    pub fn connection_state(&self, port: &str) -> PortConnectionState {
-        self.ports.connection_state(port)
-    }
-
-    pub fn refresh_available_ports(&mut self) {
-        self.ports.refresh_available_ports();
-    }
-}
-
-/// The closure that runs on a port's callback thread for every raw message.
-fn input_handler(
-    context: InputContext,
-    mut receiver: MidiReceiver,
-) -> impl FnMut(u64, &[u8]) + Send + 'static {
-    move |timestamp, message| context.deliver(&mut receiver, timestamp, message)
 }
 
 /// Lets the app's MIDI inputs reach the Rev2: a [`MidiReceiver`] for each.
@@ -1065,7 +1012,7 @@ mod tests {
     use std::sync::mpsc::channel;
 
     use synth_core::sequencer::{NoteStep, PatternEdit};
-    use synth_desktop_core::midi::SharedMidiClockMode;
+    use synth_desktop_core::midi::{InputContext, MidiInputEntry, SharedMidiClockMode};
 
     use super::*;
     use crate::engine::{

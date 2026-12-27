@@ -11,6 +11,7 @@ mod app_tests;
 mod cli;
 mod engine;
 mod instrument;
+mod midi;
 #[cfg(test)]
 mod midi_tests;
 mod ui;
@@ -31,6 +32,7 @@ use crate::{
     cli::Args,
     engine::{EngineLinks, RenderOptions, start_audio},
     instrument::Instrument,
+    midi::{InstrumentInputs, MidiInputs},
 };
 
 fn main() -> eframe::Result {
@@ -114,8 +116,16 @@ fn open_app(
         desktop.midi.add_input(port);
     }
     let host = HostState::new(desktop);
-    let rev2 = Rev2::new(&cc.egui_ctx, links.rev2, rev2_config, &host);
-    App::new(cc, Instrument::Rev2(rev2), host, audio_manager, render)
+    let rev2 = Rev2::new(links.rev2, rev2_config, &host);
+    let inputs = InstrumentInputs {
+        rev2: rev2.midi_input(),
+    };
+    let mut instrument = Instrument::Rev2(rev2);
+    // Before the output, so that what a synth sends back of the patch is known as
+    // an echo.
+    let midi_inputs = MidiInputs::open(inputs, &host.desktop.midi);
+    instrument.start(&cc.egui_ctx, &host);
+    App::new(cc, instrument, midi_inputs, host, audio_manager, render)
 }
 
 /// Reads the files in the config root `root`. What the app's own does not have

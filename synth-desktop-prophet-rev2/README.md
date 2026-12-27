@@ -20,7 +20,7 @@ Usage, views and threading are in the book:
 | [`src/instrument.rs`](src/instrument.rs) | `Rev2`: what the app calls, and in what order |
 | [`src/audio_render.rs`](src/audio_render.rs) | The Rev2 engine as the desktop host's renderer: commands in, audio and playback state out |
 | [`src/engine.rs`](src/engine.rs) | Bridge between the UI and the audio thread |
-| [`src/midi/`](src/midi) | Rev2 MIDI handling on top of the host's ports |
+| [`src/midi/`](src/midi) | What the Rev2 makes of the messages of the app's MIDI inputs, and its MIDI output |
 | [`src/ui/`](src/ui) | Panels, the Rev2's part of the Settings page, sequencer view, Rev2 analysis views |
 | [`src/mcp/`](src/mcp) | MCP tools, rendering and sound-design guides |
 | [`src/patch_format.rs`](src/patch_format.rs) | What a Rev2 patch is to the desktop host: its file, its title, its history labels |

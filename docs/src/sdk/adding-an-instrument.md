@@ -128,19 +128,20 @@ synth-desktop-core/src/          shared; names no instrument
 synth-desktop-prophet-rev2/src/  depends on synth-desktop-core and synth-prophet
 ├── instrument.rs                Rev2: what the app calls on the UI thread
 ├── audio_render.rs, engine.rs   the Rev2 engine as the host's renderer, and its queues
-├── midi/, mcp/                  Rev2 MIDI handling, Rev2 MCP tools
+├── midi/, mcp/                  Rev2 MIDI decoding and output, Rev2 MCP tools
 └── ui/, patch_*.rs              panels, its own settings, patch format, store, player
 
 synth-desktop/src/               depends on both; the binary
 ├── main.rs, cli.rs              start, command line
 ├── app.rs, ui/                  the window: bars, Settings page, analysis, saving
 ├── instrument.rs                enum Instrument, for the UI thread
+├── midi.rs                      the MIDI inputs, and who hears them
 └── engine.rs                    enums RenderOptions and Renderer, for the audio thread
 ```
 
 `synth-desktop-core` cannot depend on `synth-prophet`, so it cannot name the
 Rev2 either. It runs the instrument's code through type parameters: a renderer
-with the `Render` trait for the audio thread, a handler closure per MIDI input
+with the `Render` trait for the audio thread, an `InputReceiver` per MIDI input
 port, and an rmcp service for the tools. Its patches it knows through two more
 traits: `PatchFormat` (the files) and `PatchPlayer` (how to sound one).
 
@@ -152,6 +153,9 @@ the compiler lists what is missing. The methods get a `HostState`, in which the
 instrument reads the master volume, the source and the audio session, and asks for
 the audio to be started again. The app plays one instrument at a time. It has no
 way to choose one yet, because there is only the Rev2.
+The app also holds the MIDI inputs, in `synth-desktop/src/midi.rs`. Each open port
+has a receiver of every instrument and gives a message to that of the one that
+plays, on the thread of the port. The MIDI output is the instrument's own.
 The panels follow the [Desktop UI Style Guide](desktop-ui.md).
 
 Settings follow the same line. What is about the computer or the window is the

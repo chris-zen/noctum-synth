@@ -16,28 +16,29 @@ use crate::{
 /// Number of MIDI channels.
 const MIDI_CHANNELS: u8 = 16;
 
-/// The ports of this machine.
+/// The ports of this machine, and which of them the app listens to.
 #[derive(Default)]
 pub struct MidiPorts {
     pub inputs: Vec<String>,
     pub outputs: Vec<String>,
+    /// The chosen inputs that are open.
+    pub connected_inputs: Vec<String>,
 }
 
 impl MidiPorts {
-    pub fn query() -> Self {
+    pub fn query(connected_inputs: Vec<String>) -> Self {
         Self {
             inputs: list_input_ports(),
             outputs: list_output_ports(),
+            connected_inputs,
         }
     }
 }
 
-/// How the chosen ports are doing.
+/// What an instrument says of its MIDI.
 #[derive(Default)]
 pub struct MidiState {
-    /// The inputs that are connected.
-    pub connected_inputs: Vec<String>,
-    /// `None` for an instrument without a MIDI output: what is about it is left
+    /// How its output is doing. `None` for an instrument without a MIDI output: what is about it is left
     /// out.
     pub output: Option<PortConnectionState>,
     /// What the engine makes of the clock it follows.
@@ -96,7 +97,7 @@ pub fn midi_panel(
                             let clock_selected =
                                 midi.clock_source.as_deref() == Some(port.as_str());
                             let unavailable = selected
-                                && !state.connected_inputs.contains(port);
+                                && !ports.connected_inputs.contains(port);
                             let mut clock_change = None;
 
                             ui.horizontal(|ui| {

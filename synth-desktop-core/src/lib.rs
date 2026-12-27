@@ -7,8 +7,8 @@
 //! the knobs, icons and module frames of a panel, names their colours ([`theme`]),
 //! and carries the MCP transport. An instrument depends on it
 //! and supplies what is specific to the instrument: a renderer for the
-//! audio thread ([`render::Render`]), a handler for each MIDI
-//! input port ([`midi::MidiInputPorts`]), its patch format and player
+//! audio thread ([`render::Render`]), a receiver for each MIDI
+//! input port ([`midi::InputReceiver`]), its patch format and player
 //! ([`patches`]), its own buttons of the patch bar, its panels, and its MCP
 //! tools.
 

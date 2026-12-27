@@ -17,7 +17,6 @@ use synth_desktop_core::{
     config::MidiSettings,
     host::{EngineStatus, HostState, InstrumentInfo, NewSession, Tab},
     library::{ItemKind, LibraryPath},
-    midi::PortConnectionState,
     patches::history::Source,
     settings::{McpState, MidiState},
 };
@@ -32,7 +31,7 @@ use crate::{
         buffers::Buffers,
         dispatch::{self, McpContext},
     },
-    midi::{self, MidiInput, MidiInputManager},
+    midi::{self, MidiInput},
     patch_format::History,
     patch_player::{self, PatchDeck, Rev2Player},
     patch_store,
@@ -67,7 +66,7 @@ pub struct Rev2 {
     design: Arc<Mutex<DesignState>>,
     /// Render threads of the audio session, which change with the next one.
     threads_in_use: RenderThreads,
-    midi_inputs: MidiInputManager,
+    midi_input: MidiInput,
     mcp: McpServerManager,
     /// Patches the MCP server created this session; it may save them again.
     mcp_created_patches: BTreeSet<String>,
@@ -83,29 +82,22 @@ impl Rev2 {
         analysis_tabs: analysis::TABS,
     };
 
-    /// Opens the patches beside the settings file of `config`, and the MIDI ports
-    /// and the MCP server of the app's settings, and plays the patch as it was left.
+    /// Opens the patches beside the settings file of `config`, and gives the engine
+    /// its volume, so that a MIDI input can play. [`Self::start`] does the rest.
     ///
-    /// Start the audio with `engine` first: what this plays waits in its queue.
-    pub fn new(
-        ctx: &egui::Context,
-        engine: SynthEngineBridge,
-        config: Config,
-        host: &HostState,
-    ) -> Self {
+    /// Start the audio with `engine` first: what this sends waits in its queue.
+    pub fn new(engine: SynthEngineBridge, config: Config, host: &HostState) -> Self {
         let filter_type = Arc::new(Mutex::new(config.filter_type));
-        // Before a MIDI port can play the first note.
         if !host.synth_muted() {
             engine
                 .control
                 .set_master_volume_audio_only(host.master_volume);
         }
-        let dir = config.path().parent().unwrap_or(Path::new(""));
-        let midi_inputs = open_midi(&engine, &config, dir, &host.desktop.midi);
 
         let mut design = DesignState::default();
         config.analysis.apply_to(&mut design);
 
+        let dir = config.path().parent().unwrap_or(Path::new(""));
         let deck = PatchDeck::new(
             patch_store::open_at(dir),
             History::load(dir),
@@ -117,23 +109,8 @@ impl Rev2 {
         params_state.source_engine = source_engine;
         params_state.blep_method = blep_method;
         params_state.measured_bank = measured_bank;
-        engine
-            .control
-            .load_program_respecting_mute(&deck.patch, host.synth_muted());
-        engine
-            .control
-            .set_reverb_algorithm(config.settings.reverb_algorithm);
-        engine.control.set_blep_method(blep_method);
-        engine.control.set_measured_bank(measured_bank);
-        engine.control.set_source_engine(source_engine);
-
-        let mut mcp = McpServerManager::new();
-        if host.desktop.mcp.enabled {
-            mcp.apply(&host.desktop.mcp, ctx);
-        }
 
         Self {
-            engine,
             deck,
             failed_import: None,
             edit_layer: LayerId::A,
@@ -144,11 +121,42 @@ impl Rev2 {
             filter_type,
             design: Arc::new(Mutex::new(design)),
             threads_in_use: config.settings.render_threads,
-            midi_inputs,
+            midi_input: MidiInput::new(engine.control.clone(), dir),
+            engine,
             config,
-            mcp,
+            mcp: McpServerManager::new(),
             mcp_created_patches: BTreeSet::new(),
             mcp_buffers: Buffers::default(),
+        }
+    }
+
+    /// What the app's MIDI inputs play the Rev2 with. They are opened before
+    /// [`Self::start`].
+    pub fn midi_input(&self) -> MidiInput {
+        self.midi_input.clone()
+    }
+
+    /// Connects the MIDI output of the app's settings, plays the patch as it was
+    /// left, on the output too, and starts the MCP server if it is on.
+    pub fn start(&mut self, ctx: &egui::Context, host: &HostState) {
+        let (control, settings) = (&self.engine.control, &self.config.settings);
+        let midi = &host.desktop.midi;
+        control.set_midi_clock_mode(midi.clock_mode);
+        control.set_multi_mode(settings.multi_mode());
+        let output = midi.output(INSTRUMENT);
+        control.set_midi_output_clock_mode(output.clock_mode);
+        control.midi_output().set_channel(output.channel);
+        control.set_midi_output_port(output.port.as_deref());
+
+        // Once the output is there, which gets the patch from this alone.
+        control.load_program_respecting_mute(&self.deck.patch, host.synth_muted());
+        control.set_reverb_algorithm(settings.reverb_algorithm);
+        control.set_blep_method(self.params_state.blep_method);
+        control.set_measured_bank(self.params_state.measured_bank);
+        control.set_source_engine(self.params_state.source_engine);
+
+        if host.desktop.mcp.enabled {
+            self.mcp.apply(&host.desktop.mcp, ctx);
         }
     }
 
@@ -295,7 +303,6 @@ impl Rev2 {
         let (deck, mut player) = self.player(host);
         deck.tick(ctx, &mut player);
 
-        self.midi_inputs.tick();
         self.engine.control.midi_output().tick();
 
         if host.synth_muted() {
@@ -390,17 +397,10 @@ impl Rev2 {
         self.config.settings.render_threads != self.threads_in_use
     }
 
-    /// How the ports of the app's settings are doing.
-    pub fn midi_state(&mut self, host: &HostState) -> MidiState {
-        self.midi_inputs.refresh_available_ports();
+    pub fn midi_state(&self) -> MidiState {
         let output = self.engine.control.midi_output();
         output.refresh_available_ports();
-        let connected = |port: &String| {
-            self.midi_inputs.connection_state(port) == PortConnectionState::Connected
-        };
-        let chosen = host.desktop.midi.inputs.iter().map(|entry| &entry.port);
         MidiState {
-            connected_inputs: chosen.filter(|port| connected(port)).cloned().collect(),
             output: Some(output.connection_state()),
             clock: self.engine.control.clock_status_for_ui(),
             channels_set_by: self.config.settings.multi_mode().map(|_| "Multi Mode"),
@@ -415,13 +415,11 @@ impl Rev2 {
             .set_midi_output_port(output.port.as_deref());
     }
 
-    /// Follows the MIDI settings after the page changed them from `previous`,
-    /// except which output is connected.
-    pub fn follow_midi_settings(&mut self, host: &HostState, previous: &MidiSettings) {
+    /// Follows the clock and the output's channel after the page changed the MIDI
+    /// settings from `previous`.
+    pub fn follow_midi_settings(&self, host: &HostState, previous: &MidiSettings) {
         let control = &self.engine.control;
         let midi = &host.desktop.midi;
-        self.midi_inputs
-            .sync(&midi.inputs, midi.clock_source.as_deref(), midi.clock_mode);
         if midi.clock_mode != previous.clock_mode {
             control.set_midi_clock_mode(midi.clock_mode);
         } else if midi.clock_source != previous.clock_source && midi.clock_mode.receives_clock() {
@@ -641,30 +639,6 @@ impl Rev2 {
     }
 }
 
-/// Opens the ports that the settings name, and sets what is about MIDI in the
-/// engine.
-fn open_midi(
-    engine: &SynthEngineBridge,
-    config: &Config,
-    dir: &Path,
-    settings: &MidiSettings,
-) -> MidiInputManager {
-    let control = &engine.control;
-    let mut midi_inputs = MidiInputManager::new(MidiInput::new(control.clone(), dir));
-    midi_inputs.sync(
-        &settings.inputs,
-        settings.clock_source.as_deref(),
-        settings.clock_mode,
-    );
-    control.set_midi_clock_mode(settings.clock_mode);
-    control.set_multi_mode(config.settings.multi_mode());
-    let output = settings.output(INSTRUMENT);
-    control.set_midi_output_clock_mode(output.clock_mode);
-    control.midi_output().set_channel(output.channel);
-    control.set_midi_output_port(output.port.as_deref());
-    midi_inputs
-}
-
 fn restore_oscillator_selection(
     config: &Rev2Config,
 ) -> (SourceEngineKind, BandlimitingMethod, MeasuredBankId) {
@@ -764,7 +738,6 @@ mod tests {
 
     #[test]
     fn the_first_thing_the_engine_gets_is_the_volume_of_the_app() {
-        let ctx = egui::Context::default();
         for (monitor, volume) in [(Monitor::Synth, 0.25), (Monitor::Off, 0.0)] {
             let dir = tempfile::tempdir().unwrap();
             let mut settings = DesktopSettings {
@@ -775,7 +748,9 @@ mod tests {
             let host = HostState::new(SettingsFile::new(PathBuf::new(), settings));
             let bridge = SynthEngineBridge::new();
             let mut audio = bridge.rebind();
-            let _rev2 = Rev2::new(&ctx, bridge, crate::load_config(dir.path()).unwrap(), &host);
+            let config = crate::load_config(dir.path()).unwrap();
+            let mut rev2 = Rev2::new(bridge, config, &host);
+            rev2.start(&egui::Context::default(), &host);
 
             let volumes = volumes(&mut audio);
             assert!(!volumes.is_empty());
@@ -900,11 +875,11 @@ mod tests {
     #[test]
     fn multi_mode_sets_the_channels_of_the_inputs() {
         let mut app = Fixture::new();
-        assert_eq!(app.rev2.midi_state(&app.host).channels_set_by, None);
+        assert_eq!(app.rev2.midi_state().channels_set_by, None);
         app.rev2.config.settings.multi_mode_channel = Some(0);
-        let state = app.rev2.midi_state(&app.host);
+        let state = app.rev2.midi_state();
         assert_eq!(state.channels_set_by, Some("Multi Mode"));
-        assert!(state.output.is_some() && state.connected_inputs.is_empty());
+        assert!(state.output.is_some());
     }
 
     struct Fixture {
@@ -928,7 +903,8 @@ mod tests {
             let bridge = SynthEngineBridge::new();
             let audio = bridge.rebind();
             let config = Config::load(dir.path().join("config.json")).unwrap();
-            let rev2 = Rev2::new(&ctx, bridge, config, &host);
+            let mut rev2 = Rev2::new(bridge, config, &host);
+            rev2.start(&ctx, &host);
             let mut app = Self {
                 dir,
                 ctx,

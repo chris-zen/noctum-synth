@@ -141,12 +141,8 @@ mod tests {
         let desktop = SettingsFile::new(PathBuf::new(), DesktopSettings::default());
         let host = HostState::new(desktop);
         let config = rev2::load_config(dir.path()).unwrap();
-        let mut instrument = Instrument::Rev2(Rev2::new(
-            &egui::Context::default(),
-            links.rev2.clone(),
-            config,
-            &host,
-        ));
+        let mut instrument = Instrument::Rev2(Rev2::new(links.rev2.clone(), config, &host));
+        instrument.start(&egui::Context::default(), &host);
         let bridge = RenderBridge::new();
 
         // The second session plays on as the first did.

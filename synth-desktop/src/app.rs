@@ -1,8 +1,8 @@
 //! The window of the app around the selected instrument.
 //!
 //! The shell owns what is one for all instruments: the window and its bars, the
-//! audio session, the analysis window, the computer keyboard, the master volume
-//! and what the speakers play. The instrument draws the pages and does the rest,
+//! audio session, the MIDI inputs, the analysis window, the computer keyboard, the
+//! master volume and what the speakers play. The instrument draws the pages and does the rest,
 //! in the order that [`crate::instrument`] describes.
 
 use std::{
@@ -25,6 +25,7 @@ use synth_desktop_core::{
 use crate::{
     engine::RenderOptions,
     instrument::Instrument,
+    midi::MidiInputs,
     ui::{
         analysis::{self, AnalysisState},
         settings,
@@ -41,6 +42,8 @@ const ACTIVE_REPAINT_INTERVAL: Duration = Duration::from_millis(16);
 const IDLE_REPAINT_INTERVAL: Duration = Duration::from_millis(33);
 
 pub struct App {
+    /// The first to go at the end, so that nothing plays an instrument that does.
+    midi_inputs: MidiInputs,
     instrument: Instrument,
     pub(crate) host: HostState,
     audio_manager: AudioManager<RenderOptions>,
@@ -58,11 +61,12 @@ pub struct App {
 }
 
 impl App {
-    /// `host` is what `instrument` was made with. Its settings say how the app was
-    /// left.
+    /// `instrument` was made and started with `host`, and `midi_inputs` play it.
+    /// The settings of `host` say how the app was left.
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         instrument: Instrument,
+        midi_inputs: MidiInputs,
         host: HostState,
         audio_manager: AudioManager<RenderOptions>,
         render: RenderBridge,
@@ -93,6 +97,7 @@ impl App {
             main_viewport: RootViewport::from_config(window.main_viewport),
             keyboard: ComputerKeyboard::new(window.computer_keyboard),
             instrument,
+            midi_inputs,
             host,
             audio_manager,
             render,
@@ -207,6 +212,8 @@ impl eframe::App for App {
         }
         self.main_viewport.drive(ctx);
 
+        // Before the instrument, which connects its output again.
+        self.midi_inputs.tick();
         self.instrument.tick(ctx, &mut self.host);
 
         if self.last_autosave.elapsed() >= AUTOSAVE_INTERVAL {
@@ -254,7 +261,12 @@ impl eframe::App for App {
         egui::CentralPanel::default().show_inside(ui, |ui| match self.host.tab {
             Tab::Sound => self.instrument.sound_tab(ui, &self.host),
             Tab::Sequencer => self.instrument.sequencer_tab(ui, &self.host),
-            Tab::Settings => settings::show(ui, &mut self.instrument, &mut self.host),
+            Tab::Settings => settings::show(
+                ui,
+                &mut self.instrument,
+                &mut self.midi_inputs,
+                &mut self.host,
+            ),
         });
         self.follow_settings(ui.ctx());
         self.text_field_focused = ui.ctx().text_edit_focused();

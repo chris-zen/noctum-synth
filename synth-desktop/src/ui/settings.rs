@@ -10,7 +10,7 @@ use synth_desktop_core::{
     },
 };
 
-use crate::instrument::Instrument;
+use crate::{instrument::Instrument, midi::MidiInputs};
 
 /// Page height outside the lists, used until the first frame has been measured.
 const ESTIMATED_PAGE_OVERHEAD: f32 = 560.0;
@@ -20,11 +20,17 @@ const PANEL_SPACING: f32 = 12.0;
 
 /// Draws the page and does what it asks for, except for a new audio session:
 /// that waits in [`HostState::restart_audio`].
-pub fn show(ui: &mut egui::Ui, instrument: &mut Instrument, host: &mut HostState) {
+pub fn show(
+    ui: &mut egui::Ui,
+    instrument: &mut Instrument,
+    midi_inputs: &mut MidiInputs,
+    host: &mut HostState,
+) {
     let previous_midi = host.desktop.midi.clone();
+    let connected_inputs = midi_inputs.connected(&previous_midi);
     let shown = Shown {
-        midi: instrument.midi_state(host),
-        midi_ports: MidiPorts::query(),
+        midi: instrument.midi_state(),
+        midi_ports: MidiPorts::query(connected_inputs),
         audio: AudioDevices::query(&host.desktop),
         mcp: instrument.mcp_state(host),
         instrument_waits: instrument.audio_pending(),
@@ -35,6 +41,9 @@ pub fn show(ui: &mut egui::Ui, instrument: &mut Instrument, host: &mut HostState
 
     if asked.connect_midi_output {
         instrument.connect_midi_output(host);
+    }
+    if midi_inputs.follow(&host.desktop.midi) {
+        instrument.stop_all();
     }
     instrument.follow_midi_settings(host, &previous_midi);
     if asked.apply_mcp {

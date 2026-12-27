@@ -43,6 +43,15 @@ impl Instrument {
         }
     }
 
+    /// Once, after the MIDI inputs are open: connect the MIDI output of
+    /// [`HostState::desktop`], play the patch as it was left, and start the MCP
+    /// server if it is on.
+    pub fn start(&mut self, ctx: &egui::Context, host: &HostState) {
+        match self {
+            Self::Rev2(rev2) => rev2.start(ctx, host),
+        }
+    }
+
     /// A new session plays, and its engine knows nothing yet: send it the live
     /// patch, the engine settings and the master volume, or silence while muted.
     /// The instrument's MIDI output gets the patch again only after a restart.
@@ -170,11 +179,11 @@ impl Instrument {
         }
     }
 
-    /// How the MIDI ports of [`HostState::desktop`] are doing, asked while the
-    /// Settings page is open.
-    pub fn midi_state(&mut self, host: &HostState) -> MidiState {
+    /// How its MIDI output and the clock are doing, asked while the Settings page is
+    /// open.
+    pub fn midi_state(&self) -> MidiState {
         match self {
-            Self::Rev2(rev2) => rev2.midi_state(host),
+            Self::Rev2(rev2) => rev2.midi_state(),
         }
     }
 
@@ -186,9 +195,10 @@ impl Instrument {
         }
     }
 
-    /// After each frame of the Settings page: follow the inputs, the clock and the
-    /// output's channel of [`HostState::desktop`], which were `previous` before.
-    pub fn follow_midi_settings(&mut self, host: &HostState, previous: &MidiSettings) {
+    /// After each frame of the Settings page: follow the clock and the output's
+    /// channel of [`HostState::desktop`], which were `previous` before. The inputs
+    /// have followed already.
+    pub fn follow_midi_settings(&self, host: &HostState, previous: &MidiSettings) {
         match self {
             Self::Rev2(rev2) => rev2.follow_midi_settings(host, previous),
         }

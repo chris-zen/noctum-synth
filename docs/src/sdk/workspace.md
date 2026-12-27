@@ -89,7 +89,7 @@ own host helpers in
 | The Micro's screen bus, pins and tasks | [`hardware/daisy/firmware/src/ui`](../../../hardware/daisy/firmware/src/ui) |
 | Audio devices, MIDI ports and their settings, patches and history, knobs, the config folder, the MCP transport | `synth-desktop-core` |
 | A Rev2 panel, its sequencer view, its own settings or an MCP tool | `synth-desktop-prophet-rev2` |
-| The window, its top bar and status bar, the order of a frame, the command line | `synth-desktop` |
+| The window, its top bar and status bar, which instrument the MIDI inputs play, the order of a frame, the command line | `synth-desktop` |
 | How audio is analysed (spectra, pitch, separation) | `synth-analysis` |
 | How render jobs are spread over threads, pinned or prioritised | `synth-parallel` |
 | Timing or measurement tools | `synth-tools` |
