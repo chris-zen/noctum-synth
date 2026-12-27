@@ -27,15 +27,16 @@ Usage, views and threading are in the book:
 | [`src/patch_player.rs`](src/patch_player.rs) | How the engine, MIDI output and layer on screen take a patch of the desktop host's deck, and a Program Change for one layer |
 | [`src/patch_store.rs`](src/patch_store.rs) | Opens the desktop host's patch store; factory banks and the library names of received programs |
 | [`src/library_migration.rs`](src/library_migration.rs) | One-time move of a flat patch folder into folders |
-| [`src/config.rs`](src/config.rs) | The Rev2 settings file |
+| [`src/config.rs`](src/config.rs) | The Rev2 settings file, and what older builds had in it that is the app's now |
 
 ## Where files are kept
 
 ```text
 <config root>/
-  desktop.json          audio devices, stereo pairs, sample rate, theme
+  desktop.json          settings of the app: audio, MIDI, MCP server, window, theme
+  desktop.backup.json   a copy of it
   prophet-rev2/
-    config.json         MIDI, MCP server, window layout, engine choices
+    config.json         engine choices, patch browser and design views
     patch.json          autosaved patch
     patches/            saved patches, in folders (Factory/, Imports/, yours)
     library.json        which patches the AI created

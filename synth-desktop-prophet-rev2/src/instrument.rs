@@ -13,15 +13,15 @@ use synth_prophet::rev2::{LayerId, Program, SourceEngineKind};
 
 use synth_desktop_core::{
     computer_keyboard::KeyboardNote,
-    host::{EngineStatus, HostState, InstrumentInfo, NewSession, Tab, WindowSettings},
+    config::MidiSettings,
+    host::{EngineStatus, HostState, InstrumentInfo, NewSession, Tab},
     library::{ItemKind, LibraryPath},
-    midi::MidiInputEntry,
     patches::history::Source,
 };
 
 use crate::{
     audio_render::EngineOptions,
-    config::{Config, Rev2Config},
+    config::{Config, INSTRUMENT, Rev2Config},
     engine::{MidiUiUpdate, SequencerPlaybackStatus, SynthEngineBridge},
     mcp::{
         McpServerManager,
@@ -75,24 +75,23 @@ pub struct Rev2 {
 impl Rev2 {
     pub const INFO: InstrumentInfo = InstrumentInfo {
         name: "Prophet Rev2",
+        folder: INSTRUMENT,
         sequencer: true,
         analysis_tabs: analysis::TABS,
     };
 
-    /// Opens the patches beside the settings file of `config`, the MIDI ports and
-    /// the MCP server, and plays the patch as it was left. `midi_port` is one more
-    /// input than the settings have.
+    /// Opens the patches beside the settings file of `config`, and the MIDI ports
+    /// and the MCP server of the app's settings, and plays the patch as it was left.
     ///
     /// Start the audio with `engine` first: what this plays waits in its queue.
     pub fn new(
         ctx: &egui::Context,
         engine: SynthEngineBridge,
-        mut config: Config,
-        midi_port: Option<String>,
+        config: Config,
         host: &HostState,
     ) -> Self {
         let filter_type = Arc::new(Mutex::new(config.filter_type));
-        let midi_inputs = open_midi(&engine, &mut config, midi_port);
+        let midi_inputs = open_midi(&engine, &config, &host.desktop.midi);
 
         let mut design = DesignState::default();
         config.analysis.apply_to(&mut design);
@@ -120,8 +119,8 @@ impl Rev2 {
         engine.control.set_source_engine(source_engine);
 
         let mut mcp = McpServerManager::new();
-        if config.settings.mcp.enabled {
-            mcp.apply(&config.settings.mcp, ctx);
+        if host.desktop.mcp.enabled {
+            mcp.apply(&host.desktop.mcp, ctx);
         }
 
         Self {
@@ -181,7 +180,7 @@ impl Rev2 {
         control.set_source_engine(self.params_state.source_engine);
         control.set_blep_method(self.params_state.blep_method);
         control.set_measured_bank(self.params_state.measured_bank);
-        control.set_midi_clock_mode(settings.midi.clock_mode);
+        control.set_midi_clock_mode(host.desktop.midi.clock_mode);
         control.set_multi_mode(settings.multi_mode());
     }
 
@@ -344,7 +343,7 @@ impl Rev2 {
             &mut self.pattern_view,
             &self.engine.control,
             &mut self.filter_type.lock(),
-            self.config.settings.midi.output_port.as_deref(),
+            host.desktop.midi.output(INSTRUMENT).port.as_deref(),
             host.synth_muted(),
         );
     }
@@ -378,7 +377,6 @@ impl Rev2 {
             &mut self.mcp,
         );
         if save_now {
-            self.config.save();
             host.desktop.save();
         }
     }
@@ -390,12 +388,6 @@ impl Rev2 {
             filter_type: self.filter_type.clone(),
             control: self.engine.control.clone(),
         }
-    }
-
-    /// Keeps how the window is for [`Rev2Config::window_settings`], from the next
-    /// [`Self::save`] on.
-    pub fn remember_window(&mut self, window: WindowSettings) {
-        self.config.set_window_settings(window);
     }
 
     /// Writes what changed of the settings, the live patch and the history.
@@ -514,7 +506,7 @@ impl Rev2 {
             reverb_algorithm: self.config.settings.reverb_algorithm,
             sample_rate: host.audio.sample_rate,
             render_threads: self.config.settings.render_threads,
-            allow_overwrite: self.config.settings.mcp.allow_overwrite_patches,
+            allow_overwrite: host.desktop.mcp.allow_overwrite_patches,
             created_patches: &mut self.mcp_created_patches,
             buffers: &mut self.mcp_buffers,
             changes: &mut library_changes,
@@ -584,29 +576,22 @@ impl Rev2 {
 /// engine.
 fn open_midi(
     engine: &SynthEngineBridge,
-    config: &mut Config,
-    midi_port: Option<String>,
+    config: &Config,
+    settings: &MidiSettings,
 ) -> MidiInputManager {
     let control = &engine.control;
     let mut midi_inputs = MidiInputManager::new(control.clone(), control.midi_output());
-    let multi_mode = config.settings.multi_mode();
-    let settings = &mut config.settings.midi;
-    if let Some(port) = midi_port
-        && !settings.inputs.iter().any(|entry| entry.port == port)
-    {
-        settings.inputs.push(MidiInputEntry::new(port));
-    }
-    settings.normalize();
     midi_inputs.sync(
         &settings.inputs,
         settings.clock_source.as_deref(),
         settings.clock_mode,
     );
     control.set_midi_clock_mode(settings.clock_mode);
-    control.set_multi_mode(multi_mode);
-    control.set_midi_output_clock_mode(settings.output_clock_mode);
-    control.midi_output().set_channel(settings.output_channel);
-    control.set_midi_output_port(settings.output_port.as_deref());
+    control.set_multi_mode(config.settings.multi_mode());
+    let output = settings.output(INSTRUMENT);
+    control.set_midi_output_clock_mode(output.clock_mode);
+    control.midi_output().set_channel(output.channel);
+    control.set_midi_output_port(output.port.as_deref());
     midi_inputs
 }
 
@@ -781,17 +766,11 @@ mod tests {
         let mut app = Fixture::new();
         app.rev2.deck.patch.layer_a.filter.cutoff = 321.0;
         *app.rev2.filter_type.lock() = synth_core::dsp::FilterType::PassThrough;
-        let mut window = app.rev2.config.window_settings();
-        window.tab = Tab::Settings;
-        window.monitor = Monitor::Both;
-        app.rev2.remember_window(window);
         app.rev2.close();
         app.rev2.save();
 
         let (dir, again) = (app.dir.path().to_owned(), Fixture::open(app.dir));
         assert_eq!(again.rev2.deck.patch.layer_a.filter.cutoff, 321.0);
-        let window = again.rev2.config.window_settings();
-        assert!(window.tab == Tab::Settings && window.monitor == Monitor::Both);
         assert_eq!(
             again.rev2.engine_options().filter_type,
             synth_core::dsp::FilterType::PassThrough
@@ -821,7 +800,7 @@ mod tests {
             let bridge = SynthEngineBridge::new();
             let audio = bridge.rebind();
             let config = Config::load(dir.path().join("config.json")).unwrap();
-            let rev2 = Rev2::new(&ctx, bridge, config, None, &host);
+            let rev2 = Rev2::new(&ctx, bridge, config, &host);
             let mut app = Self {
                 dir,
                 ctx,

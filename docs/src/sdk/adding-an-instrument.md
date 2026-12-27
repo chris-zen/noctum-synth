@@ -118,7 +118,7 @@ synth-desktop-core/src/          shared; names no instrument
 ├── render.rs                    input mix, analysis capture and timing around an instrument
 ├── host.rs                      what the app and an instrument tell each other
 ├── analysis/, viewport.rs       oscilloscope, spectrum, VU meter, windows
-├── config.rs                    config root, desktop settings, MIDI settings type
+├── config.rs                    config root, the app's settings, settings files
 ├── library/, patches/           patch files, live patch, patch bar, browser, history
 ├── widgets.rs, layout.rs        knobs and toggles, module frames
 ├── icons.rs, theme.rs           icon buttons, colours by role
@@ -153,8 +153,10 @@ the audio to be started again. The app plays one instrument at a time. It has no
 way to choose one yet, because there is only the Rev2.
 The panels follow the [Desktop UI Style Guide](desktop-ui.md).
 
-Settings follow the same line: audio devices and theme are shared and live in
-`desktop.json`; everything else lives in a folder named after the instrument.
+Settings follow the same line. What is about the computer or the window is the
+app's and lives in `desktop.json`: audio, MIDI, the MCP server, the theme. In it the
+instrument has a MIDI output of its own, by its folder
+(`InstrumentInfo::folder`). Everything else lives in that folder.
 The layout is described once, in
 [Desktop Application](../apps/desktop.md#where-files-are-kept).
 

@@ -41,6 +41,7 @@ use synth_prophet::rev2::{
 };
 
 use crate::{
+    config::INSTRUMENT,
     engine::{
         SequencerPlaybackStatus, SynthEngineAudio, SynthEngineBridge, create_synth_engine_bridge,
     },
@@ -490,26 +491,27 @@ impl SettingsPage {
         self.machine.audio_inputs = vec!["Fixture Line In".into()];
         self.machine.output_channels = Some(4);
         self.machine.input_channels = Some(2);
-        let midi = &mut self.settings.midi;
+        let midi = &mut self.host.desktop.midi;
         midi.inputs = ["Fixture Keys", "Unplugged Controller"]
             .map(|port| MidiInputEntry::new(port.to_owned()))
             .into();
-        midi.output_port = Some("Fixture Synth".into());
+        midi.output_mut(INSTRUMENT).port = Some("Fixture Synth".into());
         midi.clock_mode = MidiClockMode::Slave;
         self.settings.multi_mode_channel = Some(0);
         self.settings.two_pole_self_oscillation = true;
-        self.settings.mcp.enabled = true;
-        self.settings.mcp.allow_lan = true;
-        self.settings.mcp.auth_token = "fixture-token".into();
+        self.host.desktop.mcp.enabled = true;
+        self.host.desktop.mcp.allow_lan = true;
+        self.host.desktop.mcp.auth_token = "fixture-token".into();
         self.host.desktop.audio_device = Some("Fixture Speakers".into());
         self.host.desktop.audio_input = Some("Unplugged Mixer".into());
         self.host.desktop.sample_rate = Some(48_000);
     }
 
     fn serve(&mut self) {
-        self.settings.mcp.enabled = true;
-        let address = SocketAddr::from(([127, 0, 0, 1], self.settings.mcp.port));
-        self.mcp.pretend_running(&self.settings.mcp, address);
+        let settings = &mut self.host.desktop.mcp;
+        settings.enabled = true;
+        let address = SocketAddr::from(([127, 0, 0, 1], settings.port));
+        self.mcp.pretend_running(settings, address);
     }
 
     fn show(&mut self, ui: &mut egui::Ui) {

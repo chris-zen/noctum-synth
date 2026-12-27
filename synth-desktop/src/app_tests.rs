@@ -13,16 +13,15 @@ use tempfile::TempDir;
 use synth_desktop_core::{
     allocations::{self, CountingAllocator},
     audio::{AppliedAudioConfig, AudioBuffers, AudioManager, OfflineAudio},
-    config::SettingsFile,
+    host::Tab,
     layout_record::Screen,
-    render::{HostRenderer, RenderBridge},
+    render::{HostRenderer, Monitor, RenderBridge},
 };
-use synth_desktop_prophet_rev2 as rev2;
 
 use crate::{
     app::App,
     engine::{EngineLinks, RenderOptions, Renderer, start_offline},
-    open_app,
+    load_settings, open_app,
 };
 
 const SAMPLE_RATE: u32 = 48_000;
@@ -197,6 +196,39 @@ fn the_app_opens_as_it_was_left() {
     assert_eq!(files(&app.quit()), saved);
 }
 
+/// The Rev2's file had all of it before the app had settings of its own.
+#[test]
+fn the_app_opens_as_an_older_build_was_left() {
+    let dir = new_folder();
+    let path = dir.path().join("prophet-rev2/config.json");
+    let old = r#"{
+        "active_tab": "Sequencer",
+        "monitor": "both",
+        "computer_keyboard": true,
+        "settings": { "filter_oversampling": "off", "render_threads": 1 }
+    }"#;
+    std::fs::write(&path, old).unwrap();
+
+    let mut app = Noctum::open(dir);
+    assert!(app.shows("Restart rows"), "not the Sequencer");
+    app.play();
+    app.key(Key::A, true);
+    assert!(app.play().peak > AUDIBLE, "Keys is off");
+    app.key(Key::A, false);
+
+    // The app has its own now, and leaves the old ones.
+    app.click_bar("Sound");
+    let dir = app.quit();
+    let (config, desktop) = load_settings(dir.path()).unwrap();
+    assert_eq!(desktop.instrument.as_deref(), Some("prophet-rev2"));
+    assert!(desktop.window.tab == Tab::Sound && desktop.window.monitor == Monitor::Both);
+    let left = config.unused();
+    assert_eq!(
+        (&left["active_tab"], &left["monitor"]),
+        (&"Sequencer".into(), &"both".into())
+    );
+}
+
 #[test]
 fn a_new_audio_session_plays_the_sound_as_it_is() {
     let mut app = Noctum::open(new_folder());
@@ -244,8 +276,7 @@ impl Noctum {
     fn open(dir: TempDir) -> Self {
         let screen = Screen::new(WINDOW, true);
         let cc = eframe::CreationContext::_new_kittest(screen.ctx.clone());
-        let config = rev2::Config::load(dir.path().join("prophet-rev2/config.json")).unwrap();
-        let desktop = SettingsFile::load(dir.path().join("desktop.json")).unwrap();
+        let (config, desktop) = load_settings(dir.path()).unwrap();
         let links = EngineLinks::default();
         let render = RenderBridge::new();
         let (manager, audio) = AudioManager::offline();

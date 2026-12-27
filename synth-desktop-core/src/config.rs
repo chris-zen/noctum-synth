@@ -1,7 +1,8 @@
-//! Where the apps keep their settings and patches.
+//! Where the app keeps its settings and the instruments' files.
 //!
-//! The config root holds `desktop.json`, the settings every instrument app
-//! shares (audio devices, theme), and one folder per instrument for the rest.
+//! The config root holds `desktop.json`, the settings of the app
+//! ([`DesktopSettings`]), and one folder per instrument for what is the
+//! instrument's.
 
 use std::{
     collections::BTreeMap,
@@ -19,7 +20,7 @@ use serde_json::Value;
 
 use synth_core::midi::clock::MidiClockMode;
 
-use crate::{audio::AudioConfig, midi::MidiInputEntry};
+use crate::{audio::AudioConfig, host::WindowSettings, mcp::McpSettings, midi::MidiInputEntry};
 
 const APP_NAME_FOLDER: &str = "Noctum";
 
@@ -49,6 +50,8 @@ pub fn instrument_dir(name: &str) -> Option<PathBuf> {
 }
 
 const DESKTOP_FILE: &str = "desktop.json";
+/// See [`SettingsFile::backup`].
+const DESKTOP_BACKUP: &str = "desktop.backup.json";
 
 /// The entries of a settings file, by name.
 pub type Entries = serde_json::Map<String, Value>;
@@ -91,6 +94,9 @@ pub struct SettingsFile<T> {
     /// objects, also saved back.
     unknown: Entries,
     value: T,
+    /// Gets everything that the file gets. A build that has no field for an entry
+    /// and does not keep it takes it out of the file, but does not know this one.
+    backup: Option<PathBuf>,
     /// What the file holds after the last successful save, so an unchanged
     /// file is not written again.
     saved: Option<String>,
@@ -124,6 +130,7 @@ impl<T: Default + Serialize + DeserializeOwned> SettingsFile<T> {
             unreadable: Entries::new(),
             unknown: Entries::new(),
             value,
+            backup: None,
             saved: None,
         }
     }
@@ -155,6 +162,7 @@ impl<T: Default + Serialize + DeserializeOwned> SettingsFile<T> {
             unreadable,
             unknown,
             value,
+            backup: None,
             saved: None,
         })
     }
@@ -167,6 +175,14 @@ impl<T: Default + Serialize + DeserializeOwned> SettingsFile<T> {
     /// could not read them.
     pub fn unreadable_keys(&self) -> impl Iterator<Item = &str> {
         self.unreadable.keys().map(String::as_str)
+    }
+
+    /// The entries that this build only keeps in the file: those it has no field
+    /// for and those it could not read.
+    pub fn unused(&self) -> Entries {
+        let mut entries = self.unknown.clone();
+        entries.extend(self.unreadable.clone());
+        entries
     }
 
     pub fn to_json(&self) -> Option<String> {
@@ -198,7 +214,8 @@ impl<T: Default + Serialize + DeserializeOwned> SettingsFile<T> {
         if self.saved.as_deref() == Some(serialized.as_str()) {
             return;
         }
-        if replace_file(&self.path, &serialized).is_ok() {
+        let mut files = std::iter::once(&self.path).chain(&self.backup);
+        if files.all(|path| replace_file(path, &serialized).is_ok()) {
             self.saved = Some(serialized);
         }
     }
@@ -211,6 +228,12 @@ fn read_entries(path: &Path) -> Result<Entries, ConfigError> {
             .map_err(|error| ConfigError::Parse(path.to_owned(), error)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Entries::new()),
         Err(error) => Err(ConfigError::Io(path.to_owned(), error)),
+    }
+}
+
+fn add_missing(entries: &mut Entries, others: Entries) {
+    for (key, value) in others {
+        entries.entry(key).or_insert(value);
     }
 }
 
@@ -285,11 +308,14 @@ fn create_private(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
-/// Settings every instrument app shares: which audio device to use and how the
-/// window looks. They live in `desktop.json` at the config root.
+/// The settings of the app, the same whichever instrument is selected. They live
+/// in `desktop.json` at the config root.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DesktopSettings {
+    /// The instrument that is selected, by [`crate::host::InstrumentInfo::folder`].
+    /// It may be one that this build does not have.
+    pub instrument: Option<String>,
     pub audio_device: Option<String>,
     /// Stereo pair played on each output device, by device name.
     pub audio_output_pairs: BTreeMap<String, u16>,
@@ -297,29 +323,54 @@ pub struct DesktopSettings {
     /// Stereo pair captured from each input device, by device name.
     pub audio_input_pairs: BTreeMap<String, u16>,
     pub sample_rate: Option<u32>,
+    pub midi: MidiSettings,
+    pub mcp: McpSettings,
     pub dark_theme: bool,
+    /// Entries of their own in the file, so that one from another build does not
+    /// take the others with it.
+    #[serde(flatten)]
+    pub window: WindowSettings,
 }
 
 impl Default for DesktopSettings {
     fn default() -> Self {
         Self {
+            instrument: None,
             audio_device: None,
             audio_output_pairs: BTreeMap::new(),
             audio_input: None,
             audio_input_pairs: BTreeMap::new(),
             sample_rate: None,
+            midi: MidiSettings::default(),
+            mcp: McpSettings::default(),
             dark_theme: true,
+            window: WindowSettings::default(),
         }
     }
 }
 
 impl DesktopSettings {
-    /// Reads `desktop.json` from the config root.
-    pub fn load() -> Result<SettingsFile<Self>, ConfigError> {
-        let path = config_root()
-            .ok_or(ConfigError::NoConfigDir)?
-            .join(DESKTOP_FILE);
-        SettingsFile::load(path)
+    /// Reads `desktop.json` in the config root `root`.
+    ///
+    /// Entries that the file does not have are filled in: from the backup, if an
+    /// older build has taken them out, else from `older`, which are entries of the
+    /// same form that were in an instrument's file before they became the app's.
+    /// From the first save on they are in the file, and `older` counts no more.
+    pub fn load(root: &Path, older: Entries) -> Result<SettingsFile<Self>, ConfigError> {
+        let path = root.join(DESKTOP_FILE);
+        let backup = root.join(DESKTOP_BACKUP);
+        let mut entries = read_entries(&path)?;
+        let all = to_entries(&Self::default()).unwrap_or_default();
+        // A damaged backup is no matter while nothing is needed from it.
+        if all.keys().any(|key| !entries.contains_key(key)) {
+            add_missing(&mut entries, read_entries(&backup)?);
+        }
+        add_missing(&mut entries, older);
+
+        let mut file = SettingsFile::<Self>::from_entries(path, entries)?;
+        file.backup = Some(backup);
+        file.midi.normalize();
+        Ok(file)
     }
 
     /// Audio configuration described by these settings, with the choices of
@@ -377,21 +428,34 @@ fn saved_pair(pairs: &BTreeMap<String, u16>, device: Option<&str>) -> u16 {
         .unwrap_or(0)
 }
 
-/// MIDI choices an instrument app keeps in its own folder, since each
-/// instrument listens to its own controllers.
-#[derive(Clone, Default, Serialize, Deserialize)]
+/// The MIDI ports of the app and what it does with them.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MidiSettings {
     pub inputs: Vec<MidiInputEntry>,
-    pub output_port: Option<String>,
-    /// Zero-based MIDI channel used for outgoing messages; 0 is channel 1.
-    pub output_channel: u8,
     pub clock_mode: MidiClockMode,
     pub clock_source: Option<String>,
-    pub output_clock_mode: MidiClockMode,
+    /// The output of each instrument, by its
+    /// [`crate::host::InstrumentInfo::folder`].
+    pub outputs: BTreeMap<String, MidiOutputSettings>,
 }
 
 impl MidiSettings {
+    /// Listens to `port` too, if it does not yet.
+    pub fn add_input(&mut self, port: String) {
+        if !self.inputs.iter().any(|entry| entry.port == port) {
+            self.inputs.push(MidiInputEntry::new(port));
+        }
+    }
+
+    pub fn output(&self, instrument: &str) -> MidiOutputSettings {
+        self.outputs.get(instrument).cloned().unwrap_or_default()
+    }
+
+    pub fn output_mut(&mut self, instrument: &str) -> &mut MidiOutputSettings {
+        self.outputs.entry(instrument.to_owned()).or_default()
+    }
+
     /// Drops choices that cannot hold: a clock source that is not one of the
     /// inputs, an output channel above 16, and clock modes the app does not offer.
     pub fn normalize(&mut self) {
@@ -406,15 +470,36 @@ impl MidiSettings {
             MidiClockMode::Off | MidiClockMode::Slave | MidiClockMode::Master => self.clock_mode,
             MidiClockMode::SlaveThru | MidiClockMode::SlaveNoStartStop => MidiClockMode::Slave,
         };
-        if !self.output_clock_mode.is_supported() {
-            self.output_clock_mode = MidiClockMode::Off;
+        for output in self.outputs.values_mut() {
+            if !output.clock_mode.is_supported() {
+                output.clock_mode = MidiClockMode::Off;
+            }
+            output.channel = output.channel.min(15);
         }
-        self.output_channel = self.output_channel.min(15);
     }
+}
+
+/// The hardware that an instrument plays along with.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MidiOutputSettings {
+    pub port: Option<String>,
+    /// Zero-based MIDI channel of what is sent; 0 is channel 1.
+    pub channel: u8,
+    /// The clock mode that the hardware is set to.
+    pub clock_mode: MidiClockMode,
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+    use tempfile::TempDir;
+
+    use crate::{
+        analysis::real_time::RealTimeViewConfig, host::Tab, mcp::generate_token, render::Monitor,
+        viewport::WindowGeometry,
+    };
+
     use super::*;
 
     #[derive(Default, Serialize, Deserialize)]
@@ -491,13 +576,10 @@ mod tests {
 
         let saved = saved(&file);
 
-        assert_eq!(
-            saved["removed"],
-            serde_json::json!({ "list": [1, { "a": null }] })
-        );
+        assert_eq!(saved["removed"], json!({ "list": [1, { "a": null }] }));
         assert_eq!(
             saved["inner"],
-            serde_json::json!({ "level": 6, "removed": { "x": 1 }, "deeper": { "a": 1 } })
+            json!({ "level": 6, "removed": { "x": 1 }, "deeper": { "a": 1 } })
         );
         assert_eq!(saved["mode"], "from_a_newer_build");
     }
@@ -511,8 +593,8 @@ mod tests {
 
         let saved = saved(&file);
 
-        assert_eq!(saved["places"], serde_json::json!({ "b": 2 }));
-        assert_eq!(saved["inner"]["deeper"], serde_json::json!({}));
+        assert_eq!(saved["places"], json!({ "b": 2 }));
+        assert_eq!(saved["inner"]["deeper"], json!({}));
     }
 
     /// Both names in one file, or both choices, could not be read again.
@@ -523,19 +605,16 @@ mod tests {
         renamed.inner.level = 6;
         assert_eq!(
             saved(&renamed)["inner"],
-            serde_json::json!({ "level": 6, "deeper": {} })
+            json!({ "level": 6, "deeper": {} })
         );
 
         let mut changed = file(r#"{ "shape": { "Round": { "size": 2, "unknown": 1 } } }"#);
         assert_eq!(
             saved(&changed)["shape"],
-            serde_json::json!({ "Round": { "size": 2, "unknown": 1 } })
+            json!({ "Round": { "size": 2, "unknown": 1 } })
         );
         changed.shape = Shape::Square { side: 3 };
-        assert_eq!(
-            saved(&changed)["shape"],
-            serde_json::json!({ "Square": { "side": 3 } })
-        );
+        assert_eq!(saved(&changed)["shape"], json!({ "Square": { "side": 3 } }));
     }
 
     #[test]
@@ -607,13 +686,123 @@ mod tests {
     }
 
     #[test]
-    fn desktop_and_midi_settings_share_no_keys() {
-        let desktop = serde_json::to_value(DesktopSettings::default()).unwrap();
-        let midi = serde_json::to_value(MidiSettings::default()).unwrap();
-
-        for key in desktop.as_object().unwrap().keys() {
-            assert!(midi.get(key).is_none(), "{key} is in both");
+    fn every_entry_is_read_again() {
+        let root = tempfile::tempdir().unwrap();
+        let mut settings = load(root.path(), json!({}));
+        change_everything(&mut settings);
+        settings.save();
+        let saved = entries_of(&root, DESKTOP_FILE);
+        let defaults = to_entries(&DesktopSettings::default()).unwrap();
+        assert!(saved.keys().eq(defaults.keys()));
+        for (key, value) in &saved {
+            // Not in the message, as one of them holds a token.
+            assert!(*value != defaults[key], "{key} was not changed");
         }
+
+        // There is nothing left to take from elsewhere.
+        load(
+            root.path(),
+            json!({ "tab": "Settings", "mcp": { "port": 1 } }),
+        )
+        .save();
+        assert!(entries_of(&root, DESKTOP_FILE) == saved);
+        assert!(entries_of(&root, DESKTOP_BACKUP) == saved);
+    }
+
+    #[test]
+    fn entries_the_file_lacks_are_filled_in_once() {
+        let root = tempfile::tempdir().unwrap();
+        write(
+            &root,
+            DESKTOP_FILE,
+            r#"{ "sample_rate": 96000, "tab": "Sequencer" }"#,
+        );
+        let older = json!({
+            "sample_rate": 44100,
+            "tab": "Settings",
+            "monitor": "both",
+            "midi": { "inputs": [{ "port": "Keys" }], "clock_source": "Gone" },
+        });
+
+        let mut settings = load(root.path(), older.clone());
+        assert_eq!(settings.sample_rate, Some(96_000));
+        assert_eq!(settings.window.tab, Tab::Sequencer);
+        assert_eq!(settings.window.monitor, Monitor::Both);
+        assert_eq!(settings.midi.inputs[0].port, "Keys");
+        assert_eq!(settings.midi.clock_source, None);
+
+        settings.window.monitor = Monitor::Synth;
+        settings.midi.inputs.clear();
+        settings.save();
+        let settings = load(root.path(), older);
+        assert_eq!(settings.window.monitor, Monitor::Synth);
+        assert!(settings.midi.inputs.is_empty());
+    }
+
+    /// Those builds know the file, but not all that is in it now.
+    #[test]
+    fn what_an_older_build_takes_out_of_the_file_comes_back() {
+        let root = tempfile::tempdir().unwrap();
+        let mut settings = load(root.path(), json!({}));
+        change_everything(&mut settings);
+        settings.save();
+        let saved = entries_of(&root, DESKTOP_FILE);
+
+        write(
+            &root,
+            DESKTOP_FILE,
+            r#"{ "audio_device": "Other", "sample_rate": null, "dark_theme": true }"#,
+        );
+        load(
+            root.path(),
+            json!({ "tab": "Sound", "mcp": { "port": 2000 } }),
+        )
+        .save();
+
+        let mut expected = saved;
+        expected["audio_device"] = "Other".into();
+        expected["sample_rate"] = Value::Null;
+        expected["dark_theme"] = true.into();
+        assert!(entries_of(&root, DESKTOP_FILE) == expected);
+    }
+
+    #[test]
+    fn an_entry_from_another_build_is_kept_and_takes_no_other_with_it() {
+        let root = tempfile::tempdir().unwrap();
+        write(
+            &root,
+            DESKTOP_FILE,
+            r#"{ "monitor": "headphones", "computer_keyboard": true, "new": { "x": 1 } }"#,
+        );
+        let mut settings = load(root.path(), json!({ "monitor": "both", "tab": "Mixer" }));
+        assert_eq!(settings.window.monitor, Monitor::default());
+        assert_eq!(settings.window.tab, Tab::default());
+        assert!(settings.window.computer_keyboard);
+        settings.save();
+
+        let saved = entries_of(&root, DESKTOP_FILE);
+        assert_eq!(saved["monitor"], "headphones");
+        assert_eq!(saved["tab"], "Mixer");
+        assert_eq!(saved["new"], json!({ "x": 1 }));
+    }
+
+    #[test]
+    fn a_damaged_file_is_reported_and_left_alone() {
+        for broken in [DESKTOP_FILE, DESKTOP_BACKUP] {
+            let root = tempfile::tempdir().unwrap();
+            write(&root, broken, r#"{ "tab": "Sett"#);
+            let error = DesktopSettings::load(root.path(), Entries::new());
+            assert!(error.err().unwrap().to_string().contains(broken));
+            let left = std::fs::read_to_string(root.path().join(broken)).unwrap();
+            assert_eq!(left, r#"{ "tab": "Sett"#);
+        }
+
+        // Unless nothing is needed from it.
+        let root = tempfile::tempdir().unwrap();
+        load(root.path(), json!({})).save();
+        write(&root, DESKTOP_BACKUP, "");
+        load(root.path(), json!({})).save();
+        assert!(!entries_of(&root, DESKTOP_BACKUP).is_empty());
     }
 
     #[test]
@@ -660,41 +849,96 @@ mod tests {
     }
 
     #[test]
-    fn midi_settings_without_an_output_channel_send_on_the_first() {
-        let settings: MidiSettings = serde_json::from_str(r#"{ "output_port": "Rev2" }"#).unwrap();
+    fn an_output_without_a_channel_sends_on_the_first() {
+        let settings: MidiSettings =
+            serde_json::from_str(r#"{ "outputs": { "a": { "port": "Synth" } } }"#).unwrap();
 
-        assert_eq!(settings.output_channel, 0);
+        assert_eq!(settings.output("a").port.as_deref(), Some("Synth"));
+        assert_eq!(settings.output("a").channel, 0);
+        assert_eq!(settings.output("b").port, None);
     }
 
     #[test]
     fn output_channel_roundtrips_and_is_clamped() {
-        let mut settings = MidiSettings {
-            output_channel: 9,
-            ..MidiSettings::default()
-        };
+        let mut settings = MidiSettings::default();
+        settings.output_mut("a").channel = 9;
         let json = serde_json::to_string(&settings).unwrap();
         let restored: MidiSettings = serde_json::from_str(&json).unwrap();
-        assert_eq!(restored.output_channel, 9);
+        assert_eq!(restored.output("a").channel, 9);
 
-        settings.output_channel = 200;
+        settings.output_mut("a").channel = 200;
         settings.normalize();
-        assert_eq!(settings.output_channel, 15);
+        assert_eq!(settings.output("a").channel, 15);
     }
 
     #[test]
     fn normalize_drops_modes_and_sources_that_cannot_hold() {
         let mut settings = MidiSettings {
             clock_mode: MidiClockMode::SlaveNoStartStop,
-            output_clock_mode: MidiClockMode::Master,
             clock_source: Some("Gone".into()),
             ..MidiSettings::default()
         };
+        settings.output_mut("a").clock_mode = MidiClockMode::Master;
 
         settings.normalize();
 
         assert_eq!(settings.clock_mode, MidiClockMode::Slave);
-        assert_eq!(settings.output_clock_mode, MidiClockMode::Off);
+        assert_eq!(settings.output("a").clock_mode, MidiClockMode::Off);
         assert_eq!(settings.clock_source, None);
+    }
+
+    fn load(root: &Path, older: Value) -> SettingsFile<DesktopSettings> {
+        let Value::Object(older) = older else {
+            panic!("no entries");
+        };
+        DesktopSettings::load(root, older).unwrap()
+    }
+
+    /// Gives every entry another value than it has at first.
+    fn change_everything(settings: &mut DesktopSettings) {
+        let place = WindowGeometry {
+            x: 1.0,
+            y: 2.0,
+            w: 900.0,
+            h: 700.0,
+        };
+        let mut real_time = RealTimeViewConfig::default();
+        real_time.fft.fft_size = 1024;
+        let mut midi = MidiSettings::default();
+        midi.add_input("Keys".into());
+        midi.output_mut("a").port = Some("Synth".into());
+        *settings = DesktopSettings {
+            instrument: Some("a".into()),
+            audio_device: Some("Speakers".into()),
+            audio_output_pairs: BTreeMap::from([("Speakers".into(), 1)]),
+            audio_input: Some("Line In".into()),
+            audio_input_pairs: BTreeMap::from([("Line In".into(), 2)]),
+            sample_rate: Some(96_000),
+            midi,
+            mcp: McpSettings {
+                auth_token: generate_token(),
+                ..McpSettings::default()
+            },
+            dark_theme: false,
+            window: WindowSettings {
+                tab: Tab::Settings,
+                main_viewport: Some(place),
+                analysis_open: true,
+                analysis_viewport: Some(place),
+                analysis_tab: 2,
+                real_time,
+                monitor: Monitor::Both,
+                computer_keyboard: true,
+            },
+        };
+    }
+
+    fn write(root: &TempDir, name: &str, contents: &str) {
+        std::fs::write(root.path().join(name), contents).unwrap();
+    }
+
+    fn entries_of(root: &TempDir, name: &str) -> Entries {
+        read_entries(&root.path().join(name)).unwrap()
     }
 
     fn file(contents: &str) -> SettingsFile<Sample> {

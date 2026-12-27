@@ -23,8 +23,8 @@ use synth_desktop_core::{
 };
 
 use crate::{
-    audio_render::EngineOptions, engine::SynthEngineControl, mcp::McpServerManager, midi,
-    render_threads::RenderThreads,
+    audio_render::EngineOptions, config::INSTRUMENT, engine::SynthEngineControl,
+    mcp::McpServerManager, midi, render_threads::RenderThreads,
 };
 
 /// Number of MIDI channels.
@@ -90,13 +90,11 @@ fn midi_output_channel_picker(ui: &mut egui::Ui, channel: &mut u8) {
         .on_hover_text("MIDI channel this output sends on");
 }
 
-/// The choices on the Settings tab that are in
-/// `prophet-rev2/config.json`. The audio device and theme are shared by every
-/// instrument and live in `desktop.json` (see [`DesktopSettings`]).
+/// The choices on the Settings tab that are the Rev2's, in
+/// `prophet-rev2/config.json`. The others are the app's (see
+/// [`DesktopSettings`]).
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Settings {
-    #[serde(default)]
-    pub midi: MidiSettings,
     /// The MIDI channel of layer A in Multi Mode, from 0, with layer B on the
     /// next; `None` is off.
     #[serde(default)]
@@ -123,8 +121,6 @@ pub struct Settings {
     pub measured_bank_id: String,
     #[serde(default)]
     pub blep_method_id: Option<String>,
-    #[serde(default)]
-    pub mcp: McpSettings,
 }
 
 impl Settings {
@@ -146,7 +142,6 @@ impl Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            midi: MidiSettings::default(),
             multi_mode_channel: None,
             filter_oversampling: FilterOversampling::Auto,
             render_threads: RenderThreads::AUTO,
@@ -157,7 +152,6 @@ impl Default for Settings {
             source_engine_id: default_source_engine_id(),
             measured_bank_id: default_measured_bank_id(),
             blep_method_id: None,
-            mcp: McpSettings::default(),
         }
     }
 }
@@ -193,10 +187,7 @@ pub fn show(
     midi_inputs: &mut midi::MidiInputManager,
     mcp: &mut McpServerManager,
 ) -> bool {
-    let previous_clock_mode = settings.midi.clock_mode;
-    let previous_clock_source = settings.midi.clock_source.clone();
-    let previous_output_clock_mode = settings.midi.output_clock_mode;
-    let previous_output_channel = settings.midi.output_channel;
+    let previous = host.desktop.midi.clone();
     let previous_multi_mode = settings.multi_mode();
     midi_inputs.refresh_available_ports();
     control.midi_output().refresh_available_ports();
@@ -214,29 +205,23 @@ pub fn show(
         &machine,
     );
 
-    midi_inputs.sync(
-        &settings.midi.inputs,
-        settings.midi.clock_source.as_deref(),
-        settings.midi.clock_mode,
-    );
-    if settings.midi.clock_mode != previous_clock_mode {
-        control.set_midi_clock_mode(settings.midi.clock_mode);
-    } else if settings.midi.clock_source != previous_clock_source
-        && settings.midi.clock_mode.receives_clock()
-    {
+    let midi = &host.desktop.midi;
+    midi_inputs.sync(&midi.inputs, midi.clock_source.as_deref(), midi.clock_mode);
+    if midi.clock_mode != previous.clock_mode {
+        control.set_midi_clock_mode(midi.clock_mode);
+    } else if midi.clock_source != previous.clock_source && midi.clock_mode.receives_clock() {
         control.set_midi_clock_mode(MidiClockMode::Off);
-        control.set_midi_clock_mode(settings.midi.clock_mode);
+        control.set_midi_clock_mode(midi.clock_mode);
     }
-    if settings.midi.output_clock_mode != previous_output_clock_mode {
-        control.set_midi_output_clock_mode(settings.midi.output_clock_mode);
+    let (output, previous_output) = (midi.output(INSTRUMENT), previous.output(INSTRUMENT));
+    if output.clock_mode != previous_output.clock_mode {
+        control.set_midi_output_clock_mode(output.clock_mode);
     }
     if settings.multi_mode() != previous_multi_mode {
         control.set_multi_mode(settings.multi_mode());
     }
-    if settings.midi.output_channel != previous_output_channel {
-        control
-            .midi_output()
-            .set_channel(settings.midi.output_channel);
+    if output.channel != previous_output.channel {
+        control.midi_output().set_channel(output.channel);
     }
     save_now
 }
@@ -302,7 +287,7 @@ pub(crate) fn page(
             midi_settings_panel(
                 ui,
                 full_width,
-                &mut settings.midi,
+                &mut host.desktop.midi,
                 &mut settings.multi_mode_channel,
                 midi_inputs,
                 control,
@@ -336,7 +321,7 @@ pub(crate) fn page(
             });
             ui.add_space(PANEL_SPACING);
 
-            mcp_panel(ui, full_width, &mut settings.mcp, mcp, &mut save_now);
+            mcp_panel(ui, full_width, &mut host.desktop.mcp, mcp, &mut save_now);
             ui.add_space(PANEL_SPACING);
 
             general_panel(ui, full_width, &mut host.desktop);
@@ -474,7 +459,8 @@ fn midi_settings_panel(
 
                 ui.separator();
 
-                let configured_outputs = midi.output_port.iter().cloned().collect::<Vec<_>>();
+                let output = midi.output_mut(INSTRUMENT);
+                let configured_outputs = output.port.iter().cloned().collect::<Vec<_>>();
                 let merged_outputs = merged_port_list(midi_output_ports, &configured_outputs);
 
                 settings_column(
@@ -488,7 +474,7 @@ fn midi_settings_panel(
                             ui.label("No MIDI output devices detected.");
                         }
                         for port in &merged_outputs {
-                            let selected = midi.output_port.as_deref() == Some(port.as_str());
+                            let selected = output.port.as_deref() == Some(port.as_str());
                             let unavailable = selected
                                 && control.midi_output().connection_state()
                                     != PortConnectionState::Connected;
@@ -502,7 +488,7 @@ fn midi_settings_panel(
                                 if ui.selectable_label(selected, label).clicked()
                                     && (!selected || !control.midi_output_connected())
                                 {
-                                    midi.output_port = Some(port.clone());
+                                    output.port = Some(port.clone());
                                     control.set_midi_output_port(Some(port));
                                 }
                                 if selected {
@@ -511,20 +497,20 @@ fn midi_settings_panel(
                                         |ui| {
                                             midi_output_channel_picker(
                                                 ui,
-                                                &mut midi.output_channel,
+                                                &mut output.channel,
                                             );
                                         },
                                     );
                                 }
                             });
                         }
-                        let none_selected = midi.output_port.is_none();
+                        let none_selected = output.port.is_none();
                         if ui
                             .selectable_label(none_selected, "None (disconnect)")
                             .clicked()
                             && !none_selected
                         {
-                            midi.output_port = None;
+                            output.port = None;
                             control.set_midi_output_port(None);
                         }
                     },
@@ -595,6 +581,7 @@ fn midi_settings_panel(
                     ui.strong("MIDI Output Clock");
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
+                        let output = midi.output_mut(INSTRUMENT);
                         for mode in [
                             MidiClockMode::Off,
                             MidiClockMode::Master,
@@ -605,11 +592,11 @@ fn midi_settings_panel(
                             let supported = mode.is_supported();
                             ui.add_enabled_ui(supported, |ui| {
                                 let response = ui.add(egui::Button::selectable(
-                                    midi.output_clock_mode == mode,
+                                    output.clock_mode == mode,
                                     mode.name(),
                                 ));
                                 if response.clicked() {
-                                    midi.output_clock_mode = mode;
+                                    output.clock_mode = mode;
                                 }
                                 if !supported {
                                     response.on_disabled_hover_text(
@@ -1469,17 +1456,6 @@ mod tests {
         );
         assert_eq!(settings.measured_bank_id, MeasuredBankId::ALL[0].0);
         assert_eq!(settings.blep_method_id, None);
-    }
-
-    #[test]
-    fn missing_mcp_settings_keep_the_server_off() {
-        let mut value = serde_json::to_value(Settings::default()).unwrap();
-        value.as_object_mut().unwrap().remove("mcp");
-
-        let settings: Settings = serde_json::from_value(value).unwrap();
-
-        assert_eq!(settings.mcp, McpSettings::default());
-        assert!(!settings.mcp.enabled);
     }
 
     #[test]

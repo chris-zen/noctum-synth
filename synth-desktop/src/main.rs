@@ -13,9 +13,11 @@ mod engine;
 mod instrument;
 mod ui;
 
+use std::path::Path;
+
 use synth_desktop_core::{
     audio::AudioManager,
-    config::{ConfigError, DesktopSettings, SettingsFile},
+    config::{ConfigError, DesktopSettings, SettingsFile, config_root},
     host::HostState,
     render::RenderBridge,
     viewport::main_viewport_builder,
@@ -49,7 +51,8 @@ fn main() -> eframe::Result {
         synth_desktop_core::config::override_config_root(dir);
     }
 
-    let (rev2_config, desktop) = match load_settings() {
+    let root = config_root().ok_or(ConfigError::NoConfigDir);
+    let (rev2_config, desktop) = match root.and_then(|root| load_settings(&root)) {
         Ok(settings) => settings,
         Err(err) => {
             eprintln!("Failed to load configuration: {err}");
@@ -70,7 +73,7 @@ fn main() -> eframe::Result {
     let render = RenderBridge::new();
     let audio_manager = start_audio(&render, links.clone(), audio_config);
 
-    let main_viewport = rev2_config.window_settings().main_viewport;
+    let main_viewport = desktop.window.main_viewport;
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/app-icon.png"))
         .expect("app icon png is valid");
     let native_options = eframe::NativeOptions {
@@ -102,24 +105,23 @@ fn open_app(
     audio_manager: AudioManager<RenderOptions>,
     render: RenderBridge,
     rev2_config: rev2::Config,
-    desktop: SettingsFile<DesktopSettings>,
+    mut desktop: SettingsFile<DesktopSettings>,
     midi_port: Option<String>,
 ) -> App {
-    let window = rev2_config.window_settings();
-    let mut host = HostState::new(desktop);
-    host.tab = window.tab;
-    host.monitor = window.monitor;
-    let rev2 = Rev2::new(&cc.egui_ctx, links.rev2, rev2_config, midi_port, &host);
-    App::new(
-        cc,
-        Instrument::Rev2(rev2),
-        host,
-        audio_manager,
-        render,
-        window,
-    )
+    if let Some(port) = midi_port {
+        desktop.midi.add_input(port);
+    }
+    let host = HostState::new(desktop);
+    let rev2 = Rev2::new(&cc.egui_ctx, links.rev2, rev2_config, &host);
+    App::new(cc, Instrument::Rev2(rev2), host, audio_manager, render)
 }
 
-fn load_settings() -> Result<(rev2::Config, SettingsFile<DesktopSettings>), ConfigError> {
-    Ok((rev2::load_config()?, DesktopSettings::load()?))
+/// Reads the files in the config root `root`. What the app's own does not have
+/// yet comes from the Rev2's, where older builds had it.
+fn load_settings(
+    root: &Path,
+) -> Result<(rev2::Config, SettingsFile<DesktopSettings>), ConfigError> {
+    let rev2 = rev2::load_config(root)?;
+    let desktop = DesktopSettings::load(root, rev2::app_settings(&rev2))?;
+    Ok((rev2, desktop))
 }

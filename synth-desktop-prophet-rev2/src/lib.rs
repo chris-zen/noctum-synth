@@ -7,7 +7,8 @@
 //! between the two. All of it is built on the generic host in
 //! `synth-desktop-core`.
 //!
-//! The order at the start: [`load_config`], then the audio with a [`Renderer`]
+//! The order at the start: [`load_config`], then the app's settings, with what
+//! older builds had of them here ([`app_settings`]), the audio with a [`Renderer`]
 //! from the bridge and [`Rev2Config::engine_options`], then [`Rev2::new`], which
 //! opens the MIDI ports and plays the patch as it was left.
 
@@ -25,7 +26,7 @@ mod render_threads;
 mod ui;
 
 pub use audio_render::{EngineOptions, Renderer};
-pub use config::{Config, Rev2Config, load as load_config};
+pub use config::{Config, Rev2Config, app_settings, load as load_config};
 pub use engine::{SynthEngineAudio, SynthEngineBridge};
 pub use instrument::Rev2;
 pub use ui::analysis::AnalysisViews;

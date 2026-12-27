@@ -14,7 +14,7 @@ use eframe::egui;
 
 use synth_desktop_core::{
     computer_keyboard::KeyboardNote,
-    host::{EngineStatus, HostState, InstrumentInfo, NewSession, WindowSettings},
+    host::{EngineStatus, HostState, InstrumentInfo, NewSession},
 };
 use synth_desktop_prophet_rev2::{self as rev2, Rev2};
 
@@ -165,14 +165,6 @@ impl Instrument {
     pub fn analysis_views(&self) -> AnalysisViews {
         match self {
             Self::Rev2(rev2) => AnalysisViews::Rev2(rev2.analysis_views()),
-        }
-    }
-
-    /// Keep how the window is, for the next [`Self::save`]. It is in the
-    /// instrument's file until the app has a place of its own for it.
-    pub fn remember_window(&mut self, window: WindowSettings) {
-        match self {
-            Self::Rev2(rev2) => rev2.remember_window(window),
         }
     }
 

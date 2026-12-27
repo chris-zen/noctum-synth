@@ -1,18 +1,14 @@
 use serde::{Deserialize, Serialize};
 
-use synth_desktop_core::analysis::real_time::RealTimeViewConfig;
-
 use crate::ui::analysis::{
-    AnalysisTab, DesignState, filter_design::FilterDesignViewConfig,
-    osc_design::OscDesignViewConfig,
+    DesignState, filter_design::FilterDesignViewConfig, osc_design::OscDesignViewConfig,
 };
 
-/// How the analysis window was left. The tab and the real-time view are the
-/// app's ([`synth_desktop_core::host::WindowSettings`]).
+/// How the Rev2's views in the analysis window were left. Which view is open is
+/// the app's ([`synth_desktop_core::host::WindowSettings`]).
 #[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AnalysisConfig {
-    pub active_tab: AnalysisTab,
-    pub real_time: RealTimeViewConfig,
     pub osc_design: OscDesignViewConfig,
     pub filter_design: FilterDesignViewConfig,
 }

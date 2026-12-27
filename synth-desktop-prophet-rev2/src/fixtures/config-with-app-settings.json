@@ -1,0 +1,131 @@
+{
+  "active_tab": "Parameters",
+  "analysis": {
+    "active_tab": "FilterDesign",
+    "filter_design": {
+      "cutoff": 18000.0,
+      "db_floor": -96.0,
+      "db_top": 24.0,
+      "fft_size": 4096,
+      "live_mode": true,
+      "log_scale": true,
+      "overlay_all_models": false,
+      "oversampling": "auto",
+      "poles": 4,
+      "resonance": 0.0,
+      "sample_rate": 44100.0,
+      "smooth_response": true
+    },
+    "osc_design": {
+      "blep_method_id": "table-blep",
+      "cycles": 1,
+      "db_floor": -96.0,
+      "db_top": 12.0,
+      "fft_size": 4096,
+      "live_mode": true,
+      "log_scale": true,
+      "measured_bank_id": "monologue",
+      "note": 60.0,
+      "offset_ms": 0.0,
+      "sample_rate": 44100.0,
+      "saw_method": "Blep",
+      "shape": 0.5,
+      "show_dots": true,
+      "show_harmonics": true,
+      "source_engine_id": "analog-rev2",
+      "waveform": 0,
+      "window_type": 0,
+      "zoom_ms": 7.0
+    },
+    "real_time": {
+      "fft": {
+        "channel": "Left",
+        "db_floor": -96.0,
+        "db_top": 0.0,
+        "fft_size": 1024,
+        "log_scale": true,
+        "show_peak_hold": false,
+        "source": "Output",
+        "window_type": 0
+      },
+      "oscilloscope": {
+        "activity_threshold_db": -60.0,
+        "capture_duration_ms": 500.0,
+        "click_sensitivity": 0.5,
+        "display_mode": "Left",
+        "source": "Output",
+        "timebase_ms": 5.0,
+        "trigger_kind": "Level",
+        "trigger_level": 0.0,
+        "trigger_mode": "Auto",
+        "trigger_slope": "Rising",
+        "y_range": 1.0
+      }
+    }
+  },
+  "analysis_open": true,
+  "analysis_viewport": {
+    "h": 500.0,
+    "w": 600.0,
+    "x": 1.0,
+    "y": 2.0
+  },
+  "browser": {
+    "folder": "",
+    "height": 333.0,
+    "origin": "all",
+    "preview_note": false
+  },
+  "computer_keyboard": true,
+  "filter_type": "pass_through",
+  "main_viewport": {
+    "h": 800.5,
+    "w": 1000.0,
+    "x": 10.0,
+    "y": 20.0
+  },
+  "monitor": "both",
+  "settings": {
+    "blep_method_id": null,
+    "control_divisor": 8,
+    "filter_output_saturation": false,
+    "filter_oversampling": "auto",
+    "mcp": {
+      "allow_lan": false,
+      "allow_overwrite_patches": true,
+      "auth_token": "not-a-real-token",
+      "enabled": true,
+      "max_render_seconds": 33,
+      "port": 7500
+    },
+    "measured_bank_id": "monologue",
+    "midi": {
+      "clock_mode": "Slave",
+      "clock_source": "Clock Box",
+      "inputs": [
+        {
+          "channel": 3,
+          "control": true,
+          "forward": true,
+          "patches": true,
+          "port": "Keys"
+        },
+        {
+          "channel": null,
+          "control": true,
+          "forward": false,
+          "patches": true,
+          "port": "Clock Box"
+        }
+      ],
+      "output_channel": 4,
+      "output_clock_mode": "SlaveNoStartStop",
+      "output_port": "Rev2"
+    },
+    "multi_mode_channel": 2,
+    "render_threads": null,
+    "reverb_algorithm": "Schroeder",
+    "source_engine_id": "analog-rev2",
+    "two_pole_self_oscillation": false
+  }
+}

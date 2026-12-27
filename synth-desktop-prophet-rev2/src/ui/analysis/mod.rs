@@ -20,28 +20,6 @@ use crate::{
 /// The names of the views, in the order of [`AnalysisViews::show`].
 pub(crate) const TABS: &[&str] = &["Osc Design", "Filter Design"];
 
-/// Which view was open, as `config.json` keeps it. The first is the app's.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
-pub enum AnalysisTab {
-    #[default]
-    RealTime,
-    OscDesign,
-    FilterDesign,
-}
-
-impl AnalysisTab {
-    const ALL: [Self; 3] = [Self::RealTime, Self::OscDesign, Self::FilterDesign];
-
-    pub fn index(self) -> usize {
-        self as usize
-    }
-
-    /// The first for an index that has none.
-    pub fn from_index(index: usize) -> Self {
-        Self::ALL.get(index).copied().unwrap_or_default()
-    }
-}
-
 #[derive(Default)]
 pub struct DesignState {
     pub osc_design: OscillatorViewState,

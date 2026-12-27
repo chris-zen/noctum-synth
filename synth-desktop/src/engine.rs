@@ -140,12 +140,11 @@ mod tests {
         let links = EngineLinks::default();
         let desktop = SettingsFile::new(PathBuf::new(), DesktopSettings::default());
         let host = HostState::new(desktop);
-        let config = rev2::Config::load(dir.path().join("config.json")).unwrap();
+        let config = rev2::load_config(dir.path()).unwrap();
         let mut instrument = Instrument::Rev2(Rev2::new(
             &egui::Context::default(),
             links.rev2.clone(),
             config,
-            None,
             &host,
         ));
         let bridge = RenderBridge::new();

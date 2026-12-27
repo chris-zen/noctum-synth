@@ -11,7 +11,7 @@ and `midir` for MIDI input and output. It saves patch and settings state between
 runs and shows live voice and timing status. A setting in the config file that
 this build cannot read, such as a filter model added by a newer build, falls
 back to its default for the run, is reported on the console, and is written
-back unchanged when the config is saved.
+back unchanged when the config is saved. So is one it does not know at all.
 
 ## Main views
 
@@ -353,14 +353,36 @@ synth-desktop [--config <dir>] [midi-port] [audio-output-device] [audio-input-de
 
 ## Where files are kept
 
-Settings shared by every instrument (audio devices, stereo pairs, sample
-rate, theme) are kept in `desktop.json` in the platform config folder. The
-Rev2's own files are in a `prophet-rev2/` folder inside it: `config.json`
-(MIDI, MCP server, window layout, engine choices), the autosaved patch
+The settings of the app are kept in `desktop.json` in the platform config folder:
+audio devices, stereo pairs, sample rate, MIDI inputs and clock, the MIDI output of
+each instrument, the MCP server with its access token, the theme, and how the
+window was left (its place, the view, the source, **Keys** and the analysis). Only
+your user account can read the settings files.
+
+The Rev2's own files are in a `prophet-rev2/` folder inside it: `config.json`
+(Multi Mode, the engine choices, and how the patch browser and the design views
+were left), the autosaved patch
 (`patch.json`), saved patches (`patches/`), the history (`history.json`),
 which patches the AI created (`library.json`), deleted patches (`trash/`)
-and WAV captures from the MCP server (`captures/`). Settings written by earlier versions are not read; old
-patches can be moved into `prophet-rev2/` by hand.
+and WAV captures from the MCP server (`captures/`).
+
+A settings file that is damaged stops the app with a message that names it, and is
+left as it is.
+
+### Going back to an older build
+
+Older builds had MIDI, the MCP server and the window in `prophet-rev2/config.json`.
+The first start of this one copies them to `desktop.json` and leaves the old
+entries where they are. From then on each side has its own: an older build starts
+with the settings it had last, and what is changed there does not come over to this
+one. The audio devices, the sample rate and the theme are the same for both.
+
+An older build also takes out of `desktop.json` what it does not know. That is why
+there is a copy, `desktop.backup.json`: what is missing in the one comes back from
+the other. To start again from the defaults, delete both.
+
+Settings from before there were folders for instruments (one `config.json` at the
+top) are not read; old patches can be moved into `prophet-rev2/` by hand.
 
 ### Patch folders
 

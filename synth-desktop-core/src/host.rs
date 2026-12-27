@@ -22,6 +22,8 @@ const INITIAL_MASTER_VOLUME: f32 = 1.0;
 /// What the app shows of an instrument before asking it anything.
 pub struct InstrumentInfo {
     pub name: &'static str,
+    /// Its folder in the config root. The app's settings call it so too.
+    pub folder: &'static str,
     /// Whether it has something to show on [`Tab::Sequencer`]. The tab is left
     /// out if not.
     pub sequencer: bool,
@@ -40,9 +42,9 @@ pub struct EngineStatus {
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy, Default, Serialize, Deserialize)]
 pub enum Tab {
-    /// Saved under its first name, which older builds know.
+    /// Older builds saved it under another name.
     #[default]
-    #[serde(rename = "Parameters", alias = "Sound")]
+    #[serde(alias = "Parameters")]
     Sound,
     Sequencer,
     Settings,
@@ -61,7 +63,8 @@ pub enum NewSession {
 
 /// The state of the app, as an instrument sees it.
 pub struct HostState {
-    /// Settings that every instrument shares, saved in `desktop.json`.
+    /// The settings of the app, saved in `desktop.json`. Its
+    /// [`DesktopSettings::window`] is how the app was left, not how it is.
     pub desktop: SettingsFile<DesktopSettings>,
     /// The audio session: its sample rate, whether a new one is being started,
     /// and why the last one did not start.
@@ -81,16 +84,16 @@ pub struct HostState {
 }
 
 impl HostState {
-    /// Knows of no audio session yet, so [`Self::follow_audio`] reports also one
+    /// The app as `desktop` says it was left. Knows of no audio session yet, so [`Self::follow_audio`] reports also one
     /// that plays already.
     pub fn new(desktop: SettingsFile<DesktopSettings>) -> Self {
         Self {
             audio_in_use: desktop.audio_config(()),
+            tab: desktop.window.tab,
+            monitor: desktop.window.monitor,
             desktop,
             audio: AppliedAudioConfig::default(),
             restart_audio: false,
-            tab: Tab::default(),
-            monitor: Monitor::default(),
             master_volume: INITIAL_MASTER_VOLUME,
         }
     }
@@ -137,7 +140,8 @@ impl HostState {
 }
 
 /// How the app was left: its windows, its tab and what plays.
-#[derive(Default)]
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct WindowSettings {
     pub tab: Tab,
     pub main_viewport: Option<WindowGeometry>,
@@ -145,6 +149,7 @@ pub struct WindowSettings {
     pub analysis_viewport: Option<WindowGeometry>,
     /// 0 is the shared view, 1 the first of [`InstrumentInfo::analysis_tabs`].
     pub analysis_tab: usize,
+    #[serde(rename = "analysis_real_time")]
     pub real_time: RealTimeViewConfig,
     pub monitor: Monitor,
     /// Whether the computer keyboard plays notes.
@@ -162,14 +167,10 @@ mod tests {
     };
 
     #[test]
-    fn a_tab_loads_by_its_old_and_its_new_name_and_is_saved_by_the_old() {
+    fn a_tab_loads_by_its_old_and_its_new_name() {
         for name in ["\"Parameters\"", "\"Sound\""] {
             assert_eq!(serde_json::from_str::<Tab>(name).unwrap(), Tab::Sound);
         }
-        assert_eq!(
-            serde_json::to_string(&Tab::Sound).unwrap(),
-            "\"Parameters\""
-        );
         for tab in [Tab::Sound, Tab::Sequencer, Tab::Settings] {
             let saved = serde_json::to_string(&tab).unwrap();
             assert_eq!(serde_json::from_str::<Tab>(&saved).unwrap(), tab);

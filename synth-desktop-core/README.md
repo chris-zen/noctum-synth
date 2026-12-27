@@ -21,8 +21,8 @@ way it keeps [`synth-core`](../synth-core) from naming one.
 | [`widgets`](src/widgets.rs) | Knobs, toggles and framed buttons, and how knob readouts format and parse Hz, seconds, note names and dB. They return the change and leave sending it to the app |
 | [`layout`](src/layout.rs), [`icons`](src/icons.rs) | Module frames, rows of equal height, control cells, and the icon buttons of a pattern editor |
 | [`theme`](src/theme.rs) | Colours by role, for panels and plots |
-| [`config`](src/config.rs) | Config root, per-instrument folder, `DesktopSettings`, `MidiSettings`, and the settings file reader |
-| [`mcp`](src/mcp) | MCP server settings, the Streamable HTTP transport, note names, the analysis types the tools return, and WAV captures of renders |
+| [`config`](src/config.rs) | Config root, per-instrument folder, `DesktopSettings` with its `MidiSettings`, and the settings file reader |
+| [`mcp`](src/mcp) | MCP server settings, the Streamable HTTP transport, note names, and the analysis types the tools return |
 | [`note_name`](src/note_name.rs) | Note number to name |
 | [`layout_record`](src/layout_record.rs), [`allocations`](src/allocations.rs) | For tests, with the feature `test-support`: pages drawn without a window and compared with a record, and a count of allocations. `AudioManager::offline` runs an app without a device |
 
@@ -54,10 +54,12 @@ parameters so the audio thread pays for no `dyn` call:
 
 `config_root()` is the `--config` folder if one was given, else the platform's
 config folder for Noctum. `instrument_dir("name")` is the folder inside it for
-one instrument. `DesktopSettings` (audio device, stereo pairs, sample rate,
-theme) is saved in `desktop.json` at the root. `MidiSettings` is a type for each
-instrument to keep in its own file, because each instrument listens to its own
-controllers. `SettingsFile<T>` reads and writes a JSON file; entries this build
+one instrument. `DesktopSettings` is saved in `desktop.json` at the root: what is
+the same for every instrument, from the audio device to the MIDI inputs, the MCP
+server and how the window was left. The MIDI outputs are in it too, one for each
+instrument by the name of its folder. `DesktopSettings::load` fills in what the
+file does not have yet, once, from entries that an instrument's file had before.
+`SettingsFile<T>` reads and writes a JSON file; entries this build
 cannot read or has no field for stay in the file as they were. A file that is no
 JSON is an error, and is not written over. Only the user can read what it writes.
 

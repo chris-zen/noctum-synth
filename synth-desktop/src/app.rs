@@ -54,7 +54,7 @@ pub struct App {
 }
 
 impl App {
-    /// `host` is what `instrument` was made with, and `window` how the app was
+    /// `host` is what `instrument` was made with. Its settings say how the app was
     /// left.
     pub fn new(
         cc: &eframe::CreationContext<'_>,
@@ -62,8 +62,8 @@ impl App {
         host: HostState,
         audio_manager: AudioManager<RenderOptions>,
         render: RenderBridge,
-        window: WindowSettings,
     ) -> Self {
+        let window = &host.desktop.window;
         let theme_dark = host.desktop.dark_theme;
         cc.egui_ctx.set_visuals(visuals(theme_dark));
 
@@ -77,10 +77,6 @@ impl App {
         window.real_time.apply_to(&mut analysis.real_time);
 
         Self {
-            instrument,
-            host,
-            audio_manager,
-            render,
             theme_dark,
             analysis: Arc::new(Mutex::new(analysis)),
             analysis_viewport: DeferredViewport::from_config(
@@ -92,6 +88,10 @@ impl App {
             ),
             main_viewport: RootViewport::from_config(window.main_viewport),
             keyboard: ComputerKeyboard::new(window.computer_keyboard),
+            instrument,
+            host,
+            audio_manager,
+            render,
             text_field_focused: false,
             last_autosave: Instant::now(),
         }
@@ -110,7 +110,7 @@ impl App {
 
     fn persist(&mut self) {
         let analysis = self.analysis.lock();
-        let window = WindowSettings {
+        self.host.desktop.window = WindowSettings {
             tab: self.host.tab,
             main_viewport: self.main_viewport.geometry(),
             analysis_open: self.analysis_viewport.open,
@@ -121,7 +121,11 @@ impl App {
             computer_keyboard: self.keyboard.enabled,
         };
         drop(analysis);
-        self.instrument.remember_window(window);
+        let folder = self.instrument.info().folder;
+        self.host
+            .desktop
+            .instrument
+            .get_or_insert_with(|| folder.to_owned());
         self.instrument.save();
         self.host.desktop.save();
     }

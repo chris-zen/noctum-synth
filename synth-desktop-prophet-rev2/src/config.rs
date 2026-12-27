@@ -1,21 +1,16 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
 
 use synth_desktop_core::{
-    config::{ConfigError, SettingsFile, instrument_dir},
-    host::{Tab, WindowSettings},
+    config::{ConfigError, Entries, SettingsFile, instrument_dir},
     library::ui::BrowserSettings,
-    render::Monitor,
-    viewport::WindowGeometry,
 };
 
 use crate::{
     audio_render::EngineOptions,
-    ui::{
-        analysis::{AnalysisTab, config::AnalysisConfig},
-        settings_view::Settings,
-    },
+    ui::{analysis::config::AnalysisConfig, settings_view::Settings},
 };
 
 /// Folder under the config root that holds everything of the Rev2.
@@ -23,52 +18,39 @@ pub const INSTRUMENT: &str = "prophet-rev2";
 
 const CONFIG_FILE: &str = "config.json";
 
-/// Everything in `prophet-rev2/config.json`: MIDI, the MCP server, engine
-/// choices, and how the app's window was left ([`WindowSettings`]). The audio
-/// device and theme live in `desktop.json`.
+/// Where entries of `desktop.json` were in this file, besides MIDI.
+const MOVED: [(&str, &str); 8] = [
+    ("tab", "/active_tab"),
+    ("main_viewport", "/main_viewport"),
+    ("analysis_open", "/analysis_open"),
+    ("analysis_viewport", "/analysis_viewport"),
+    ("analysis_real_time", "/analysis/real_time"),
+    ("monitor", "/monitor"),
+    ("computer_keyboard", "/computer_keyboard"),
+    ("mcp", "/settings/mcp"),
+];
+/// The names `/analysis/active_tab` had, by the number it has now.
+const ANALYSIS_TABS: [&str; 3] = ["RealTime", "OscDesign", "FilterDesign"];
+/// Entries of `/settings/midi` that are the output's now.
+const OUTPUT: [(&str, &str); 3] = [
+    ("port", "output_port"),
+    ("channel", "output_channel"),
+    ("clock_mode", "output_clock_mode"),
+];
+
+/// Everything in `prophet-rev2/config.json`: engine choices, and how the Rev2's
+/// views were left. What is the app's is in `desktop.json`.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Rev2Config {
-    pub(crate) active_tab: Tab,
     pub(crate) settings: Settings,
     pub(crate) filter_type: synth_core::dsp::FilterType,
-    pub(crate) main_viewport: Option<WindowGeometry>,
-    pub(crate) analysis_open: bool,
-    pub(crate) analysis_viewport: Option<WindowGeometry>,
     pub(crate) analysis: AnalysisConfig,
-    pub(crate) monitor: Monitor,
-    /// Whether the computer keyboard plays notes.
-    pub(crate) computer_keyboard: bool,
     /// Where the patch browser was left.
     pub(crate) browser: BrowserSettings,
 }
 
 impl Rev2Config {
-    /// How the window was left when this was saved.
-    pub fn window_settings(&self) -> WindowSettings {
-        WindowSettings {
-            tab: self.active_tab,
-            main_viewport: self.main_viewport,
-            analysis_open: self.analysis_open,
-            analysis_viewport: self.analysis_viewport,
-            analysis_tab: self.analysis.active_tab.index(),
-            real_time: self.analysis.real_time.clone(),
-            monitor: self.monitor,
-            computer_keyboard: self.computer_keyboard,
-        }
-    }
-
-    pub(crate) fn set_window_settings(&mut self, window: WindowSettings) {
-        self.active_tab = window.tab;
-        self.main_viewport = window.main_viewport;
-        self.analysis_open = window.analysis_open;
-        self.analysis_viewport = window.analysis_viewport;
-        self.analysis.active_tab = AnalysisTab::from_index(window.analysis_tab);
-        self.analysis.real_time = window.real_time;
-        self.monitor = window.monitor;
-        self.computer_keyboard = window.computer_keyboard;
-    }
-
     /// The engine these settings ask for, to start the audio with before there
     /// is a [`crate::Rev2`].
     pub fn engine_options(&self) -> EngineOptions {
@@ -83,46 +65,69 @@ pub fn app_dir() -> Option<PathBuf> {
     instrument_dir(INSTRUMENT)
 }
 
-/// Reads the settings from the Rev2's folder, or starts from defaults when there
-/// are none yet.
-pub fn load() -> Result<Config, ConfigError> {
-    let path = app_dir().ok_or(ConfigError::NoConfigDir)?.join(CONFIG_FILE);
-    let mut config = Config::load(path)?;
-    config.settings.midi.normalize();
-    Ok(config)
+/// Reads the settings from the Rev2's folder in the config root `root`, or starts
+/// from defaults when there are none yet.
+pub fn load(root: &Path) -> Result<Config, ConfigError> {
+    Config::load(root.join(INSTRUMENT).join(CONFIG_FILE))
+}
+
+/// The settings of the app that this file had before `desktop.json` did, in the
+/// form they have there: for
+/// [`synth_desktop_core::config::DesktopSettings::load`]. They stay here as they
+/// are, so that an older build starts with them.
+pub fn app_settings(config: &Config) -> Entries {
+    let old = Value::Object(config.unused());
+    let mut entries: Entries = MOVED
+        .into_iter()
+        .filter_map(|(name, place)| Some((name.to_owned(), old.pointer(place)?.clone())))
+        .collect();
+    if let Some(tab) = old.pointer("/analysis/active_tab")
+        && let Some(index) = ANALYSIS_TABS.iter().position(|name| tab == name)
+    {
+        entries.insert("analysis_tab".to_owned(), index.into());
+    }
+    if let Some(Value::Object(midi)) = old.pointer("/settings/midi") {
+        entries.insert("midi".to_owned(), app_midi(midi.clone()));
+    }
+    entries
+}
+
+fn app_midi(mut midi: Map<String, Value>) -> Value {
+    let output: Map<_, _> = OUTPUT
+        .into_iter()
+        .filter_map(|(name, old)| Some((name.to_owned(), midi.remove(old)?)))
+        .collect();
+    midi.insert("outputs".to_owned(), json!({ INSTRUMENT: output }));
+    Value::Object(midi)
 }
 
 #[cfg(test)]
 mod tests {
+    use tempfile::TempDir;
+
+    use synth_core::{dsp::FilterType, midi::clock::MidiClockMode};
+    use synth_desktop_core::{config::DesktopSettings, host::Tab, render::Monitor};
+
     use super::*;
 
-    /// A config saved by a build that has a filter model this one lacks.
-    fn newer_filter_config() -> String {
-        serde_json::json!({
-            "active_tab": "Settings",
-            "settings": { "control_divisor": 8 },
-            "filter_type": "a_filter_from_a_newer_build",
-            "analysis_open": true,
-            "monitor": "both",
-        })
-        .to_string()
-    }
+    /// As the last build wrote it that had the settings of the app in this file,
+    /// each of them changed.
+    const WITH_APP_SETTINGS: &str = include_str!("fixtures/config-with-app-settings.json");
 
-    fn write_and_load(contents: &str) -> Config {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(CONFIG_FILE);
-        std::fs::write(&path, contents).unwrap();
-        Config::load(path).unwrap()
-    }
+    /// A config saved by a build that has a filter model this one lacks.
+    const NEWER_FILTER: &str = r#"{
+        "settings": { "control_divisor": 8 },
+        "filter_type": "a_filter_from_a_newer_build",
+        "browser": { "height": 300.0 }
+    }"#;
 
     #[test]
     fn unknown_filter_falls_back_without_discarding_other_settings() {
-        let config = write_and_load(&newer_filter_config());
+        let config = Root::with(NEWER_FILTER).config();
 
-        assert_eq!(config.filter_type, synth_core::dsp::FilterType::default());
+        assert_eq!(config.filter_type, FilterType::default());
         assert_eq!(config.settings.control_divisor, 8);
-        assert!(config.analysis_open);
-        assert_eq!(config.monitor, Monitor::Both);
+        assert_eq!(config.browser.height, 300.0);
         assert_eq!(
             config.unreadable_keys().collect::<Vec<_>>(),
             ["filter_type"]
@@ -131,71 +136,187 @@ mod tests {
 
     #[test]
     fn unreadable_entries_are_saved_back_unchanged() {
-        let mut config = write_and_load(&newer_filter_config());
-        config.monitor = Monitor::External;
+        let root = Root::with(NEWER_FILTER);
+        let mut config = root.config();
+        config.browser.height = 200.0;
+        config.save();
 
-        let saved: serde_json::Value = serde_json::from_str(&config.to_json().unwrap()).unwrap();
-
+        let saved = root.saved();
         assert_eq!(saved["filter_type"], "a_filter_from_a_newer_build");
-        assert_eq!(saved["monitor"], "external");
+        assert_eq!(saved["browser"]["height"], 200.0);
         assert_eq!(saved["settings"]["control_divisor"], 8);
     }
 
     #[test]
     fn valid_config_has_nothing_unreadable() {
-        let config = write_and_load(r#"{ "filter_type": "pass_through" }"#);
+        let config = Root::with(r#"{ "filter_type": "pass_through" }"#).config();
 
-        assert_eq!(config.filter_type, synth_core::dsp::FilterType::PassThrough);
+        assert_eq!(config.filter_type, FilterType::PassThrough);
         assert_eq!(config.unreadable_keys().count(), 0);
     }
 
     #[test]
-    fn rev2_config_holds_no_device_or_theme_settings() {
-        let saved = serde_json::to_string(&Rev2Config::default()).unwrap();
+    fn rev2_config_holds_no_setting_of_the_app() {
+        let root = Root::new();
+        root.config().save();
+        let saved = root.saved().to_string();
 
         for key in [
             "audio_device",
             "audio_input",
             "audio_output_pairs",
             "dark_theme",
+            "midi",
+            "mcp",
+            "active_tab",
+            "main_viewport",
+            "real_time",
+            "monitor",
+            "computer_keyboard",
         ] {
             assert!(!saved.contains(key), "{key} belongs in desktop.json");
         }
-        assert!(saved.contains("\"midi\""));
     }
-    /// A file from before the app was a crate of its own, with a view of each kind
-    /// changed.
-    #[test]
-    fn the_window_settings_keep_their_places_in_the_file() {
-        let mut old = serde_json::to_value(Rev2Config::default()).unwrap();
-        old["active_tab"] = "Parameters".into();
-        old["analysis_open"] = true.into();
-        old["main_viewport"] = serde_json::json!({ "x": 1.0, "y": 2.0, "w": 900.0, "h": 700.0 });
-        old["monitor"] = "external".into();
-        old["computer_keyboard"] = true.into();
-        old["analysis"]["active_tab"] = "FilterDesign".into();
-        old["analysis"]["real_time"]["fft"]["fft_size"] = 1024.into();
-        old["analysis"]["osc_design"]["show_dots"] = true.into();
-        let mut config = write_and_load(&old.to_string());
 
-        let window = config.window_settings();
+    #[test]
+    fn the_first_start_takes_the_settings_of_the_app_along() {
+        let root = Root::with(WITH_APP_SETTINGS);
+        let (config, desktop) = root.start();
+
+        let window = &desktop.window;
         assert_eq!(window.tab, Tab::Sound);
+        assert_eq!(window.main_viewport.unwrap().h, 800.5);
+        assert!(window.analysis_open);
+        assert_eq!(window.analysis_viewport.unwrap().w, 600.0);
         assert_eq!(window.analysis_tab, 2);
         assert_eq!(window.real_time.fft.fft_size, 1024);
-        assert_eq!(window.monitor, Monitor::External);
+        assert_eq!(window.monitor, Monitor::Both);
+        assert!(window.computer_keyboard);
 
-        // Its own empty places first, so that only what is put back counts.
-        config.set_window_settings(WindowSettings::default());
-        config.set_window_settings(window);
-        let saved: serde_json::Value = serde_json::from_str(&config.to_json().unwrap()).unwrap();
-        assert_eq!(saved, old);
+        let midi = &desktop.midi;
+        let ports: Vec<_> = midi.inputs.iter().map(|entry| &entry.port).collect();
+        assert_eq!(ports, ["Keys", "Clock Box"]);
+        assert!(midi.inputs[0].forward);
+        assert_eq!(midi.inputs[0].channel, Some(3));
+        assert_eq!(midi.clock_mode, MidiClockMode::Slave);
+        assert_eq!(midi.clock_source.as_deref(), Some("Clock Box"));
+        let output = midi.output(INSTRUMENT);
+        assert_eq!(output.port.as_deref(), Some("Rev2"));
+        assert_eq!(output.channel, 4);
+        assert_eq!(output.clock_mode, MidiClockMode::SlaveNoStartStop);
+
+        let mcp = &desktop.mcp;
+        assert!(mcp.enabled && mcp.allow_overwrite_patches && !mcp.allow_lan);
+        assert_eq!((mcp.port, mcp.max_render_seconds), (7500, 33));
+        assert!(mcp.auth_token == "not-a-real-token", "another token");
+
+        assert_eq!(config.settings.multi_mode_channel, Some(2));
+        assert_eq!(config.filter_type, FilterType::PassThrough);
     }
 
     #[test]
-    fn an_analysis_view_that_is_not_there_opens_the_first() {
-        for index in 0..3 {
-            assert_eq!(AnalysisTab::from_index(index).index(), index);
+    fn an_older_build_finds_the_settings_of_the_app_as_it_left_them() {
+        let root = Root::with(WITH_APP_SETTINGS);
+        let old: Value = serde_json::from_str(WITH_APP_SETTINGS).unwrap();
+        let (mut config, mut desktop) = root.start();
+        config.save();
+        assert!(root.saved() == old, "saving changed what it did not own");
+
+        desktop.window.monitor = Monitor::Off;
+        desktop.mcp.port = 7600;
+        desktop.midi.inputs.clear();
+        desktop.save();
+        config.settings.control_divisor = 2;
+        config.save();
+        let mut expected = old;
+        expected["settings"]["control_divisor"] = 2.into();
+        assert!(root.saved() == expected, "another entry changed");
+    }
+
+    #[test]
+    fn an_older_build_changes_nothing_for_this_one() {
+        let root = Root::with(WITH_APP_SETTINGS);
+        let (_, mut desktop) = root.start();
+        desktop.window.monitor = Monitor::Off;
+        desktop.save();
+
+        root.write(&WITH_APP_SETTINGS.replace("\"both\"", "\"external\""));
+        // It knows none of the new entries and does not keep them.
+        std::fs::write(root.0.path().join("desktop.json"), "{}").unwrap();
+
+        let (_, desktop) = root.start();
+        assert_eq!(desktop.window.monitor, Monitor::Off);
+        assert_eq!(desktop.midi.inputs.len(), 2);
+    }
+
+    #[test]
+    fn an_entry_from_another_build_stops_no_other_from_being_copied() {
+        let mut old: Value = serde_json::from_str(WITH_APP_SETTINGS).unwrap();
+        old["settings"]["reverb_algorithm"] = "a_newer_one".into();
+        old["monitor"] = "headphones".into();
+        old["analysis"]["active_tab"] = "Phase".into();
+        let root = Root::with(&old.to_string());
+
+        let (mut config, mut desktop) = root.start();
+        assert_eq!(config.unreadable_keys().collect::<Vec<_>>(), ["settings"]);
+        assert_eq!(desktop.midi.inputs.len(), 2);
+        assert_eq!(desktop.mcp.port, 7500);
+        assert_eq!(desktop.window.monitor, Monitor::default());
+        assert_eq!(desktop.window.analysis_tab, 0);
+        assert!(desktop.window.computer_keyboard);
+
+        config.save();
+        desktop.save();
+        assert!(root.saved() == old, "another entry changed");
+        let (_, desktop) = root.start();
+        assert_eq!(desktop.unreadable_keys().collect::<Vec<_>>(), ["monitor"]);
+    }
+
+    #[test]
+    fn a_damaged_file_stops_the_start_and_is_left_alone() {
+        let root = Root::with(&WITH_APP_SETTINGS[..1000]);
+        assert!(load(root.0.path()).is_err());
+        let left = std::fs::read_to_string(root.path()).unwrap();
+        assert!(left == WITH_APP_SETTINGS[..1000], "the file changed");
+        assert!(!root.0.path().join("desktop.json").exists());
+    }
+
+    /// A config root in a temporary folder.
+    struct Root(TempDir);
+
+    impl Root {
+        fn new() -> Self {
+            Self(tempfile::tempdir().unwrap())
         }
-        assert_eq!(AnalysisTab::from_index(7), AnalysisTab::RealTime);
+
+        fn with(contents: &str) -> Self {
+            let root = Self::new();
+            root.write(contents);
+            root
+        }
+
+        fn write(&self, contents: &str) {
+            std::fs::create_dir_all(self.path().parent().unwrap()).unwrap();
+            std::fs::write(self.path(), contents).unwrap();
+        }
+
+        fn path(&self) -> PathBuf {
+            self.0.path().join(INSTRUMENT).join(CONFIG_FILE)
+        }
+
+        fn config(&self) -> Config {
+            load(self.0.path()).unwrap()
+        }
+
+        /// Reads the settings as the app does.
+        fn start(&self) -> (Config, SettingsFile<DesktopSettings>) {
+            let config = self.config();
+            let desktop = DesktopSettings::load(self.0.path(), app_settings(&config)).unwrap();
+            (config, desktop)
+        }
+
+        fn saved(&self) -> Value {
+            serde_json::from_str(&std::fs::read_to_string(self.path()).unwrap()).unwrap()
+        }
     }
 }
