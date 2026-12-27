@@ -16,10 +16,14 @@ use synth_prophet::rev2::{
 use crate::ui::{
     examples::EXAMPLES,
     mirror::Snapshot,
-    nav::{Action, Buffers, Input, Instrument, Loaded, Nav, ViewId, pages::PAGE_COUNT},
+    nav::{
+        Action, Buffers, Input, Instrument, Loaded,
+        pages::PAGE_COUNT,
+        testing::{Nav, ViewId},
+    },
     pattern::{PatternCopy, Playback},
     testing::{UNTOUCHED, WIDTH, pixels},
-    views::{frame::View, sequencer::Shown, status_bar::STATUS_BAR_HEIGHT},
+    views::{Screen, frame::View, sequencer::Shown, status_bar::STATUS_BAR_HEIGHT},
     widgets::{COLUMNS, column::Widget},
 };
 
@@ -95,7 +99,9 @@ fn walking_to_an_approved_screen_draws_it() {
             give_names(&mut nav);
             if name == "sequencer-notes" {
                 // The synth takes the pattern that was chosen.
-                nav.sequencer.sync(&pattern_copy(&note_pattern(), 1));
+                nav.ui_mut()
+                    .sequencer
+                    .sync(&pattern_copy(&note_pattern(), 1));
             }
         }
         let example = EXAMPLES
@@ -611,7 +617,9 @@ fn layer_edits_and_the_pattern_chosen_reach_the_synth() {
             && edit == ControlMessage::SetEditLayer(LayerId::B.into())
     ));
 
-    nav.sequencer.sync(&pattern_copy(&note_pattern(), 0));
+    nav.ui_mut()
+        .sequencer
+        .sync(&pattern_copy(&note_pattern(), 0));
     open(&mut nav, SEQUENCER);
     nav.handle(Input::ValueTurn(2, 9));
     assert!(matches!(
@@ -634,11 +642,11 @@ fn the_sequencer_shows_the_step_that_plays_and_its_sixteen() {
     let mut pattern = note_pattern();
     pattern.rows[0].settings.step_count = 40;
     pattern.rows[0].note_steps_mut()[37].on = true;
-    nav.sequencer.sync(&pattern_copy(&pattern, 0));
+    nav.ui_mut().sequencer.sync(&pattern_copy(&pattern, 0));
     open(&mut nav, SEQUENCER);
     let shown = |nav: &Nav| {
         let mut buffers = Buffers::default();
-        let View::Sequencer(view) = nav.frame(&mut buffers).view else {
+        let View::Own(Screen::Sequencer(view)) = nav.frame(&mut buffers).view else {
             panic!("not the sequencer");
         };
         let Shown::Notes {
@@ -663,7 +671,9 @@ fn the_sequencer_shows_the_step_that_plays_and_its_sixteen() {
     nav.set_playback(playback);
     assert_eq!(shown(&nav), (1, 8, 4));
     // A shorter pattern takes its place.
-    nav.sequencer.sync(&pattern_copy(&gated_pattern(), 0));
+    nav.ui_mut()
+        .sequencer
+        .sync(&pattern_copy(&gated_pattern(), 0));
     pixels(&nav.frame(&mut Buffers::default()));
 }
 
@@ -952,14 +962,16 @@ fn approved_synth() -> Nav {
 
     let mut nav = Nav::new(TWO_LAYERS);
     nav.sync(&snapshot(layer));
-    nav.sequencer.sync(&pattern_copy(&gated_pattern(), 0));
+    nav.ui_mut()
+        .sequencer
+        .sync(&pattern_copy(&gated_pattern(), 0));
     nav.set_loaded(Loaded {
         count: 1,
         program: Some((0, 0)),
         edited: false,
     });
     // The sequencer screens look at the fifth step.
-    nav.sequencer.position = 4;
+    nav.ui_mut().sequencer.position = 4;
     nav
 }
 
@@ -1074,7 +1086,7 @@ fn on_the_matrix(layer: LayerPatch) -> Nav {
 /// The list's first row, its cursor, and the rows in view as they read.
 fn routes(nav: &Nav) -> (usize, usize, std::vec::Vec<std::string::String>) {
     let mut buffers = Buffers::default();
-    let View::Modulation(list) = nav.frame(&mut buffers).view else {
+    let View::Own(Screen::Modulation(list)) = nav.frame(&mut buffers).view else {
         panic!("not the mod matrix");
     };
     let rows = list

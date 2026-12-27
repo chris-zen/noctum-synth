@@ -36,7 +36,8 @@ instrument on one platform with a voice count.
 | --- | --- |
 | `synth-core` | Sound parts, `#![no_std]`; names no instrument |
 | `synth-prophet` | The Prophet instruments, `#![no_std]`, built on `synth-core` |
-| `synth-prophet-rev2-panel` | The Prophet Rev2 hardware front panel's UI and encoder decoding, `#![no_std]` |
+| `synth-panel` | A hardware front panel's UI for any instrument (navigation, patch browser, pages, drawing, encoder decoding), `#![no_std]`; names no instrument |
+| `synth-prophet-rev2-panel` | The Prophet Rev2 hardware front panel's UI, `#![no_std]`, built on `synth-panel` |
 | `synth-desktop-core` | Desktop host shared by every instrument app |
 | `synth-desktop-prophet-rev2` | The Rev2 desktop app |
 | `synth-chimera`, `synth-desktop-chimera` | Chimera, a mono exciter and resonator synth (working name), and its desktop app |

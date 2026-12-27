@@ -5,7 +5,7 @@ use synth_prophet::rev2::{
 };
 
 use crate::ui::{
-    nav::{input::Turn, parameters::stepped},
+    nav::{input::Turn, stepped},
     views::layers::{LayerMode, LayerSide, Layers},
 };
 

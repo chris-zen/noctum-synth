@@ -1,16 +1,9 @@
 //! Hands what the synth is playing from the audio task to the screen.
 //!
-//! The audio task owns the engine, so the screen works on a copy. A
-//! [`PatchMirror`] is one slot that the two take turns with, without locks: the
-//! audio task fills it when something changed and the screen has read the last
-//! copy. A [`Feed`] is the audio task's side of it.
-
-use core::{
-    cell::UnsafeCell,
-    sync::atomic::{AtomicBool, Ordering},
-};
+//! The audio task owns the engine, so the screen works on a copy.
 
 use synth_core::sequencer::PatternBank;
+use synth_panel::mirror::Mirror;
 use synth_prophet::rev2::{
     ControlMessage, FilterParam, LayerId, LayerMode, LayerPatch, MIDI_CC_FILTER_CUTOFF,
     MIDI_CC_FILTER_RESONANCE, ParamId, changes_program, is_layer_setup, midi_filter_cutoff_hz,
@@ -29,54 +22,9 @@ pub struct Snapshot {
     pub edit_layer: LayerId,
 }
 
-pub struct PatchMirror {
-    /// The slot is the reader's while set, and the writer's while clear.
-    full: AtomicBool,
-    slot: UnsafeCell<Option<Snapshot>>,
-}
-
-// SAFETY: `full` says whose the slot is, and there is one writer, the `Feed` in
-// the audio task, and one reader, the screen task.
-unsafe impl Sync for PatchMirror {}
-
-impl PatchMirror {
-    pub const fn new() -> Self {
-        Self {
-            full: AtomicBool::new(false),
-            slot: UnsafeCell::new(None),
-        }
-    }
-
-    /// Calls `read` with a copy the reader has not seen, if there is one. Only
-    /// one task may call this.
-    pub fn read(&self, read: impl FnOnce(&Snapshot)) -> bool {
-        if !self.full.load(Ordering::Acquire) {
-            return false;
-        }
-        // SAFETY: the slot is the reader's until the store below.
-        if let Some(snapshot) = unsafe { &*self.slot.get() } {
-            read(snapshot);
-        }
-        self.full.store(false, Ordering::Release);
-        true
-    }
-
-    fn write(&self, fill: impl FnOnce(&mut Option<Snapshot>)) -> bool {
-        if self.full.load(Ordering::Acquire) {
-            return false;
-        }
-        // SAFETY: the slot is the writer's until the store below.
-        fill(unsafe { &mut *self.slot.get() });
-        self.full.store(true, Ordering::Release);
-        true
-    }
-}
-
-impl Default for PatchMirror {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+/// The slot with what the screen shows. A [`Feed`] is the audio task's side of
+/// it.
+pub type PatchMirror = Mirror<Snapshot>;
 
 /// What the audio task remembers for the screen.
 pub struct Feed {

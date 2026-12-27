@@ -177,7 +177,9 @@ the screen.
 
 ### Code
 
-The UI itself is [`synth-prophet-rev2-panel`](../../../synth-prophet-rev2-panel), which needs no hardware:
+The UI itself is [`synth-prophet-rev2-panel`](../../../synth-prophet-rev2-panel), which needs no hardware.
+What does not depend on the instrument is in [`synth-panel`](../../../synth-panel),
+and shows under the same paths:
 
 | Module | Contents |
 | --- | --- |
@@ -185,13 +187,16 @@ The UI itself is [`synth-prophet-rev2-panel`](../../../synth-prophet-rev2-panel)
 | `ui::host` | What the firmware does for the panel |
 | `ui::mirror` | Hands the playing program from the audio task to the screen |
 | `ui::status` | What the audio, MIDI, USB and storage tasks report |
-| `ui::nav` | What the encoders change: state machine and page table |
+| `ui::nav` | What the encoders change. The state machine is shared; the page table, special knobs and own views are the Rev2's |
 | `ui::views`, `ui::widgets`, `ui::draw` | What the screen looks like |
 | `encoders` | Pin levels to inputs: quadrature, debouncing, spin, long press; apart from `ui` except for its `Input` type |
 
 [`src/ui`](src/ui) holds what is this board's: `encoders`, the pin
-sampling task, and `display` and `bus`, the screen task and its SPI bus (ARM,
-`screen` feature).
+sampling task, and `display` and `bus`, the screen and its SPI bus (ARM,
+`screen` feature). The screen task is the instrument's, in
+[`display/rev2.rs`](src/ui/display/rev2.rs), with the queues that it fills. A task for
+another instrument goes beside it: the linker script puts `ui::display` in D2
+SRAM.
 
 The screen task runs below audio and USB, on its own DMA stream. The encoders
 are sampled a thousand times a second beside USB, so drawing loses no steps. The
@@ -202,6 +207,7 @@ Decoding, navigation and drawing are tested on the computer (from the repository
 root):
 
 ```bash
+cargo test -p synth-panel --all-features
 cargo test -p synth-prophet-rev2-panel
 ```
 

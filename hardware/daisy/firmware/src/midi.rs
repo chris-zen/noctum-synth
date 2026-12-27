@@ -7,8 +7,9 @@ use embassy_daisy::usb::{
 use embassy_executor::{InterruptExecutor, SendSpawner};
 use embassy_stm32::interrupt;
 
+use synth_panel::UiStatus;
 use synth_prophet::rev2::midi::PROGRAM_DATA_SYSEX_LEN;
-use synth_prophet_rev2_panel::UiStatus;
+use synth_prophet_rev2_panel::UiStatus as Rev2Status;
 
 use crate::{
     audio::{ControlQueue, PerformanceQueue},
@@ -68,7 +69,7 @@ pub fn spawn(
     initial_bank: u8,
     indicator: crate::indicator::Sender<'static>,
     audio_buffer: &'static crate::usb_audio::UsbAudioBuffer,
-    ui: &'static UiStatus,
+    ui: &'static Rev2Status,
 ) -> Result<SendSpawner, embassy_executor::SpawnError> {
     let spawner = EXECUTOR.start(interrupt::I2C4_ER);
     spawner.spawn(run_task(
@@ -95,7 +96,7 @@ async fn run_task(
     initial_bank: u8,
     indicator: crate::indicator::Sender<'static>,
     audio_buffer: &'static crate::usb_audio::UsbAudioBuffer,
-    ui: &'static UiStatus,
+    ui: &'static Rev2Status,
 ) -> ! {
     let handler = SynthMidiHandler::new(
         controls,

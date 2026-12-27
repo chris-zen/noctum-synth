@@ -64,9 +64,9 @@ Buildroot takes the feature set from `BR2_PACKAGE_NOCTUM_FEATURES`, which defaul
 ## Front panel
 
 On the Orange Pi image `noctum` also runs the front panel: `src/panel/` samples
-five encoders and sends the Prophet Rev2 UI of `synth-prophet-rev2-panel` to the
-ILI9341 screen, in two threads. The audio loop (`report_to_panel` in
-`src/main.rs`) writes the shared `UiStatus` and `PatchMirror`; the screen thread
+five encoders and sends the Prophet Rev2 UI of `synth-prophet-rev2-panel`
+(built on `synth-panel`) to the ILI9341 screen, in two threads. The audio loop
+(`report_to_panel` in `src/main.rs`) writes the shared `UiStatus` and `PatchMirror`; the screen thread
 turns the panel's requests into `AudioCommand`s. The device code (`src/devices/`:
 GPIO character device, spidev) and the screen (`src/screen/`: ILI9341, canvas)
 are in the library, so the test binaries share them. Settings and wiring are in

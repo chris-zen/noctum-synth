@@ -1,5 +1,6 @@
 //! The parameter tabs: what each of the eight encoder positions changes.
 
+use synth_panel::nav::page::{self, Control, Key, Knobs, knob, special, tab_names};
 use synth_prophet::rev2::{
     AmpParam, ArpParam, AuxEnvParam, EffectParam, EnvId, EnvParam, FilterParam, LayerParam,
     LfoParam, LfoSlot, OscParam, OscSlot, ParamId, Rev2Param, VoiceParam,
@@ -8,19 +9,11 @@ use synth_prophet::rev2::{
 use crate::ui::{
     draw::waveform::Waveform,
     nav::names::{DESTINATIONS, SUSTAIN_MODES},
-    widgets::COLUMNS,
 };
 
-/// What the column above a value encoder changes.
+/// The knobs that are more than one parameter.
 #[derive(Clone, Copy)]
-pub(crate) enum Control {
-    /// A parameter shown as its spec says: a knob for a number, a list for a
-    /// choice.
-    Param(ParamId),
-    /// A choice whose names in the spec do not fit a column.
-    Named(ParamId, &'static [&'static str]),
-    /// A waveform, drawn as well as named.
-    Wave(ParamId, &'static [(Waveform, &'static str)]),
+pub enum Special {
     /// How many voices a unison note takes, up to what one layer has.
     UnisonVoices,
     /// One oscillator's glide, in milliseconds.
@@ -37,32 +30,22 @@ pub(crate) enum Control {
     MasterVolume,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct Knob {
-    pub(crate) label: &'static str,
-    pub(crate) control: Control,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct Switch {
-    /// `None` reads "On" or "Off".
-    pub(crate) label: Option<&'static str>,
-    pub(crate) id: ParamId,
-}
-
 /// The picture under the columns.
 #[derive(Clone, Copy)]
-pub(crate) enum Picture {
+pub enum Picture {
     Oscillator(OscSlot),
     Lfo(LfoSlot),
     Envelope(EnvId),
     Filter,
 }
 
+type Page = page::Page<Special, Picture>;
+type Knob = page::Knob<Special>;
+
 /// Tabs that belong together: the control encoder jumps between these when
 /// turned while pushed.
-#[derive(Clone, Copy, Eq, PartialEq)]
-pub(crate) enum Section {
+#[derive(Clone, Copy)]
+enum Section {
     Oscillators,
     Unison,
     Glide,
@@ -73,14 +56,6 @@ pub(crate) enum Section {
     Effects,
     Arpeggiator,
     Misc,
-}
-
-pub(crate) struct Page {
-    pub(crate) tab: &'static str,
-    pub(crate) section: Section,
-    pub(crate) knobs: [Option<Knob>; COLUMNS],
-    pub(crate) switches: [Option<Switch>; COLUMNS],
-    pub(crate) picture: Option<Picture>,
 }
 
 pub(crate) const PAGE_COUNT: usize = 20;
@@ -99,12 +74,12 @@ pub(crate) const PAGES: [Page; PAGE_COUNT] = [
         ],
     ),
     Page {
-        switches: [power(voice(VoiceParam::UnisonEnabled)), None, None, None],
+        keys: [power(voice(VoiceParam::UnisonEnabled)), None, None, None],
         ..page(
             "UNISON",
             Section::Unison,
             [
-                knob("Voices", Control::UnisonVoices),
+                special("Voices", Special::UnisonVoices),
                 param("Detune", voice(VoiceParam::UnisonDetune)),
                 param("Key Mode", voice(VoiceParam::KeyMode)),
                 None,
@@ -112,20 +87,20 @@ pub(crate) const PAGES: [Page; PAGE_COUNT] = [
         )
     },
     Page {
-        switches: [power(voice(VoiceParam::GlideEnabled)), None, None, None],
+        keys: [power(voice(VoiceParam::GlideEnabled)), None, None, None],
         ..page(
             "GLIDE",
             Section::Glide,
             [
                 param("Mode", voice(VoiceParam::GlideMode)),
-                knob("Rate 1", Control::Glide(OscSlot::Osc1)),
-                knob("Rate 2", Control::Glide(OscSlot::Osc2)),
-                knob("Rate 1+2", Control::GlideBoth),
+                special("Rate 1", Special::Glide(OscSlot::Osc1)),
+                special("Rate 2", Special::Glide(OscSlot::Osc2)),
+                special("Rate 1+2", Special::GlideBoth),
             ],
         )
     },
     Page {
-        switches: [
+        keys: [
             switch("4-Pole", ParamId::Filter(FilterParam::Poles)),
             None,
             None,
@@ -176,7 +151,7 @@ pub(crate) const PAGES: [Page; PAGE_COUNT] = [
     ),
     envelope("AMP ENV", Section::Amplifier, EnvId::Amp),
     Page {
-        switches: [
+        keys: [
             switch("Loop", ParamId::AuxEnv(AuxEnvParam::Loop)),
             None,
             None,
@@ -188,7 +163,10 @@ pub(crate) const PAGES: [Page; PAGE_COUNT] = [
             [
                 knob(
                     "Dest",
-                    Control::Named(ParamId::AuxEnv(AuxEnvParam::Destination), &DESTINATIONS),
+                    Control::Named(
+                        ParamId::AuxEnv(AuxEnvParam::Destination).param_index(),
+                        &DESTINATIONS,
+                    ),
                 ),
                 param("Amount", ParamId::Env(EnvId::Aux, EnvParam::Amount)),
                 param("Velocity", ParamId::Env(EnvId::Aux, EnvParam::Velocity)),
@@ -202,7 +180,7 @@ pub(crate) const PAGES: [Page; PAGE_COUNT] = [
     lfo("LFO3", LfoSlot::Lfo3),
     lfo("LFO4", LfoSlot::Lfo4),
     Page {
-        switches: [
+        keys: [
             power(ParamId::Effect(EffectParam::Enabled)),
             // Shown for the delays only.
             switch("Clk Sync", ParamId::Effect(EffectParam::ClockSync)),
@@ -215,13 +193,13 @@ pub(crate) const PAGES: [Page; PAGE_COUNT] = [
             [
                 param("Type", ParamId::Effect(EffectParam::Type)),
                 param("Mix", ParamId::Effect(EffectParam::Mix)),
-                knob("", Control::EffectKnob(1)),
-                knob("", Control::EffectKnob(2)),
+                special("", Special::EffectKnob(1)),
+                special("", Special::EffectKnob(2)),
             ],
         )
     },
     Page {
-        switches: [
+        keys: [
             power(ParamId::Arp(ArpParam::Enabled)),
             switch("Hold", ParamId::Arp(ArpParam::Hold)),
             switch("Relatch", ParamId::Arp(ArpParam::Relatch)),
@@ -236,7 +214,10 @@ pub(crate) const PAGES: [Page; PAGE_COUNT] = [
                 param("Repeats", ParamId::Arp(ArpParam::Repeats)),
                 knob(
                     "Sustain",
-                    Control::Named(ParamId::Arp(ArpParam::SustainMode), &SUSTAIN_MODES),
+                    Control::Named(
+                        ParamId::Arp(ArpParam::SustainMode).param_index(),
+                        &SUSTAIN_MODES,
+                    ),
                 ),
             ],
         )
@@ -246,22 +227,14 @@ pub(crate) const PAGES: [Page; PAGE_COUNT] = [
         Section::Misc,
         [
             param("Bend", voice(VoiceParam::PitchBendRange)),
-            knob("MIDI Ch", Control::MidiChannel),
-            knob("Master", Control::MasterVolume),
+            special("MIDI Ch", Special::MidiChannel),
+            special("Master", Special::MasterVolume),
             None,
         ],
     ),
 ];
 
-pub(crate) const TABS: [&str; PAGE_COUNT] = {
-    let mut tabs = [""; PAGE_COUNT];
-    let mut index = 0;
-    while index < PAGE_COUNT {
-        tabs[index] = PAGES[index].tab;
-        index += 1;
-    }
-    tabs
-};
+pub(crate) const TABS: [&str; PAGE_COUNT] = tab_names(&PAGES);
 
 const OSCILLATOR_WAVES: [(Waveform, &str); 4] = [
     (Waveform::Saw, "Saw"),
@@ -278,14 +251,8 @@ const LFO_WAVES: [(Waveform, &str); 5] = [
     (Waveform::SampleAndHold, "S & H"),
 ];
 
-const fn page(tab: &'static str, section: Section, knobs: [Option<Knob>; COLUMNS]) -> Page {
-    Page {
-        tab,
-        section,
-        knobs,
-        switches: [None; COLUMNS],
-        picture: None,
-    }
+const fn page(tab: &'static str, section: Section, knobs: Knobs<Special>) -> Page {
+    page::page(tab, section as u8, knobs)
 }
 
 const fn oscillator(tab: &'static str, slot: OscSlot) -> Page {
@@ -296,20 +263,20 @@ const fn oscillator(tab: &'static str, slot: OscSlot) -> Page {
     };
     Page {
         tab,
-        section: Section::Oscillators,
+        section: Section::Oscillators as u8,
         knobs: [
             param("Freq", ParamId::rev2_osc(slot, OscParam::Pitch)),
             param("Fine", ParamId::rev2_osc(slot, OscParam::FineTune)),
             knob(
                 "Shape",
                 Control::Wave(
-                    ParamId::rev2_osc(slot, OscParam::Waveform),
+                    ParamId::rev2_osc(slot, OscParam::Waveform).param_index(),
                     &OSCILLATOR_WAVES,
                 ),
             ),
             param("Shape Mod", ParamId::rev2_osc(slot, OscParam::Shape)),
         ],
-        switches: [
+        keys: [
             power(ParamId::rev2_osc(slot, OscParam::Enabled)),
             switch("Key", ParamId::rev2_osc(slot, OscParam::KeyTrack)),
             switch("Reset", ParamId::rev2_osc(slot, OscParam::NoteReset)),
@@ -337,7 +304,7 @@ const fn envelope(tab: &'static str, section: Section, env: EnvId) -> Page {
 
 const fn lfo(tab: &'static str, slot: LfoSlot) -> Page {
     Page {
-        switches: [
+        keys: [
             switch("Clk Sync", ParamId::Lfo(slot, LfoParam::ClockSync)),
             switch("Key Sync", ParamId::Lfo(slot, LfoParam::KeySync)),
             None,
@@ -350,36 +317,35 @@ const fn lfo(tab: &'static str, slot: LfoSlot) -> Page {
             [
                 knob(
                     "Dest",
-                    Control::Named(ParamId::Lfo(slot, LfoParam::Destination), &DESTINATIONS),
+                    Control::Named(
+                        ParamId::Lfo(slot, LfoParam::Destination).param_index(),
+                        &DESTINATIONS,
+                    ),
                 ),
                 knob(
                     "Shape",
-                    Control::Wave(ParamId::Lfo(slot, LfoParam::Waveform), &LFO_WAVES),
+                    Control::Wave(
+                        ParamId::Lfo(slot, LfoParam::Waveform).param_index(),
+                        &LFO_WAVES,
+                    ),
                 ),
-                knob("Rate", Control::LfoRate(slot)),
+                special("Rate", Special::LfoRate(slot)),
                 param("Amount", ParamId::Lfo(slot, LfoParam::Depth)),
             ],
         )
     }
 }
 
-const fn knob(label: &'static str, control: Control) -> Option<Knob> {
-    Some(Knob { label, control })
-}
-
 const fn param(label: &'static str, id: ParamId) -> Option<Knob> {
-    knob(label, Control::Param(id))
+    page::param(label, id.param_index())
 }
 
-const fn switch(label: &'static str, id: ParamId) -> Option<Switch> {
-    Some(Switch {
-        label: Some(label),
-        id,
-    })
+const fn switch(label: &'static str, id: ParamId) -> Option<Key> {
+    page::switch(label, id.param_index())
 }
 
-const fn power(id: ParamId) -> Option<Switch> {
-    Some(Switch { label: None, id })
+const fn power(id: ParamId) -> Option<Key> {
+    page::power(id.param_index())
 }
 
 const fn voice(param: VoiceParam) -> ParamId {

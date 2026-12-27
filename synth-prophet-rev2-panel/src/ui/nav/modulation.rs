@@ -8,25 +8,33 @@ use synth_prophet::rev2::{
 
 use crate::ui::{
     draw::math::round,
-    nav::{format, format::Text, input::Turn, names, parameters::stepped},
-    views::modulation::{Modulation, RouteRow, VISIBLE_ROUTES},
-    widgets::column::list_top,
+    nav::{format, format::Text, input::Turn, names, stepped},
+    views::routes::{NO_ROUTES, RouteRow, RouteRows, Routes, VISIBLE_ROUTES},
+    widgets::{column::list_top, switch::Toggle},
 };
 
 /// The free slots, then the routes of the fixed sources.
 pub(crate) const ROUTES: usize = MOD_MATRIX_FREE_SLOT_COUNT + DedicatedModSource::COUNT;
 
-pub(crate) type RouteRows<'a> = [RouteRow<'a>; VISIBLE_ROUTES];
-pub(crate) type Amounts = [Text; VISIBLE_ROUTES];
+const CLEAR: Toggle<'static> = Toggle {
+    label: "Clear",
+    on: false,
+};
 
-pub(crate) const NO_ROUTES: RouteRows<'static> = [RouteRow {
-    number: None,
-    source: "",
-    destination: "",
-    amount: 0.0,
-    text: "",
-    enabled: false,
-}; VISIBLE_ROUTES];
+/// Room for the rows and words of the matrix.
+pub struct Room<'a> {
+    rows: RouteRows<'a>,
+    amounts: [Text; VISIBLE_ROUTES],
+}
+
+impl Default for Room<'_> {
+    fn default() -> Self {
+        Self {
+            rows: NO_ROUTES,
+            amounts: Default::default(),
+        }
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct ModRoutes {
@@ -45,6 +53,8 @@ impl ModRoutes {
 
     /// Changes what `column` shows of the route under the cursor, and says what
     /// the synth has to do.
+    // Out of line for its size, as in the shell of `synth_panel`.
+    #[inline(never)]
     pub(crate) fn turn(&mut self, column: usize, turn: Turn) -> Option<ControlMessage> {
         let detents = turn.detents;
         let route = route(self.cursor);
@@ -101,11 +111,8 @@ impl ModRoutes {
         })
     }
 
-    pub(crate) fn view<'a>(
-        &self,
-        rows: &'a mut RouteRows<'a>,
-        amounts: &'a mut Amounts,
-    ) -> Modulation<'a> {
+    pub(crate) fn view<'a>(&self, room: &'a mut Room<'a>) -> Routes<'a> {
+        let Room { rows, amounts } = room;
         let top = list_top(self.cursor, ROUTES, VISIBLE_ROUTES);
         for (n, text) in amounts.iter_mut().enumerate() {
             text.clear();
@@ -126,15 +133,23 @@ impl ModRoutes {
                 enabled: slot.enabled,
             };
         }
-        Modulation {
+        let on = self.slot(self.cursor).enabled;
+        let switch = Toggle {
+            label: if on { "On" } else { "Off" },
+            on,
+        };
+        Routes {
+            title: "MOD MATRIX",
             rows,
             top,
             cursor: self.cursor,
             total: ROUTES,
+            toggles: [Some(switch), None, None, Some(CLEAR)],
         }
     }
 
     /// The route on row `row`, with the source of a fixed one filled in.
+    #[inline(never)]
     fn slot(&self, row: usize) -> ModMatrixSlot {
         match route(row) {
             ModRoute::Free(index) => self.matrix.free_slots[index],

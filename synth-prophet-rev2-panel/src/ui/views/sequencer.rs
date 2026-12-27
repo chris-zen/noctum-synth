@@ -5,7 +5,7 @@ use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 use crate::ui::{
     draw::{
         canvas::{Align, Canvas, Font},
-        theme::{ACCENT, BACKGROUND, DIM, GRID, LABEL, TEXT, TRACKS, UNUSED},
+        theme::{ACCENT, BACKGROUND, DIM, LABEL, SECOND, TEXT},
     },
     pattern::{LANES, MAX_STEP_VALUE},
     widgets::{
@@ -15,6 +15,18 @@ use crate::ui::{
         switch::Toggle,
     },
 };
+
+/// One per track.
+const TRACKS: [Rgb565; 4] = [
+    ACCENT,
+    SECOND,
+    Rgb565::new(11, 42, 31),
+    Rgb565::new(31, 30, 22),
+];
+/// A step that does not play.
+const UNUSED: Rgb565 = Rgb565::new(5, 9, 5);
+/// Behind the steps of the polyphonic sequencer.
+const GRID: Rgb565 = Rgb565::new(2, 6, 3);
 
 /// The steps on the screen at once.
 pub const STEP_COUNT: usize = 16;

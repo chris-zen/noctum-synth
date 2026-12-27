@@ -9,7 +9,8 @@ Noctum Synth — Prophet Rev2–inspired VA synth (Rust + Daisy).
 | [`synth-prophet/`](synth-prophet) | `#![no_std]` Prophet instruments on `synth-core`: [`rev2`](synth-prophet/src/rev2), [`prophet_08`](synth-prophet/src/prophet_08), [`program`](synth-prophet/src/program.rs) |
 | [`synth-chimera/`](synth-chimera) | `#![no_std]` Chimera instrument on `synth-core`: an exciter drives a swappable resonator |
 | [`synth-parallel/`](synth-parallel) | Host-only (`std`) worker pool that runs an engine's render jobs on several threads, with core pinning and `SCHED_FIFO`; names no instrument |
-| [`synth-prophet-rev2-panel/`](synth-prophet-rev2-panel) | `#![no_std]` Rev2 front panel UI: what the screen shows and the encoders change, with EC11 decoding from pin levels; no hardware |
+| [`synth-panel/`](synth-panel) | `#![no_std]` front panel UI on `synth-core` for any instrument: navigation, patch browser, parameter and settings pages, drawing, status bar, EC11 decoding from pin levels; no hardware, names no instrument |
+| [`synth-prophet-rev2-panel/`](synth-prophet-rev2-panel) | `#![no_std]` Rev2 front panel UI on `synth-panel`: its pages, special knobs and own views; no hardware |
 | [`synth-analysis/`](synth-analysis) | Host-only audio analysis: loading, spectra, pitch, separation |
 | [`synth-desktop-core/`](synth-desktop-core) | Desktop host shared by every instrument app |
 | [`synth-desktop-prophet-rev2/`](synth-desktop-prophet-rev2) | Prophet Rev2 desktop app |
@@ -42,6 +43,7 @@ Dependency direction and "which crate do I change": [`docs/src/sdk/workspace.md`
 - Harness, workspace tests (`RUST_MIN_STACK`), tooling entrypoints: [`README.md` § Development](README.md#development), [`README.md` § Running](README.md#running-the-development-harness)
 - Oscillator characterisation (capture → extract → measured bank): [`synth-capture/docs/characterise-a-synth.md`](synth-capture/docs/characterise-a-synth.md)
 - Core tests / `test-matrix`: [`synth-core/README.md` § Tests](synth-core/README.md#tests-and-benchmarks); instrument tests (`RUST_MIN_STACK`) and matrix: [`synth-prophet/README.md` § Tests](synth-prophet/README.md#tests-and-benchmarks); Chimera tests and matrix (`make test-chimera-matrix`, release mode): [`synth-chimera/README.md` § Tests](synth-chimera/README.md#tests)
+- Front panel tests, and the golden screens that pin the Rev2 panel: [`synth-panel/README.md` § Tests](synth-panel/README.md#tests)
 - Tool catalog & per-bin CLI: [`synth-tools/README.md`](synth-tools/README.md)
 - Analog-osc research Python: [`plans/analog-osc/research/scripts/`](plans/analog-osc/research/scripts)
 - mdBook: [`README.md` § Documentation](README.md#documentation) → [`docs/`](docs)

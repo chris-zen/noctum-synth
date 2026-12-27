@@ -949,6 +949,7 @@ dependencies = [
  "static_cell",
  "synth-chimera",
  "synth-core",
+ "synth-panel",
  "synth-prophet",
  "synth-prophet-rev2-panel",
  "tools-micro",
@@ -1305,6 +1306,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "synth-panel"
+version = "0.1.0"
+dependencies = [
+ "embedded-graphics",
+ "heapless",
+ "synth-core",
+ "u8g2-fonts",
+]
+
+[[package]]
 name = "synth-placement"
 version = "0.1.0"
 
@@ -1325,6 +1336,7 @@ dependencies = [
  "embedded-graphics",
  "heapless",
  "synth-core",
+ "synth-panel",
  "synth-prophet",
  "u8g2-fonts",
 ]

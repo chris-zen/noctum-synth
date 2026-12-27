@@ -15,8 +15,8 @@ use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, channel::Channe
 use embassy_time::{Duration, Ticker};
 
 #[cfg(all(target_arch = "arm", feature = "screen"))]
-use synth_prophet_rev2_panel::encoders::{Decoder, PINS, SAMPLE_PERIOD_MILLIS};
-use synth_prophet_rev2_panel::ui::nav::Input;
+use synth_panel::encoders::{Decoder, PINS, SAMPLE_PERIOD_MILLIS};
+use synth_panel::nav::Input;
 
 /// What the encoders did and the screen has not read yet.
 pub type InputQueue = Channel<CriticalSectionRawMutex, Input, 32>;

@@ -1,179 +1,140 @@
 //! The panel as a project drives it.
 
+pub use synth_panel::nav::panel::REFRESH_MILLIS;
+
 use synth_prophet::rev2::PatchName;
 
 use crate::ui::{
     host::Host,
     mirror::PatchMirror,
-    nav::{Action, Buffers, Input, Instrument, Nav},
-    status::{StatusReader, UiStatus},
-    views::{frame::Frame, layers::LayerSide, status_bar::StatusBar},
+    nav::{Buffers, Input, Instrument, Rev2Ui, init_values},
+    status::UiStatus,
+    views::{frame::Frame, status_bar::StatusBar},
 };
 
-/// How often [`Panel::tick`] expects to be called. The status bar's meters and
-/// flashes count these ticks.
-pub const REFRESH_MILLIS: u64 = 33;
-
-pub struct Panel {
-    nav: Nav,
-    reader: StatusReader,
-    /// The status bar last handed out.
-    shown: Option<StatusBar>,
-    /// The frame changed since it was last handed out.
-    stale: bool,
-}
+/// The shared [`Panel`](synth_panel::Panel) for a Rev2.
+// Not an alias: `sync` passes on more, and these methods are compiled in this
+// crate instead of in the one that calls them.
+pub struct Panel(synth_panel::Panel<Rev2Ui>);
 
 impl Panel {
     /// A panel for `instrument`, which the status bar calls `title`.
     pub fn new(title: &'static str, instrument: Instrument) -> Self {
-        Self {
-            nav: Nav::new(instrument),
-            reader: StatusReader::new(title, instrument.voices),
-            shown: None,
-            stale: true,
-        }
+        Self(synth_panel::Panel::new(
+            title,
+            instrument.voices,
+            Rev2Ui::new(instrument),
+            init_values(),
+        ))
     }
 
     /// Offers saving the patch that plays into the program under the cursor
     /// of the patches view, and replacing it with the init patch. For a host
     /// that implements [`Host::save_program`] and [`Host::init_patch`].
-    pub fn with_program_actions(mut self) -> Self {
-        self.nav.set_program_actions(true);
-        self
+    pub fn with_program_actions(self) -> Self {
+        Self(self.0.with_program_actions())
     }
 
     /// The MIDI channel the host listens to, 0 for omni, so that the MIDI Ch.
     /// of the parameters shows it and chooses it. A host that never calls this
     /// has none to choose.
     pub fn set_midi_channel(&mut self, channel: usize) {
-        self.stale |= self.nav.set_midi_channel(Some(channel));
+        self.0.update(|ui| ui.set_midi_channel(Some(channel)));
     }
 
     /// Whether moving the cursor of the patches view onto another program
     /// loads it: the host's choice, as a setting.
     pub fn set_autoload(&mut self, on: bool) {
-        self.stale |= self.nav.set_autoload(on);
+        self.0.set_autoload(on);
     }
 
     /// The bank the patches view lists: 0 for every bank, else 1 to 8. The host
     /// may keep it for the next start.
     pub fn bank_filter(&self) -> u8 {
-        self.nav.bank_filter()
+        self.0.bank_filter()
     }
 
     /// Lists one bank of the patches view, or all of them with 0.
     pub fn set_bank_filter(&mut self, bank: u8) {
-        self.stale |= self.nav.set_bank_filter(bank);
+        self.0.set_bank_filter(bank);
     }
 
     /// A program was written over: its name must be read again.
     pub fn forget_name(&mut self, bank: u8, program: u8) {
-        self.nav.forget_name(bank, program);
-        self.stale = true;
+        self.0.forget_name(bank, program);
     }
 
     /// Adds a settings view to the menu, with these pages.
     #[cfg(feature = "settings")]
-    pub fn with_settings(mut self, pages: &'static [crate::ui::settings::PageSpec]) -> Self {
-        self.nav.set_settings(pages);
-        self
+    pub fn with_settings(self, pages: &'static [crate::ui::settings::PageSpec]) -> Self {
+        Self(self.0.with_settings(pages))
     }
 
     /// The options of a choice, as the project has them now.
     #[cfg(feature = "settings")]
     pub fn set_choices(&mut self, page: usize, item: usize, names: &[&str]) {
-        self.nav.set_choices(page, item, names);
-        self.stale = true;
+        self.0.set_choices(page, item, names);
     }
 
     /// The option of a choice that is in use. Also puts the cursor there.
     #[cfg(feature = "settings")]
     pub fn set_active(&mut self, page: usize, item: usize, index: usize) {
-        self.nav.set_active(page, item, index);
-        self.stale = true;
+        self.0.set_active(page, item, index);
     }
 
     /// Shows or takes away an item of the settings: a hidden one draws nothing
     /// and its encoder does nothing.
     #[cfg(feature = "settings")]
     pub fn set_visible(&mut self, page: usize, item: usize, visible: bool) {
-        self.nav.set_visible(page, item, visible);
-        self.stale = true;
+        self.0.set_visible(page, item, visible);
     }
 
     /// The words of an info item.
     #[cfg(feature = "settings")]
     pub fn set_text(&mut self, page: usize, item: usize, text: &str) {
-        self.nav.set_text(page, item, text);
-        self.stale = true;
+        self.0.set_text(page, item, text);
     }
 
     /// A QR code of `size` modules a side for a QR item, with `modules` row by
     /// row, most significant bit first.
     #[cfg(feature = "settings")]
     pub fn set_qr(&mut self, page: usize, item: usize, size: usize, modules: &[u8]) {
-        self.nav.set_qr(page, item, size, modules);
-        self.stale = true;
+        self.0.set_qr(page, item, size, modules);
     }
 
     /// One refresh period has passed. Gives the status bar if it changed.
     pub fn tick(&mut self, status: &UiStatus) -> Option<StatusBar> {
-        let mut bar = self.reader.read(status);
-        bar.layer = self.nav.edit_layer().map(|layer| match layer {
-            LayerSide::A => 'A',
-            LayerSide::B => 'B',
-        });
-        if self.shown == Some(bar) {
-            return None;
-        }
-        self.shown = Some(bar);
-        Some(bar)
+        self.0.tick(status)
     }
 
     /// Takes in what the synth plays. Call it before [`Panel::handle`], so that
     /// inputs act on the latest.
     pub fn sync(&mut self, mirror: &PatchMirror, status: &UiStatus) {
-        self.stale |= mirror.read(|snapshot| self.nav.sync(snapshot));
-        self.stale |= self.nav.set_playback(status.playback());
-        self.stale |= self.nav.set_loaded(status.program());
-        self.stale |= self.nav.set_master_volume(status.master_volume());
+        self.0.sync(mirror, status);
+        self.0.update(|ui| {
+            let playback = ui.set_playback(status.playback());
+            ui.set_master_volume(status.master_volume()) || playback
+        });
     }
 
     /// Acts on one input. `false` if the host dropped something it asked for.
     pub fn handle(&mut self, input: Input, host: &mut impl Host) -> bool {
-        self.stale |= self.nav.handle(input);
-        let mut accepted = true;
-        while let Some(action) = self.nav.next_action() {
-            accepted &= match action {
-                Action::Control(command) => host.control(command),
-                Action::Load { bank, program } => host.load_program(bank, program),
-                Action::MidiChannel(channel) => host.set_midi_channel(channel),
-                Action::Save { bank, program } => host.save_program(bank, program),
-                Action::Init => host.init_patch(),
-                #[cfg(feature = "settings")]
-                Action::Setting(change) => host.setting(change),
-            };
-        }
-        accepted
+        self.0.handle(input, host)
     }
 
     /// A program, as bank and number from 0, whose name the panel shows but
     /// does not have. Answer with [`Panel::set_name`].
     pub fn missing_name(&self) -> Option<(u8, u8)> {
-        self.nav.missing_name()
+        self.0.missing_name()
     }
 
     pub fn set_name(&mut self, bank: u8, program: u8, name: &PatchName) {
-        self.nav.set_name(bank, program, name);
-        self.stale = true;
+        self.0.set_name(bank, program, name);
     }
 
     /// The screen below the status bar, if it changed since the last call.
     pub fn frame<'a>(&'a mut self, buffers: &'a mut Buffers<'a>) -> Option<Frame<'a>> {
-        if !core::mem::take(&mut self.stale) {
-            return None;
-        }
-        Some(self.nav.frame(buffers))
+        self.0.frame(buffers)
     }
 }
 

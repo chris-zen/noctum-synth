@@ -92,7 +92,7 @@ mod usb {
     use embassy_stm32::interrupt;
     use embassy_time::Instant;
 
-    use synth_prophet_rev2_panel::UiStatus;
+    use synth_panel::UiStatus;
 
     use crate::{
         chimera::{

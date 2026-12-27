@@ -64,11 +64,15 @@ SECTIONS
         __sd2 = .;
         LONG(0x3244324E) /* "N2D2": the section is present */
         *(.d2 .d2.*)
-        /* Screen. Not `synth_prophet_rev2_panel::ui::status` or `::mirror`: the audio task calls them. */
+        /* Screen. `synth_panel` is what the panels of all instruments share. Its
+           `status` and `mirror` are not here, nor are the ones of
+           `synth_prophet_rev2_panel::ui`: the audio task calls them. */
+        *(.text.*synth_panel4draw* .text.*synth_panel..draw..*)
+        *(.text.*synth_panel7widgets* .text.*synth_panel..widgets..*)
+        *(.text.*synth_panel3nav* .text.*synth_panel..nav..*)
+        *(.text.*synth_panel5views* .text.*synth_panel..views..*)
         *(.text.*synth_prophet_rev2_panel2ui3nav* .text.*synth_prophet_rev2_panel..ui..nav..*)
         *(.text.*synth_prophet_rev2_panel2ui5views* .text.*synth_prophet_rev2_panel..ui..views..*)
-        *(.text.*synth_prophet_rev2_panel2ui7widgets* .text.*synth_prophet_rev2_panel..ui..widgets..*)
-        *(.text.*synth_prophet_rev2_panel2ui4draw* .text.*synth_prophet_rev2_panel..ui..draw..*)
         *(.text.*noctum_micro2ui7display* .text.*noctum_micro..ui..display*)
         *(.text.*u8g2_fonts*)
         *(.text.*embedded_graphics*)

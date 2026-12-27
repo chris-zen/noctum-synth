@@ -8,7 +8,7 @@ cannot name what it cannot depend on.
 | --- | --- | --- |
 | Sound parts | [`synth-core`](../../../synth-core) | everywhere (`#![no_std]`) |
 | Instruments | [`synth-prophet`](../../../synth-prophet) (modules `rev2`, `prophet_08`, `program`), [`synth-chimera`](../../../synth-chimera) | everywhere (`#![no_std]`) |
-| Front panel | [`synth-prophet-rev2-panel`](../../../synth-prophet-rev2-panel) | hardware instruments (`#![no_std]`) |
+| Front panel | [`synth-panel`](../../../synth-panel) (for any instrument; names none), [`synth-prophet-rev2-panel`](../../../synth-prophet-rev2-panel) | hardware instruments (`#![no_std]`) |
 | Desktop host | [`synth-desktop-core`](../../../synth-desktop-core) | desktop only |
 | Instrument apps | [`synth-desktop-prophet-rev2`](../../../synth-desktop-prophet-rev2), [`synth-desktop-chimera`](../../../synth-desktop-chimera) | desktop only |
 
@@ -21,9 +21,12 @@ flowchart TD
     App["synth-desktop-prophet-rev2<br/>Rev2 app"]
     ChimeraApp["synth-desktop-chimera<br/>Chimera app"]
     FW["hardware firmware<br/>noctum-micro, noctum"]
-    Panel["synth-prophet-rev2-panel<br/>front panel UI"]
+    Panel["synth-prophet-rev2-panel<br/>Rev2 front panel UI"]
+    PanelParts["synth-panel<br/>front panel for any instrument"]
     Prophet --> Core
     Chimera --> Core
+    PanelParts --> Core
+    Panel --> PanelParts
     Panel --> Prophet
     FW --> Panel
     App --> Prophet
@@ -73,9 +76,10 @@ own host helpers in
 | An oscillator, a filter, an effect's DSP block, the arpeggiator | `synth-core` |
 | A Rev2 parameter, patch, MIDI mapping, sequencer, voice, or effect choice and knob mapping | `synth-prophet` |
 | A Chimera parameter, patch, macro law or voice | `synth-chimera` |
-| What a hardware screen shows and its encoders change | `synth-prophet-rev2-panel` |
-| A board's own settings pages (choices, text, buttons, a QR code) on that screen | the board's firmware describes them as data; `synth-prophet-rev2-panel` draws them with its `settings` feature |
-| Quadrature, debouncing, acceleration, long press | `synth-prophet-rev2-panel` (`encoders`; the UI is `ui`) |
+| What is on the Rev2's pages, its special knobs, and its views of layers, mod matrix and sequencer | `synth-prophet-rev2-panel` |
+| How any front panel works, looks and reads: moving between views and pages, patch browser, canvas, widgets, status bar, what a detent is worth, units | `synth-panel` |
+| A board's own settings pages (choices, text, buttons, a QR code) on that screen | the board's firmware describes them as data; `synth-panel` draws them with the `settings` feature |
+| Quadrature, debouncing, acceleration, long press | `synth-panel` (`encoders`) |
 | The Micro's screen bus, pins and tasks | [`hardware/daisy/firmware/src/ui`](../../../hardware/daisy/firmware/src/ui) |
 | Audio devices, MIDI ports, the config folder, the MCP transport | `synth-desktop-core` |
 | A Rev2 panel, its settings or its MCP tools | `synth-desktop-prophet-rev2` |

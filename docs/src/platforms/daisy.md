@@ -265,6 +265,8 @@ build fails if:
 
 - audio code can call something in D2 SRAM;
 - a module-name rule for D2 SRAM matches nothing, usually after a rename;
+- front panel code that no such rule matches is outside D2 SRAM, usually because
+  its module is new. The modules that audio and encoder tasks call belong outside;
 - ITCM is nearly empty.
 
 It cannot know that a new function should have been marked. Look for that with
@@ -281,16 +283,17 @@ Measured in December 2026:
 
 | | Room | `micro-1` | `micro-3` | `micro-4` | `micro-6` |
 | --- | --: | --: | --: | --: | --: |
-| Firmware image | 480 KiB | 325 KiB | 361 KiB | 346 KiB | 367 KiB |
-| ITCM code | 64 KiB | 47 KiB | 51 KiB | 57 KiB | 50 KiB |
-| DTCM variables | 128 KiB | 67 KiB | 69 KiB | 78 KiB | 80 KiB |
-| DTCM left for the stack | | 61 KiB | 59 KiB | 50 KiB | 48 KiB |
+| Firmware image | 480 KiB | 347 KiB | 383 KiB | 371 KiB | 390 KiB |
+| ITCM code | 64 KiB | 43 KiB | 48 KiB | 53 KiB | 47 KiB |
+| DTCM variables | 128 KiB | 52 KiB | 55 KiB | 62 KiB | 65 KiB |
+| DTCM left for the stack | | 76 KiB | 73 KiB | 66 KiB | 63 KiB |
 | D2 transfer buffers | 32 KiB | 14 KiB | 14 KiB | 14 KiB | 14 KiB |
-| D2 code | 256 KiB | 116 KiB | 116 KiB | 116 KiB | 116 KiB |
+| D2 code | 256 KiB | 118 KiB | 118 KiB | 118 KiB | 118 KiB |
 | SDRAM delay buffers | 64 MiB | 375 KiB | 250 KiB | 375 KiB | 375 KiB |
 
-The stack is the tightest. On Micro 4 and Micro 6, less than a quarter of it is
-free at start-up.
+How much of the stack is used only shows on a board. The last measurement, of an
+earlier build that left 48 to 50 KiB for it on Micro 4 and Micro 6, found less than
+a quarter free at start-up. These builds have not been measured.
 
 ### Inside the QSPI flash
 

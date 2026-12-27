@@ -6,11 +6,11 @@ use synth_prophet::rev2::{ControlMessage, LayerParam, LayerTarget, ParamId};
 
 use crate::ui::{
     nav::{
-        column::{Cell, knob, list},
+        column::{Cell, knob, parameter},
         format,
         input::Turn,
         names::DESTINATIONS,
-        parameters::stepped,
+        stepped,
         values::Values,
     },
     pattern::{LaneCopy, LaneRow, PatternCopy, Playback},
@@ -29,7 +29,7 @@ pub(crate) struct SequencerState {
     pattern: PatternCopy,
     /// The step looked at while the pattern stands still, from 0.
     pub(crate) position: usize,
-    playback: Playback,
+    pub(crate) playback: Playback,
 }
 
 impl SequencerState {
@@ -43,10 +43,6 @@ impl SequencerState {
 
     pub(crate) fn sync(&mut self, pattern: &PatternCopy) {
         self.pattern.clone_from(pattern);
-    }
-
-    pub(crate) fn set_playback(&mut self, playback: Playback) {
-        self.playback = playback;
     }
 
     pub(crate) fn turn(
@@ -78,19 +74,20 @@ impl SequencerState {
         None
     }
 
+    // Out of line for its size, as in the shell of `synth_panel`.
+    #[inline(never)]
     pub(crate) fn view<'a>(
         &'a self,
         values: &Values,
         cells: &'a mut [Cell; COLUMNS],
     ) -> Sequencer<'a> {
         let [first, second, third, fourth] = cells;
-        let bpm = values.get(BPM);
+        let of_param =
+            |cell, label, id| parameter(cell, label, id, values, SHORT_LIST, format::parameter);
         let step = self.step();
         let columns = [
-            knob(first, "BPM", values.position(BPM), false, |text| {
-                format::parameter(text, BPM, bpm);
-            }),
-            choice(second, "Arp Division", DIVISION, values),
+            of_param(first, "BPM", BPM),
+            of_param(second, "Arp Division", DIVISION),
             number_column(
                 third,
                 "Pattern",
@@ -149,18 +146,6 @@ fn number_column<'a>(
     knob(cell, label, turned, false, |text| {
         format::number(text, at as i32 + 1);
     })
-}
-
-fn choice<'a>(cell: &'a mut Cell, label: &'static str, id: ParamId, values: &Values) -> Column<'a> {
-    let spec = id.spec();
-    list(
-        cell,
-        label,
-        spec.choice_count(),
-        values.choice(id),
-        SHORT_LIST,
-        |n| spec.choice_label(n).unwrap_or(""),
-    )
 }
 
 fn lane_name(row: LaneRow) -> &'static str {

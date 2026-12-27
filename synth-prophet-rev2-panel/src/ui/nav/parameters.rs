@@ -1,28 +1,26 @@
-//! The parameter view: which tab is open and what its encoders do.
+//! The knobs that are more than one parameter, and the pictures of the pages.
 
+use synth_core::param::ParamIndex;
+use synth_panel::nav::{Action, Edit};
 use synth_prophet::rev2::{
     EffectParam, EffectType, EnvParam, FilterParam, GlobalParam, LfoParam, LfoSlot,
-    MASTER_VOLUME_STEPS, OscParam, OscSlot, ParamId, ParamKind, UnisonMode, VoiceParam,
-    glide_seconds, master_volume_from_step, master_volume_step,
+    MASTER_VOLUME_STEPS, OscParam, OscSlot, ParamId, UnisonMode, VoiceParam, glide_seconds,
+    master_volume_from_step, master_volume_step,
 };
 
 use crate::ui::{
     draw::{math::round, waveform::Waveform},
     nav::{
-        Action,
-        column::{Cell, knob, list},
+        column::{Cell, knob, list, parameter},
         effects::{first_knob, knob_name, second_knob},
         format::{self, Text},
         input::Turn,
-        pages::{Control, PAGE_COUNT, PAGES, Picture, TABS},
+        pages::{Picture, Special},
+        stepped,
         values::Values,
     },
-    views::parameters::{Graph, Parameters},
-    widgets::{
-        COLUMNS,
-        column::{Column, LONG_LIST, SHORT_LIST, Widget},
-        switch::Toggle,
-    },
+    views::parameters::Graph,
+    widgets::column::{Column, Widget},
 };
 
 /// Omni and the sixteen channels.
@@ -32,8 +30,8 @@ const CHANNELS: [&str; MIDI_CHOICES] = [
     "Omni", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
 ];
 
-pub(crate) struct ParameterPages {
-    tab: usize,
+/// What those knobs hold that is no parameter.
+pub(crate) struct SpecialKnobs {
     /// The channel the host listens to, 0 for omni, if the host has one to
     /// choose.
     midi_channel: Option<usize>,
@@ -44,10 +42,9 @@ pub(crate) struct ParameterPages {
     master_reported: f32,
 }
 
-impl Default for ParameterPages {
+impl Default for SpecialKnobs {
     fn default() -> Self {
         Self {
-            tab: 0,
             midi_channel: None,
             master: MASTER_VOLUME_STEPS,
             master_reported: 1.0,
@@ -55,44 +52,11 @@ impl Default for ParameterPages {
     }
 }
 
-impl ParameterPages {
-    pub(crate) fn tab(&self) -> usize {
-        self.tab
-    }
-
-    pub(crate) fn turn_tab(&mut self, detents: i8) {
-        self.tab = stepped(self.tab, detents, PAGE_COUNT);
-    }
-
-    /// Jumps to the first tab of the next section, or back to the first of
-    /// this one and then of those before it. Both ends wrap.
-    pub(crate) fn turn_section(&mut self, detents: i8) {
-        for _ in 0..detents.unsigned_abs() {
-            self.tab = if detents > 0 {
-                next_section(self.tab)
-            } else {
-                previous_section(self.tab)
-            };
-        }
-    }
-
-    /// Turns the knob of `column`. Returns what the host has to do, for a knob
-    /// that changes no parameter of the patch.
-    pub(crate) fn turn(
-        &mut self,
-        column: usize,
-        turn: Turn,
-        values: &mut Values,
-        voices: usize,
-    ) -> Option<Action> {
-        let Some(Some(knob)) = PAGES[self.tab].knobs.get(column) else {
-            return None;
-        };
-        match knob.control {
-            Control::Param(id) | Control::Named(id, _) | Control::Wave(id, _) => {
-                values.turn(id, turn);
-            }
-            Control::UnisonVoices => {
+impl SpecialKnobs {
+    pub(crate) fn turn(&mut self, knob: Special, turn: Turn, voices: usize, edit: &mut Edit<'_>) {
+        let Edit { values, actions } = edit;
+        match knob {
+            Special::UnisonVoices => {
                 // The choices are 1 to `voices`, then the stored chord.
                 let shown = unison_choice(values, voices);
                 let chosen = stepped(shown, turn.detents, voices + 1);
@@ -103,30 +67,31 @@ impl ParameterPages {
                 };
                 values.set(ParamId::Voice(VoiceParam::UnisonMode), mode as f32);
             }
-            Control::Glide(slot) => values.turn(glide(slot), turn),
-            Control::GlideBoth => {
+            Special::Glide(slot) => values.turn(glide(slot), turn),
+            Special::GlideBoth => {
                 values.turn(glide(OscSlot::Osc1), turn);
                 let both = values.get(glide(OscSlot::Osc1));
                 values.set(glide(OscSlot::Osc2), both);
             }
-            Control::LfoRate(slot) => values.turn(lfo_rate(values, slot), turn),
-            Control::EffectKnob(1) => values.turn(ParamId::Effect(EffectParam::Param1), turn),
-            Control::EffectKnob(_) if effect(values) == EffectType::RingMod => {
+            Special::LfoRate(slot) => values.turn(lfo_rate(values, slot), turn),
+            Special::EffectKnob(1) => values.turn(ParamId::Effect(EffectParam::Param1), turn),
+            Special::EffectKnob(_) if effect(values) == EffectType::RingMod => {
                 // A switch on a knob: tracking or not.
                 let tracking = if turn.detents > 0 { 1.0 } else { 0.0 };
                 values.set(ParamId::Effect(EffectParam::Param2), tracking);
             }
-            Control::EffectKnob(_) => values.turn(ParamId::Effect(EffectParam::Param2), turn),
+            Special::EffectKnob(_) => values.turn(ParamId::Effect(EffectParam::Param2), turn),
             // A host that has no channel to choose leaves it on omni.
-            Control::MidiChannel => {
-                let at = self.midi_channel?;
-                let next = stepped(at, turn.detents, MIDI_CHOICES);
-                if next != at {
-                    self.midi_channel = Some(next);
-                    return Some(Action::MidiChannel(next as u8));
+            Special::MidiChannel => {
+                if let Some(at) = self.midi_channel {
+                    let next = stepped(at, turn.detents, MIDI_CHOICES);
+                    if next != at {
+                        self.midi_channel = Some(next);
+                        actions.push(Action::MidiChannel(next as u8));
+                    }
                 }
             }
-            Control::MasterVolume => {
+            Special::MasterVolume => {
                 let next = self
                     .master
                     .saturating_add_signed(turn.wide_steps())
@@ -134,11 +99,10 @@ impl ParameterPages {
                 if next != self.master {
                     self.master = next;
                     let gain = master_volume_from_step(next);
-                    return Some(Action::Control(GlobalParam::MasterVolume(gain).into()));
+                    actions.control(GlobalParam::MasterVolume(gain));
                 }
             }
         }
-        None
     }
 
     /// The channel the host listens to, 0 for omni; `None` if it has none to
@@ -158,83 +122,19 @@ impl ParameterPages {
         core::mem::replace(&mut self.master, position) != position
     }
 
-    pub(crate) fn push(&mut self, column: usize, values: &mut Values) {
-        if let Some(id) = self.switch(column, values).map(|(_, id)| id) {
-            values.flip(id);
-        }
-    }
-
-    pub(crate) fn view<'a>(
+    // Out of line for its size, as in the shell of `synth_panel`.
+    #[inline(never)]
+    pub(crate) fn column<'a>(
         &self,
-        values: &Values,
-        voices: usize,
-        cells: &'a mut [Cell; COLUMNS],
-    ) -> Parameters<'a> {
-        let page = &PAGES[self.tab];
-        let rows = match page.picture {
-            Some(_) => SHORT_LIST,
-            None => LONG_LIST,
-        };
-        let mut columns = [None; COLUMNS];
-        for ((column, spec), cell) in columns.iter_mut().zip(&page.knobs).zip(cells) {
-            *column =
-                spec.map(|knob| self.column(knob.label, knob.control, values, voices, rows, cell));
-        }
-        let mut toggles = [None; COLUMNS];
-        for (index, toggle) in toggles.iter_mut().enumerate() {
-            *toggle = self.switch(index, values).map(|(label, id)| {
-                let on = values.is_on(id);
-                let label = label.unwrap_or(if on { "On" } else { "Off" });
-                Toggle { label, on }
-            });
-        }
-        Parameters {
-            tabs: &TABS,
-            tab: self.tab,
-            columns,
-            toggles,
-            graph: page.picture.map(|picture| graph(picture, values)),
-        }
-    }
-
-    /// The label and parameter of the switch under `column`, if it has one now.
-    fn switch(&self, column: usize, values: &Values) -> Option<(Option<&'static str>, ParamId)> {
-        let switch = (*PAGES[self.tab].switches.get(column)?)?;
-        // Only the delays follow the clock.
-        if switch.id == ParamId::Effect(EffectParam::ClockSync) && !effect(values).is_delay() {
-            return None;
-        }
-        Some((switch.label, switch.id))
-    }
-
-    fn column<'a>(
-        &self,
+        knob_id: Special,
         label: &'static str,
-        control: Control,
         values: &Values,
         voices: usize,
         rows: usize,
         cell: &'a mut Cell,
     ) -> Column<'a> {
-        match control {
-            Control::Param(id) => parameter_column(cell, label, id, values, rows),
-            Control::Named(id, names) => {
-                list(cell, label, names.len(), values.choice(id), rows, |n| {
-                    names.get(n).copied().unwrap_or("")
-                })
-            }
-            Control::Wave(id, waves) => {
-                let selected = values.choice(id).min(waves.len() - 1);
-                let (wave, name) = waves[selected];
-                let widget = Widget::Shape {
-                    wave,
-                    name,
-                    selected,
-                    count: waves.len(),
-                };
-                Column { label, widget }
-            }
-            Control::UnisonVoices => {
+        match knob_id {
+            Special::UnisonVoices => {
                 let chosen = unison_choice(values, voices);
                 Column {
                     label,
@@ -249,14 +149,14 @@ impl ParameterPages {
                     },
                 }
             }
-            Control::Glide(slot) => {
+            Special::Glide(slot) => {
                 let id = glide(slot);
                 let amount = values.get(id);
                 knob(cell, label, values.position(id), false, |text| {
                     glide_time(text, amount);
                 })
             }
-            Control::GlideBoth => {
+            Special::GlideBoth => {
                 let first = glide(OscSlot::Osc1);
                 let amount = values.get(first);
                 let mixed = amount != values.get(glide(OscSlot::Osc2));
@@ -268,17 +168,22 @@ impl ParameterPages {
                     }
                 })
             }
-            Control::LfoRate(slot) => {
-                parameter_column(cell, label, lfo_rate(values, slot), values, rows)
-            }
-            Control::EffectKnob(number) => effect_column(cell, number, values, rows),
-            Control::MasterVolume => {
+            Special::LfoRate(slot) => parameter(
+                cell,
+                label,
+                lfo_rate(values, slot),
+                values,
+                rows,
+                format::parameter,
+            ),
+            Special::EffectKnob(number) => effect_column(cell, number, values, rows),
+            Special::MasterVolume => {
                 let share = f32::from(self.master) / f32::from(MASTER_VOLUME_STEPS);
                 knob(cell, label, share, false, |text| {
                     format::volume(text, master_volume_from_step(self.master));
                 })
             }
-            Control::MidiChannel => {
+            Special::MidiChannel => {
                 let selected = self.midi_channel.unwrap_or(OMNI);
                 Column {
                     label,
@@ -293,27 +198,9 @@ impl ParameterPages {
     }
 }
 
-/// A knob for a number, a list for a choice.
-fn parameter_column<'a>(
-    cell: &'a mut Cell,
-    label: &'static str,
-    id: ParamId,
-    values: &Values,
-    rows: usize,
-) -> Column<'a> {
-    let spec = id.spec();
-    match spec.kind {
-        ParamKind::Choice { count, label: name } => {
-            list(cell, label, count, values.choice(id), rows, name)
-        }
-        _ => {
-            let value = values.get(id);
-            let bipolar = spec.min < 0.0;
-            knob(cell, label, values.position(id), bipolar, |text| {
-                format::parameter(text, id, value);
-            })
-        }
-    }
+/// Only the delays follow the clock.
+pub(crate) fn key_is_shown(id: ParamIndex, values: &Values) -> bool {
+    id != ParamId::Effect(EffectParam::ClockSync).param_index() || effect(values).is_delay()
 }
 
 fn effect_column<'a>(
@@ -347,7 +234,7 @@ fn effect_column<'a>(
     })
 }
 
-fn graph(picture: Picture, values: &Values) -> Graph {
+pub(crate) fn graph(picture: Picture, values: &Values) -> Graph {
     match picture {
         Picture::Oscillator(slot) => {
             let id = |param| ParamId::rev2_osc(slot, param);
@@ -428,34 +315,4 @@ fn lfo_rate(values: &Values, slot: LfoSlot) -> ParamId {
         LfoParam::Rate
     };
     ParamId::Lfo(slot, param)
-}
-
-/// `at` moved by `detents` within `count` entries.
-pub(crate) fn stepped(at: usize, detents: i8, count: usize) -> usize {
-    at.saturating_add_signed(isize::from(detents))
-        .min(count.saturating_sub(1))
-}
-
-fn next_section(tab: usize) -> usize {
-    let section = PAGES[tab].section;
-    (tab + 1..PAGE_COUNT)
-        .find(|&next| PAGES[next].section != section)
-        .unwrap_or(0)
-}
-
-fn previous_section(tab: usize) -> usize {
-    let first_of = |tab: usize| {
-        let section = PAGES[tab].section;
-        (0..=tab)
-            .rev()
-            .take_while(|&before| PAGES[before].section == section)
-            .last()
-            .unwrap_or(tab)
-    };
-    let first = first_of(tab);
-    if first < tab {
-        first
-    } else {
-        first_of((tab + PAGE_COUNT - 1) % PAGE_COUNT)
-    }
 }

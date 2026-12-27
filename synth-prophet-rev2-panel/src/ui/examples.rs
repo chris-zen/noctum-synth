@@ -2,14 +2,15 @@
 
 use crate::ui::{
     draw::waveform::Waveform,
-    nav::names::DESTINATIONS,
+    nav::{names::DESTINATIONS, patches::PROGRAMS},
     views::{
+        Screen,
         frame::{Frame, View},
         layers::{LayerMode, LayerSide, Layers},
         menu::Menu,
-        modulation::{Modulation, RouteRow},
         parameters::{Graph, Parameters},
         patches::{Mark, PatchRow, Patches},
+        routes::{RouteRow, Routes},
         sequencer::{Lane, STEP_COUNT, Sequencer, Shown, Step},
     },
     widgets::{
@@ -28,22 +29,24 @@ pub static EXAMPLES: [Example; 19] = [
     example(
         "patches",
         View::Patches(Patches {
+            list: &PROGRAMS,
             bank: None,
             rows: &PATCH_ROWS,
             cursor: 2,
             total: 1024,
+            save: false,
             actions: false,
-            playing: false,
+            playing: Some(false),
             confirm: None,
         }),
     ),
     example(
         "layers",
-        View::Layers(Layers {
+        View::Own(Screen::Layers(Layers {
             mode: LayerMode::Split,
             edit: LayerSide::A,
             split: 60,
-        }),
+        })),
     ),
     example(
         "parameters-osc1",
@@ -232,7 +235,7 @@ pub static EXAMPLES: [Example; 19] = [
     ),
     example(
         "sequencer-lanes",
-        View::Sequencer(Sequencer {
+        View::Own(Screen::Sequencer(Sequencer {
             columns: [
                 TEMPO,
                 DIVISION,
@@ -247,11 +250,11 @@ pub static EXAMPLES: [Example; 19] = [
                 None,
             ]),
             playing: false,
-        }),
+        })),
     ),
     example(
         "sequencer-notes",
-        View::Sequencer(Sequencer {
+        View::Own(Screen::Sequencer(Sequencer {
             columns: [
                 TEMPO,
                 DIVISION,
@@ -281,16 +284,18 @@ pub static EXAMPLES: [Example; 19] = [
                 position: 4,
             },
             playing: true,
-        }),
+        })),
     ),
     example(
         "mod-matrix",
-        View::Modulation(Modulation {
+        View::Own(Screen::Modulation(Routes {
+            title: "MOD MATRIX",
             rows: &ROUTE_ROWS,
             top: 0,
             cursor: 1,
             total: 13,
-        }),
+            toggles: [toggle("On", true), None, None, toggle("Clear", false)],
+        })),
     ),
     Example {
         name: "view-menu",
@@ -564,7 +569,7 @@ const fn route(
 
 const fn patch(program: u8, name: &'static str, loaded: bool) -> PatchRow<'static> {
     PatchRow {
-        bank: 1,
+        bank: "01",
         program,
         name,
         mark: if loaded { Some(Mark::Loaded) } else { None },

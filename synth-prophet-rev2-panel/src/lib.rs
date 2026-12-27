@@ -1,5 +1,10 @@
 //! Noctum's Prophet Rev2 front panel UI, without the hardware.
 //!
+//! What any instrument's panel needs is in `synth_panel`, and shows here under
+//! the paths it has always had. This crate says what is the Rev2's own, in
+//! [`Rev2Ui`](ui::nav::Rev2Ui): the pages, and the views of the layers, the mod
+//! matrix and the sequencer.
+//!
 //! The panel (in [`ui`]) takes [`Input`](ui::nav::Input)s and the synth's state, and draws on
 //! any [`DrawTarget`](embedded_graphics::draw_target::DrawTarget) of 320x240
 //! RGB565. A project drives it through [`Panel`](ui::panel::Panel) and implements:
@@ -18,8 +23,9 @@
 
 #![no_std]
 
-pub mod encoders;
 pub mod ui;
+
+pub use synth_panel::encoders;
 
 pub use ui::{
     SCREEN_HEIGHT, SCREEN_WIDTH, host::Host, mirror::PatchMirror, panel::Panel, status::UiStatus,

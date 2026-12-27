@@ -1,9 +1,10 @@
 //! The front panel's hardware: a 320×240 ILI9341 screen on SPI1 and five
-//! encoders. What the screen shows is `synth-prophet-rev2-panel`'s.
+//! encoders. What the screen shows is for
+//! `synth-panel` and the panel crate of each instrument.
 //!
 //! Wiring: CS D7, RESET D5, DC D6, SDI D10, SCK D8, LED D4, VCC 3V3, GND.
 //!
-//! Real-time producers write [`UiStatus`](synth_prophet_rev2_panel::UiStatus); a
+//! Real-time producers write [`UiStatus`](synth_panel::UiStatus); a
 //! thread-mode task, below audio and USB, reads it and redraws what changed.
 //! Only the `screen` feature builds the task.
 

@@ -1,5 +1,5 @@
 [workspace]
-members = ["synth-analysis", "synth-chimera", "synth-core", "synth-prophet-rev2-panel", "synth-placement", "synth-parallel", "synth-prophet", "synth-research", "synth-desktop-core", "synth-desktop-chimera", "synth-desktop-prophet-rev2", "synth-tools", "synth-capture"]
+members = ["synth-analysis", "synth-chimera", "synth-core", "synth-panel", "synth-prophet-rev2-panel", "synth-placement", "synth-parallel", "synth-prophet", "synth-research", "synth-desktop-core", "synth-desktop-chimera", "synth-desktop-prophet-rev2", "synth-tools", "synth-capture"]
 resolver = "2"
 
 [workspace.package]
@@ -16,3 +16,13 @@ opt-level = 3
 
 [profile.dev.package.rustfft]
 opt-level = 3
+
+# The golden tests of the panel draw tens of thousands of screens.
+[profile.dev.package.synth-prophet-rev2-panel]
+opt-level = 2
+
+[profile.dev.package.synth-panel]
+opt-level = 2
+
+[profile.dev.package.u8g2-fonts]
+opt-level = 2

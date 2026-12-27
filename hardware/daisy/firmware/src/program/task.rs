@@ -3,7 +3,7 @@
 use embassy_daisy::qspi::{FlashError, QspiFlash};
 use embassy_futures::select::{Either, select};
 
-use synth_prophet_rev2_panel::UiStatus;
+use synth_panel::UiStatus;
 
 use crate::{
     diagnostics::{self, StorageFailureReason, StorageOperation},

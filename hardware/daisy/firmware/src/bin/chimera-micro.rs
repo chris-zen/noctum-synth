@@ -15,7 +15,7 @@ use embassy_stm32::interrupt::{self, InterruptExt, Priority};
 use static_cell::StaticCell;
 use {defmt_rtt as _, panic_probe as _};
 
-use synth_prophet_rev2_panel::UiStatus;
+use synth_panel::UiStatus;
 
 use noctum_micro::{
     chimera::{

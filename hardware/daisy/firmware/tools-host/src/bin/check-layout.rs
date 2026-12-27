@@ -4,6 +4,8 @@
 //! It fails when:
 //! - code with an audio deadline can call into D2 SRAM;
 //! - a name rule of the `.d2` section matches no function any more;
+//! - with `--screen`, a function of a panel crate is outside D2, unless it is in
+//!   one of [`PANEL_OUTSIDE_D2`]: a module that moved left its rule behind;
 //! - ITCM is nearly empty, so the marked functions did not land there;
 //! - a firmware that writes the QSPI flash does not have [`WRITE_ENABLE`]: then
 //!   the check of those that must not would see nothing;
@@ -34,13 +36,18 @@ const D2_CODE: std::ops::Range<u32> = 0x3000_8000..0x3004_8000;
 const ITCM_MINIMUM: u32 = 16 * 1024;
 const ITCM_SIZE: u32 = 64 * 1024;
 /// Rules for code that a build without the screen does not have.
-const SCREEN_RULES: [&str; 5] = [
+const SCREEN_RULES: [&str; 6] = [
     "noctum_micro2ui",
+    "synth_panel",
     "synth_prophet_rev2_panel",
     "u8g2",
     "embedded_graphics",
     "lcd_async",
 ];
+/// The crates that are the front panel.
+const PANEL_CRATES: [&str; 2] = ["synth_panel", "synth_prophet_rev2_panel"];
+/// Their modules that the audio and encoder tasks call.
+const PANEL_OUTSIDE_D2: [&str; 4] = ["status", "mirror", "pattern", "encoders"];
 /// The one function of the QSPI driver that every change of the flash goes
 /// through. It is never inlined, unlike those that call it.
 const WRITE_ENABLE: &str = "9QspiFlash12write_enable";
@@ -141,6 +148,11 @@ fn check(elf: &str, script: &str, kind: Kind, list_calls: bool) -> Result<Vec<St
                 problems.push(format!(
                     "the D2 rule `{rule}` matches nothing: was the code renamed?"
                 ));
+            }
+            if screen {
+                for name in panel_code_outside_d2(&functions) {
+                    problems.push(format!("{name} is panel code that no D2 rule matches"));
+                }
             }
         }
         Kind::Standalone { .. } => {
@@ -336,6 +348,20 @@ fn unmatched_d2_rules(
         .collect()
 }
 
+/// Panel code that only draws or navigates, and is not in D2.
+fn panel_code_outside_d2(functions: &BTreeMap<String, Function>) -> Vec<String> {
+    let outside = |function: &&Function| !D2_CODE.contains(&function.address);
+    let names = functions.values().filter(outside);
+    names
+        .map(|function| readable(&function.name))
+        .filter(|name| {
+            let mut path = name.split(|c: char| !c.is_alphanumeric() && c != '_');
+            path.any(|part| PANEL_CRATES.contains(&part))
+                && !path.any(|part| PANEL_OUTSIDE_D2.contains(&part))
+        })
+        .collect()
+}
+
 /// A linker-script pattern, where `*` stands for any text.
 fn matches(pattern: &str, text: &str) -> bool {
     match pattern.split_once('*') {
@@ -411,6 +437,40 @@ Program Headers:
                 (0x2400_0298, 0x4_2784),
                 (0x2405_5120, 0xb9d8)
             ]
+        );
+    }
+
+    #[test]
+    fn panel_code_belongs_in_d2_unless_the_audio_task_calls_it() {
+        let functions = [
+            (
+                0x3000_9000,
+                "_ZN11synth_panel4draw4math5round17h0123456789abcdefE",
+            ),
+            (
+                0x2400_1000,
+                "_ZN11synth_panel6status8UiStatus8add_load17h0123456789abcdefE",
+            ),
+            (
+                0x2400_2000,
+                "_ZN11synth_panel3nav6values6Values3set17h0123456789abcdefE",
+            ),
+            (
+                0x2400_3000,
+                "_ZN12noctum_micro5audio5start17h0123456789abcdefE",
+            ),
+        ];
+        let functions = functions.map(|(address, name)| {
+            let function = Function {
+                address,
+                name: name.into(),
+                calls: BTreeSet::new(),
+            };
+            (function.name.clone(), function)
+        });
+        assert_eq!(
+            panel_code_outside_d2(&BTreeMap::from(functions)),
+            ["synth_panel::nav::values::Values::set"]
         );
     }
 
