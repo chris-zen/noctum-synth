@@ -1,0 +1,325 @@
+//! Draws a page without a window and compares what was painted with a record
+//! on disk: every text with its rectangle and colour, and every frame, knob and
+//! mark. A change of layout or colour fails the test.
+//!
+//! For the tests of the crates that draw, which switch on the feature
+//! `layout-record` in their dev-dependencies. [`check`] draws one case at the
+//! narrowest and at a usual width, in both themes. Nothing drawn may come from
+//! the machine: give the page fixed lists, times and folders.
+//!
+//! After an intended change, rewrite the records and review their diff:
+//!
+//! ```sh
+//! UPDATE_LAYOUT_RECORDS=1 cargo test -p <crate> layout_record
+//! ```
+
+use std::{fmt::Write as _, fs, path::Path};
+
+use eframe::egui::{
+    self, Color32, Rect, Shape,
+    epaint::{ColorMode, PathStroke},
+};
+
+/// The narrowest supported window, and a usual one.
+const WIDTHS: [f32; 2] = [900.0, 1300.0];
+/// Frames for row heights and animations to settle.
+const SETTLE_FRAMES: usize = 4;
+const UPDATE_VARIABLE: &str = "UPDATE_LAYOUT_RECORDS";
+const SHOWN_DIFFERENCES: usize = 8;
+
+/// Draws a case at every width and theme and compares each with its record in
+/// `dir`. `height` is that of the window, and `draw` draws its frames.
+pub fn check(dir: &Path, case: &str, height: f32, draw: impl Fn(&mut Screen)) {
+    let mut failures = String::new();
+    for width in WIDTHS {
+        for (theme, dark) in [("dark", true), ("light", false)] {
+            let mut screen = Screen::new(egui::vec2(width, height), dark);
+            draw(&mut screen);
+            let name = format!("{case}-{width}-{theme}.txt");
+            if let Err(difference) = compare(dir, &name, &screen.record) {
+                let _ = writeln!(failures, "{difference}");
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{failures}\nIf the change is intended, run with {UPDATE_VARIABLE}=1 and review the diff."
+    );
+}
+
+fn compare(dir: &Path, name: &str, drawn: &str) -> Result<(), String> {
+    let path = dir.join(name);
+    if std::env::var_os(UPDATE_VARIABLE).is_some() {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(path, drawn).unwrap();
+        return Ok(());
+    }
+    let recorded = fs::read_to_string(&path).map_err(|err| format!("{name}: {err}"))?;
+    if recorded == drawn {
+        return Ok(());
+    }
+    let (old, new): (Vec<_>, Vec<_>) = (recorded.lines().collect(), drawn.lines().collect());
+    let mut message = format!("{name}: {} lines recorded, {} drawn", old.len(), new.len());
+    let differing = (0..old.len().max(new.len())).filter(|&line| old.get(line) != new.get(line));
+    for line in differing.take(SHOWN_DIFFERENCES) {
+        let shown = |lines: &[&str]| lines.get(line).copied().unwrap_or("(nothing)").to_owned();
+        let _ = write!(
+            message,
+            "\n  line {}\n    recorded {}\n    drawn    {}",
+            line + 1,
+            shown(&old),
+            shown(&new)
+        );
+    }
+    Err(message)
+}
+
+/// A window that is not there, and what its last frame painted.
+pub struct Screen {
+    pub ctx: egui::Context,
+    size: egui::Vec2,
+    time: f64,
+    record: String,
+    /// Every text with the box around it.
+    texts: Vec<(String, Rect)>,
+}
+
+impl Screen {
+    pub fn new(size: egui::Vec2, dark: bool) -> Self {
+        let ctx = egui::Context::default();
+        ctx.set_visuals(if dark {
+            egui::Visuals::dark()
+        } else {
+            egui::Visuals::light()
+        });
+        Self {
+            ctx,
+            size,
+            time: 0.0,
+            record: String::new(),
+            texts: Vec::new(),
+        }
+    }
+
+    /// Draws `page` until it has settled. It gets the whole window.
+    pub fn settle(&mut self, mut page: impl FnMut(&mut egui::Ui)) {
+        for _ in 0..SETTLE_FRAMES {
+            self.frame(Vec::new(), &mut page);
+        }
+    }
+
+    /// Clicks the last text reading `text`, then moves the pointer away.
+    pub fn click(&mut self, text: &str, mut page: impl FnMut(&mut egui::Ui)) {
+        let pos = self
+            .texts
+            .iter()
+            .rfind(|(shown, _)| shown == text)
+            .unwrap_or_else(|| panic!("{text:?} is not drawn"))
+            .1
+            .center();
+        for pressed in [true, false] {
+            let events = vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ];
+            self.frame(events, &mut page);
+        }
+        self.frame(vec![egui::Event::PointerGone], &mut page);
+        self.settle(page);
+    }
+
+    fn frame(&mut self, events: Vec<egui::Event>, page: &mut impl FnMut(&mut egui::Ui)) {
+        self.time += 0.5;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, self.size)),
+            time: Some(self.time),
+            events,
+            ..Default::default()
+        };
+        let output = self.ctx.run_ui(input, |ui| page(ui));
+        self.record.clear();
+        self.texts.clear();
+        for clipped in &output.shapes {
+            self.add(&clipped.shape, clipped.clip_rect);
+        }
+    }
+
+    fn add(&mut self, shape: &Shape, clip: Rect) {
+        let line = match shape {
+            Shape::Noop => return,
+            Shape::Vec(shapes) => {
+                for shape in shapes {
+                    self.add(shape, clip);
+                }
+                return;
+            }
+            Shape::Text(text) => {
+                if text.galley.text().is_empty() {
+                    return;
+                }
+                let area = text.galley.rect.translate(text.pos.to_vec2());
+                self.texts.push((text.galley.text().to_owned(), area));
+                let mut styles: Vec<String> = Vec::new();
+                for section in &text.galley.job.sections {
+                    let format = &section.format;
+                    let mut color = text.override_text_color.unwrap_or(format.color);
+                    if color == Color32::PLACEHOLDER {
+                        color = text.fallback_color;
+                    }
+                    let style = format!(
+                        "{}@{}{}",
+                        hex(color.gamma_multiply(text.opacity_factor)),
+                        number(format.font_id.size),
+                        if format.font_id.family == egui::FontFamily::Monospace {
+                            "mono"
+                        } else {
+                            ""
+                        }
+                    );
+                    if !styles.contains(&style) {
+                        styles.push(style);
+                    }
+                }
+                format!(
+                    "text {} {} {:?}",
+                    rect(area),
+                    styles.join(","),
+                    text.galley.text()
+                )
+            }
+            Shape::Rect(shape) => {
+                if !visible(shape.fill, shape.stroke.width, shape.stroke.color)
+                    && shape.brush.is_none()
+                {
+                    return;
+                }
+                format!(
+                    "rect {} fill {} stroke {} {} {:?} round {:?}",
+                    rect(shape.rect),
+                    hex(shape.fill),
+                    number(shape.stroke.width),
+                    hex(shape.stroke.color),
+                    shape.stroke_kind,
+                    [
+                        shape.corner_radius.nw,
+                        shape.corner_radius.ne,
+                        shape.corner_radius.sw,
+                        shape.corner_radius.se
+                    ],
+                )
+            }
+            Shape::Circle(circle) => format!(
+                "circle {} {} r {} fill {} stroke {} {}",
+                number(circle.center.x),
+                number(circle.center.y),
+                number(circle.radius),
+                hex(circle.fill),
+                number(circle.stroke.width),
+                hex(circle.stroke.color),
+            ),
+            Shape::LineSegment { points, stroke } => format!(
+                "line {} stroke {} {}",
+                outline(points),
+                number(stroke.width),
+                hex(stroke.color)
+            ),
+            Shape::Path(path) => format!(
+                "path {} closed {} fill {} {}",
+                outline(&path.points),
+                path.closed,
+                hex(path.fill),
+                path_stroke(&path.stroke)
+            ),
+            Shape::QuadraticBezier(curve) => format!(
+                "quadratic {} fill {} {}",
+                outline(&curve.points),
+                hex(curve.fill),
+                path_stroke(&curve.stroke)
+            ),
+            Shape::CubicBezier(curve) => format!(
+                "cubic {} fill {} {}",
+                outline(&curve.points),
+                hex(curve.fill),
+                path_stroke(&curve.stroke)
+            ),
+            Shape::Mesh(mesh) => {
+                let points: Vec<_> = mesh.vertices.iter().map(|vertex| vertex.pos).collect();
+                let mut colors: Vec<String> = Vec::new();
+                for vertex in &mesh.vertices {
+                    let color = hex(vertex.color);
+                    if !colors.contains(&color) {
+                        colors.push(color);
+                    }
+                }
+                format!("mesh {} {}", outline(&points), colors.join(","))
+            }
+            other => panic!("a kind of shape the record does not know: {other:?}"),
+        };
+        self.record.push_str(&line);
+        // Only where the clip cuts it, as a scroll area or a narrow column does.
+        if !clip.contains_rect(shape.visual_bounding_rect()) {
+            let _ = write!(self.record, " clip {}", rect(clip));
+        }
+        self.record.push('\n');
+    }
+}
+
+fn visible(fill: Color32, stroke_width: f32, stroke: Color32) -> bool {
+    fill != Color32::TRANSPARENT || (stroke_width > 0.0 && stroke != Color32::TRANSPARENT)
+}
+
+/// The box around the points, and their count, ends and mean, which move when
+/// a knob turns or a mark changes.
+fn outline(points: &[egui::Pos2]) -> String {
+    let (Some(first), Some(last)) = (points.first(), points.last()) else {
+        return "empty".to_owned();
+    };
+    let sum = points
+        .iter()
+        .fold(egui::Vec2::ZERO, |sum, point| sum + point.to_vec2());
+    let mean = sum / points.len() as f32;
+    format!(
+        "{} n {} from {} {} to {} {} mean {} {}",
+        rect(Rect::from_points(points)),
+        points.len(),
+        number(first.x),
+        number(first.y),
+        number(last.x),
+        number(last.y),
+        number(mean.x),
+        number(mean.y),
+    )
+}
+
+fn path_stroke(stroke: &PathStroke) -> String {
+    let color = match &stroke.color {
+        ColorMode::Solid(color) => hex(*color),
+        ColorMode::UV(_) => "by position".to_owned(),
+    };
+    format!("stroke {} {color}", number(stroke.width))
+}
+
+fn rect(rect: Rect) -> String {
+    format!(
+        "[{} {} {} {}]",
+        number(rect.min.x),
+        number(rect.min.y),
+        number(rect.width()),
+        number(rect.height())
+    )
+}
+
+fn number(value: f32) -> String {
+    // Adding zero turns -0.0 into 0.0.
+    format!("{:.1}", (value * 10.0).round() / 10.0 + 0.0)
+}
+
+fn hex(color: Color32) -> String {
+    let [r, g, b, a] = color.to_array();
+    format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
+}

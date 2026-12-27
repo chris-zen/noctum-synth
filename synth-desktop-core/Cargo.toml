@@ -6,6 +6,11 @@ license = "MIT"
 publish = false
 description = "Desktop host shared by every instrument app: audio devices, MIDI ports, analysis views, window handling, config folder, and the MCP transport"
 
+[features]
+# The drawing records that the tests of the panels compare with
+# (src/layout_record.rs). For dev-dependencies.
+layout-record = []
+
 [dependencies]
 synth-analysis = { path = "../synth-analysis", version = "0.1.0" }
 synth-core = { path = "../synth-core", version = "0.1.0" }

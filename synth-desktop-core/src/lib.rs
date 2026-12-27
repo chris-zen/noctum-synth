@@ -20,6 +20,8 @@ pub mod computer_keyboard;
 pub mod config;
 pub mod icons;
 pub mod layout;
+#[cfg(feature = "layout-record")]
+pub mod layout_record;
 pub mod library;
 pub mod mcp;
 pub mod midi;
