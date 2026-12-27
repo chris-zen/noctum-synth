@@ -15,7 +15,7 @@ way it keeps [`synth-core`](../synth-core) from naming one.
 | [`analysis`](src/analysis) | Oscilloscope, spectrum, spectrum analyzer, VU meter, and the real-time view |
 | [`viewport`](src/viewport.rs) | Main and deferred windows, remembered geometry |
 | [`library`](src/library) | Patches in folders: validated paths, the store (save, move, trash, read-only factory content), search, `library.json`, and the [browser and Save As widgets](src/library/ui) |
-| [`patches`](src/patches) | `PatchDeck`, the live patch with its library, history and browser: stepping, browsing, Save As, undo, redo and the history list. Under it `PatchStore` (loaded patch, saving, importing, the autosave `patch.json`) and `History` (`history.json`) |
+| [`patches`](src/patches) | `PatchDeck`, the live patch with its library, history and browser: stepping, browsing, Init, Save As, undo, redo and the history list, and `patch_bar`, the bar that shows it. Under them `PatchStore` (loaded patch, saving, importing, the autosave `patch.json`) and `History` (`history.json`) |
 | [`widgets`](src/widgets.rs) | Knobs, toggles and framed buttons, and how knob readouts format and parse Hz, seconds, note names and dB. They return the change and leave sending it to the app |
 | [`layout`](src/layout.rs), [`icons`](src/icons.rs) | Module frames, rows of equal height, control cells, and the icon buttons of a pattern editor |
 | [`theme`](src/theme.rs) | Colours by role, for panels and plots |
@@ -44,6 +44,8 @@ parameters so the audio thread pays for no `dyn` call:
 - **Patches.** A `PatchFormat`: the patch, the serde type its files hold, its
   title and how the history names its values. A `PatchPlayer`: how the engine
   and the MIDI output take a patch the deck loads, restores or reverts.
+- **Patch bar.** To `patch_bar`: the patch that Init loads, and a closure that
+  draws the app's own buttons in it.
 - **Panels.** The app draws its own parameter panels and Settings page with
   egui, using the views above.
 

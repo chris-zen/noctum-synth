@@ -168,6 +168,16 @@ impl<F: PatchFormat, V> PatchDeck<F, V> {
         }
     }
 
+    /// Starts from `patch`, as Init does: it is played and sent to the MIDI
+    /// output, and is in the library under no name.
+    pub fn init(&mut self, player: &mut impl PatchPlayer<F::Patch>, patch: F::Patch) {
+        self.record();
+        self.patch = patch;
+        player.play(&self.patch);
+        player.send(&self.patch);
+        self.store.set_loaded_patch("", &self.patch);
+    }
+
     /// Loads the next or previous patch, as the arrows of a patch bar do.
     pub fn step(&mut self, player: &mut impl PatchPlayer<F::Patch>, delta: isize) {
         self.store.refresh();
@@ -451,6 +461,18 @@ mod tests {
         deck.undo(&mut player);
         assert_eq!(deck.patch.cutoff, 2000.0);
         assert_eq!(player.calls.last().unwrap(), "restore 500 to 2000");
+    }
+
+    #[test]
+    fn init_is_played_and_sent_at_once_and_has_no_name() {
+        let (_root, mut deck) = deck();
+        let mut player = Recorder::new(0);
+        deck.load(&mut player, "Bright");
+
+        deck.init(&mut player, TestPatch::default());
+        assert_eq!(deck.patch.cutoff, 2000.0);
+        assert_eq!(deck.store.loaded_name(), "");
+        assert_eq!(player.calls[1..], ["play 2000", "send 2000"]);
     }
 
     #[test]

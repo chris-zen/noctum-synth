@@ -1,8 +1,10 @@
 //! What any instrument does with its patches: the library and which of them is
-//! loaded ([`store`]), the [`history`] of the live one, and the [`deck`] that
-//! holds the live patch with both. An instrument says what its patches are with
-//! [`PatchFormat`] and plays them as a [`PatchPlayer`].
+//! loaded ([`store`]), the [`history`] of the live one, the [`deck`] that holds
+//! the live patch with both, and the [`bar`] that shows it. An instrument says
+//! what its patches are with [`PatchFormat`] and plays them as a
+//! [`PatchPlayer`].
 
+pub mod bar;
 pub mod deck;
 pub mod history;
 mod history_list;

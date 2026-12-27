@@ -9,7 +9,8 @@
 //! and supplies what is specific to the instrument: a render closure for the
 //! audio thread ([`audio::AudioManager::start`]), a handler for each MIDI
 //! input port ([`midi::MidiInputPorts`]), its patch format and player
-//! ([`patches`]), its panels, and its MCP tools.
+//! ([`patches`]), its own buttons of the patch bar, its panels, and its MCP
+//! tools.
 
 pub mod analysis;
 pub mod audio;
