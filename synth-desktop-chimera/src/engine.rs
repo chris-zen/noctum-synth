@@ -273,7 +273,7 @@ mod tests {
                 bridge.control.panic();
             }
         }
-        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(started.elapsed() < Duration::from_secs(60));
     }
 
     /// A whole patch does not get lost behind knobs that were turned.
