@@ -12,7 +12,7 @@ use synth_placement::control_rate;
 
 use crate::{
     macros::{ModOffsets, envelope_seconds, pitch_mod_semitones},
-    patch::{LfoPatch, ModDestination, ModEnvelopePatch, ModSlot, ModSource, Patch},
+    patch::{LfoPatch, ModDestination, ModEnvelopePatch, ModSource, Patch},
 };
 
 /// Rounds off the steps of a MIDI wheel and of pressure.
@@ -39,7 +39,7 @@ impl Second {
             patch
                 .modulation
                 .iter()
-                .any(|slot| slot.is_active() && slot.source == source)
+                .any(|slot| patch.is_live(slot) && slot.source == source)
         };
         Self {
             lfo: takes(ModSource::Lfo2),
@@ -121,7 +121,9 @@ impl Modulator {
     }
 
     pub(super) fn set_patch(&mut self, old: &Patch, new: &Patch) {
-        if old.modulation != new.modulation {
+        // Switching an LFO changes which routes are live.
+        let switched = (old.lfo.enabled, old.lfo2.enabled) != (new.lfo.enabled, new.lfo2.enabled);
+        if old.modulation != new.modulation || switched {
             self.routed = is_routed(new);
             self.second = Second::of(new);
         }
@@ -137,7 +139,8 @@ impl Modulator {
         if old.envelope2 != new.envelope2 {
             set_envelope(&mut self.envelope2, &new.envelope2);
         }
-        self.changed |= old.modulation != new.modulation
+        self.changed |= switched
+            || old.modulation != new.modulation
             || old.envelope != new.envelope
             || old.envelope2 != new.envelope2
             || old.lfo.wave != new.lfo.wave
@@ -275,7 +278,7 @@ impl Modulator {
         let mut offsets = self.residue;
         let mut gain = 1.0;
         for slot in &patch.modulation {
-            if !slot.is_active() {
+            if !patch.is_live(slot) {
                 continue;
             }
             let value = match slot.source {
@@ -346,7 +349,7 @@ pub(super) fn runs_on(lfo: &LfoPatch) -> bool {
 }
 
 fn is_routed(patch: &Patch) -> bool {
-    patch.modulation.iter().any(ModSlot::is_active)
+    patch.modulation.iter().any(|slot| patch.is_live(slot))
 }
 
 /// What a control period leaves of the difference that a change made.
@@ -357,6 +360,7 @@ fn residue_fall(control_rate: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use crate::macros::lfo_rate_hz;
+    use crate::patch::ModSlot;
 
     use super::*;
 
@@ -577,6 +581,7 @@ mod tests {
 
     fn slot(source: ModSource, destination: ModDestination, amount: f32) -> ModSlot {
         ModSlot {
+            enabled: true,
             source,
             destination,
             amount,

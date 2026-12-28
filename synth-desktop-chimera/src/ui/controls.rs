@@ -19,7 +19,7 @@ use synth_desktop_core::{
         dial::dial_label,
         discrete::discrete_knob,
         framed_selectable, framed_selectable_sized, knob, knob_custom,
-        modulation::amount_drag,
+        modulation::{amount_drag, slot_button},
         shape::shape_selector,
         units::{format_hz_with_unit, format_seconds_display, parse_hz_text, parse_seconds_text},
     },
@@ -194,6 +194,28 @@ impl<'a> Controls<'a> {
         button.on_hover_text(id.spec().description);
     }
 
+    /// The numbered button that switches a route: filled while the route is on
+    /// and has a source.
+    pub fn route_switch(
+        &mut self,
+        ui: &mut egui::Ui,
+        id: ParamId,
+        number: usize,
+        has_source: bool,
+    ) {
+        let on = self.patch.param(id) > 0.0;
+        let button = slot_button(ui, number, on && has_source, egui::Sense::click());
+        if button.clicked() {
+            self.send(id, f32::from(u8::from(!on)));
+        }
+        drawn(ui, id, &button);
+        button.on_hover_text(match (on, has_source) {
+            (false, _) => "Off: click to switch it on",
+            (true, false) => "On: choose a source",
+            (true, true) => "On: click to switch it off",
+        });
+    }
+
     /// The amount of a route.
     pub fn amount(&mut self, ui: &mut egui::Ui, id: ParamId) {
         let mut value = self.patch.param(id);
@@ -248,6 +270,7 @@ pub fn label(id: ParamId) -> &'static str {
     let spec = id.spec();
     match id {
         ParamId::ExciterLevel | ParamId::ResonatorLevel => "Level",
+        ParamId::LfoEnabled | ParamId::Lfo2Enabled => "On",
         ParamId::LfoRate
         | ParamId::LfoSyncDivision
         | ParamId::Lfo2Rate

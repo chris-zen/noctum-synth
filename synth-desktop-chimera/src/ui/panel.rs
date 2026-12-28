@@ -4,7 +4,7 @@
 
 use eframe::egui;
 
-use synth_chimera::{MOD_SLOT_PARAMS, ParamId, Patch, midi::KNOBS};
+use synth_chimera::{MOD_ENABLED_PARAMS, MOD_SLOT_PARAMS, ModSource, ParamId, Patch, midi::KNOBS};
 use synth_core::param::ParamKind;
 use synth_desktop_core::{
     layout::{
@@ -12,9 +12,9 @@ use synth_desktop_core::{
         control_cell, control_cell_sized, control_rows, fixed_panel_scroll, module_pair,
         module_panel, strong_label_column,
     },
+    theme,
     widgets::{
         arpeggiator::{ArpCell, TOGGLE_SIZE, WIDE_TOGGLE_SIZE, arpeggiator_rows},
-        modulation::slot_button,
         units::format_hz_with_unit,
     },
 };
@@ -26,6 +26,8 @@ const ROUTE_LIST_WIDTH: f32 = 104.0;
 /// A route on one line: its number, two lists and its amount.
 const ROUTE_WIDTH: f32 = 370.0;
 const LFO_TOGGLE_SIZE: egui::Vec2 = egui::vec2(72.0, 22.0);
+const LFO_NUMBER_SIZE: egui::Vec2 = egui::vec2(34.0, 28.0);
+const ENVELOPE_NAME_WIDTH: f32 = 48.0;
 /// Holds "Reverb".
 const EFFECT_NAME_WIDTH: f32 = 48.0;
 /// Of a knob of the exciter or the resonator: "Brightness" fits under it.
@@ -103,6 +105,7 @@ fn sources(ui: &mut egui::Ui, controls: &mut Controls<'_>) {
 
 /// The parameters of one LFO and one envelope.
 struct ModulatorPair {
+    enabled: ParamId,
     wave: ParamId,
     rate: ParamId,
     division: ParamId,
@@ -113,6 +116,7 @@ struct ModulatorPair {
 
 const MODULATORS: [ModulatorPair; 2] = [
     ModulatorPair {
+        enabled: ParamId::LfoEnabled,
         wave: ParamId::LfoWave,
         rate: ParamId::LfoRate,
         division: ParamId::LfoSyncDivision,
@@ -126,6 +130,7 @@ const MODULATORS: [ModulatorPair; 2] = [
         ],
     },
     ModulatorPair {
+        enabled: ParamId::Lfo2Enabled,
         wave: ParamId::Lfo2Wave,
         rate: ParamId::Lfo2Rate,
         division: ParamId::Lfo2SyncDivision,
@@ -140,29 +145,67 @@ const MODULATORS: [ModulatorPair; 2] = [
     },
 ];
 
+/// One LFO at a time, chosen by its number, and both envelopes.
 fn modulators(ui: &mut egui::Ui, controls: &mut Controls<'_>, followed_bpm: Option<f32>) {
-    let rows = [
-        ("chimera_modulators", ["LFO", "Envelope"]),
-        ("chimera_modulators_2", ["LFO 2", "Envelope 2"]),
-    ];
-    for ((id, titles), pair) in rows.into_iter().zip(&MODULATORS) {
-        module_pair(ui, id, titles, |index, part, ui| {
-            if matches!(part, ModulePanelPart::HeaderRight) {
-                return;
-            }
-            if index == 0 {
-                let bpm = followed_bpm.unwrap_or(controls.patch.clock.bpm);
-                lfo(ui, controls, pair, bpm);
-            } else {
-                ui.spacing_mut().item_spacing.x = CONTROL_GAP;
+    let titles = ["LFO", "Envelopes"];
+    module_pair(ui, "chimera_modulators", titles, |index, part, ui| {
+        if matches!(part, ModulePanelPart::HeaderRight) {
+            return;
+        }
+        if index == 0 {
+            let bpm = followed_bpm.unwrap_or(controls.patch.clock.bpm);
+            ui.horizontal_top(|ui| {
+                let shown = lfo_selector(ui, controls);
+                ui.add_space(16.0);
+                lfo(ui, controls, &MODULATORS[shown], bpm);
+            });
+        } else {
+            ui.spacing_mut().item_spacing.x = CONTROL_GAP;
+            for (number, pair) in (1..).zip(&MODULATORS) {
                 ui.horizontal_top(|ui| {
+                    strong_label_column(ui, ENVELOPE_NAME_WIDTH, &format!("Env {number}"));
                     for id in pair.envelope {
                         control_cell(ui, |ui| controls.knob(ui, id));
                     }
                 });
             }
-        });
-    }
+        }
+    });
+}
+
+/// Where the number of the LFO on show is kept.
+fn shown_lfo_id() -> egui::Id {
+    egui::Id::new("chimera_shown_lfo")
+}
+
+/// The buttons that choose the LFO on show, each filled while a route takes its
+/// LFO. Returns the one chosen, from 0.
+fn lfo_selector(ui: &mut egui::Ui, controls: &Controls<'_>) -> usize {
+    let mut shown = ui.data(|data| data.get_temp::<usize>(shown_lfo_id()).unwrap_or(0));
+    let sources = [ModSource::Lfo, ModSource::Lfo2];
+    ui.vertical(|ui| {
+        ui.add_space(4.0);
+        for (index, source) in sources.into_iter().enumerate() {
+            let patch = &controls.patch;
+            let in_use = patch
+                .modulation
+                .iter()
+                .any(|route| route.source == source && patch.is_live(route));
+            let selected = shown == index;
+            let mut button = egui::Button::selectable(selected, format!("{}", index + 1))
+                .frame_when_inactive(true);
+            if in_use && !selected {
+                button = button.fill(theme::active(ui.visuals()));
+            }
+            if ui.add_sized(LFO_NUMBER_SIZE, button).clicked() {
+                shown = index;
+                ui.data_mut(|data| data.insert_temp(shown_lfo_id(), index));
+                ui.request_repaint();
+            }
+            ui.add_space(6.0);
+        }
+    });
+    shown
 }
 
 /// `bpm` is the tempo in use.
@@ -181,6 +224,7 @@ fn lfo(ui: &mut egui::Ui, controls: &mut Controls<'_>, pair: &ModulatorPair, bpm
         });
         ui.add_space(16.0);
         ui.vertical(|ui| {
+            controls.toggle(ui, pair.enabled, LFO_TOGGLE_SIZE);
             controls.toggle(ui, pair.clock_sync, LFO_TOGGLE_SIZE);
             controls.toggle(ui, pair.retrigger, LFO_TOGGLE_SIZE);
             if synced {
@@ -227,12 +271,8 @@ fn routes(ui: &mut egui::Ui, controls: &mut Controls<'_>) {
 fn route(ui: &mut egui::Ui, controls: &mut Controls<'_>, slot: usize, params: [ParamId; 3]) {
     let [source, destination, amount] = params;
     // The first source is Off.
-    let in_use = controls.patch.param(source) > 0.0;
-    slot_button(ui, slot + 1, in_use, egui::Sense::hover()).on_hover_text(if in_use {
-        "In use"
-    } else {
-        "Off: choose a source"
-    });
+    let has_source = controls.patch.param(source) > 0.0;
+    controls.route_switch(ui, MOD_ENABLED_PARAMS[slot], slot + 1, has_source);
     controls.combo(ui, source, ROUTE_LIST_WIDTH);
     controls.combo(ui, destination, ROUTE_LIST_WIDTH);
     controls.amount(ui, amount);
@@ -682,6 +722,9 @@ mod tests {
             }
             self.patch.lfo.clock_sync = id == ParamId::LfoSyncDivision;
             self.patch.lfo2.clock_sync = id == ParamId::Lfo2SyncDivision;
+            let second = id.spec().key.starts_with("lfo2_");
+            self.ctx
+                .data_mut(|data| data.insert_temp(shown_lfo_id(), usize::from(second)));
             self.engine.apply_patch(&self.patch);
             self.settle();
         }

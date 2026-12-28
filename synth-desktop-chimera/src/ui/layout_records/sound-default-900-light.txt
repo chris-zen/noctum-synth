@@ -130,289 +130,277 @@ text [554.4 283.0 21.2 13.0] #505050ff@11.0 "0.00"
 rect [8.0 319.0 439.0 208.0] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
 text [19.0 329.5 23.3 15.0] #000000ff@13.0 "LFO"
 line [9.0 356.0 437.0 0.0] n 2 from 9.0 356.0 to 446.0 356.0 mean 227.5 356.0 stroke 1.0 #bebebeff
-text [19.0 374.0 35.4 15.0] #000000ff@13.0 "Shape"
-rect [19.0 396.0 78.0 22.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [34.5 399.5 47.0 15.0] #00537dff@13.0 "Triangle"
-rect [19.0 421.0 78.0 22.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [46.3 424.5 23.4 15.0] #3c3c3cff@13.0 "Saw"
-rect [19.0 446.0 78.0 22.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [34.1 449.5 47.8 15.0] #3c3c3cff@13.0 "Rev Saw"
-rect [19.0 471.0 78.0 22.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [37.8 474.5 40.3 15.0] #3c3c3cff@13.0 "Square"
-rect [19.0 496.0 78.0 22.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [33.8 499.5 48.4 15.0] #3c3c3cff@13.0 "Random"
-circle 144.0 390.0 r 15.0 fill #09090926 stroke 0.0 #00000000
-circle 144.0 390.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
-path [130.4 376.4 27.2 25.4] n 129 from 137.2 401.8 to 150.8 401.8 mean 144.0 387.5 closed false fill #00000000 stroke 2.0 #15151559
-path [130.4 376.4 25.2 25.4] n 90 from 137.2 401.8 to 155.6 382.9 mean 138.9 385.0 closed false fill #00000000 stroke 2.4 #90d1ffff
-line [144.0 384.8 9.0 5.2] n 2 from 144.0 390.0 to 153.0 384.8 mean 148.5 387.4 stroke 2.4 #90d1ffff
-text [133.0 413.0 21.4 13.0] #505050ff@11.0 "Freq"
-text [126.0 426.0 36.0 13.0] #505050ff@11.0 "4.40 Hz"
-rect [191.0 374.0 72.0 22.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [203.5 377.5 46.9 15.0] #3c3c3cff@13.0 "Clk Sync"
-rect [191.0 399.0 72.0 22.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [201.8 402.5 50.3 15.0] #00537dff@13.0 "Key Sync"
+rect [19.0 378.0 34.0 28.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [32.3 384.5 7.3 15.0] #00537dff@13.0 "1"
+rect [19.0 415.0 34.0 28.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [32.3 421.5 7.3 15.0] #3c3c3cff@13.0 "2"
+text [77.0 374.0 35.4 15.0] #000000ff@13.0 "Shape"
+rect [77.0 396.0 78.0 22.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [92.5 399.5 47.0 15.0] #00537dff@13.0 "Triangle"
+rect [77.0 421.0 78.0 22.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [104.3 424.5 23.4 15.0] #3c3c3cff@13.0 "Saw"
+rect [77.0 446.0 78.0 22.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [92.1 449.5 47.8 15.0] #3c3c3cff@13.0 "Rev Saw"
+rect [77.0 471.0 78.0 22.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [95.8 474.5 40.3 15.0] #3c3c3cff@13.0 "Square"
+rect [77.0 496.0 78.0 22.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [91.8 499.5 48.4 15.0] #3c3c3cff@13.0 "Random"
+circle 202.0 390.0 r 15.0 fill #09090926 stroke 0.0 #00000000
+circle 202.0 390.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
+path [188.4 376.4 27.2 25.4] n 129 from 195.2 401.8 to 208.8 401.8 mean 202.0 387.5 closed false fill #00000000 stroke 2.0 #15151559
+path [188.4 376.4 25.2 25.4] n 90 from 195.2 401.8 to 213.6 382.9 mean 196.9 385.0 closed false fill #00000000 stroke 2.4 #90d1ffff
+line [202.0 384.8 9.0 5.2] n 2 from 202.0 390.0 to 211.0 384.8 mean 206.5 387.4 stroke 2.4 #90d1ffff
+text [191.0 413.0 21.4 13.0] #505050ff@11.0 "Freq"
+text [184.0 426.0 36.0 13.0] #505050ff@11.0 "4.40 Hz"
+rect [249.0 374.0 72.0 22.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [276.3 377.5 17.5 15.0] #00537dff@13.0 "On"
+rect [249.0 399.0 72.0 22.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [261.5 402.5 46.9 15.0] #3c3c3cff@13.0 "Clk Sync"
+rect [249.0 424.0 72.0 22.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [259.8 427.5 50.3 15.0] #00537dff@13.0 "Key Sync"
 rect [455.0 319.0 439.0 208.0] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
-text [466.0 329.5 53.6 15.0] #000000ff@13.0 "Envelope"
+text [466.0 329.5 59.1 15.0] #000000ff@13.0 "Envelopes"
 line [456.0 356.0 437.0 0.0] n 2 from 456.0 356.0 to 893.0 356.0 mean 674.5 356.0 stroke 1.0 #bebebeff
-circle 489.0 390.0 r 15.0 fill #09090926 stroke 0.0 #00000000
-circle 489.0 390.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
-path [475.4 376.4 27.2 25.4] n 129 from 482.2 401.8 to 495.8 401.8 mean 489.0 387.5 closed false fill #00000000 stroke 2.0 #15151559
-line [483.8 390.0 5.2 9.0] n 2 from 489.0 390.0 to 483.8 399.0 mean 486.4 394.5 stroke 2.4 #90d1ffff
-text [473.0 413.0 31.4 13.0] #505050ff@11.0 "Attack"
-text [477.6 426.0 22.7 13.0] #505050ff@11.0 "1\u{a0}ms"
-circle 547.0 390.0 r 15.0 fill #09090926 stroke 0.0 #00000000
-circle 547.0 390.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
-path [533.4 376.4 27.2 25.4] n 129 from 540.2 401.8 to 553.8 401.8 mean 547.0 387.5 closed false fill #00000000 stroke 2.0 #15151559
-path [533.4 376.4 20.0 25.4] n 77 from 540.2 401.8 to 553.4 378.0 mean 539.5 385.8 closed false fill #00000000 stroke 2.4 #90d1ffff
-line [547.0 381.0 5.2 9.0] n 2 from 547.0 390.0 to 552.2 381.0 mean 549.6 385.5 stroke 2.4 #90d1ffff
-text [532.0 413.0 29.2 13.0] #505050ff@11.0 "Decay"
-text [529.6 426.0 34.7 13.0] #505050ff@11.0 "251\u{a0}ms"
-circle 605.0 390.0 r 15.0 fill #09090926 stroke 0.0 #00000000
-circle 605.0 390.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
-path [591.4 376.4 27.2 25.4] n 129 from 598.2 401.8 to 611.8 401.8 mean 605.0 387.5 closed false fill #00000000 stroke 2.0 #15151559
-line [599.8 390.0 5.2 9.0] n 2 from 605.0 390.0 to 599.8 399.0 mean 602.4 394.5 stroke 2.4 #90d1ffff
-text [587.0 413.0 35.3 13.0] #505050ff@11.0 "Sustain"
-text [594.4 426.0 21.2 13.0] #505050ff@11.0 "0.00"
-circle 663.0 390.0 r 15.0 fill #09090926 stroke 0.0 #00000000
-circle 663.0 390.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
-path [649.4 376.4 27.2 25.4] n 129 from 656.2 401.8 to 669.8 401.8 mean 663.0 387.5 closed false fill #00000000 stroke 2.0 #15151559
-path [649.4 376.4 13.6 25.4] n 65 from 656.2 401.8 to 663.0 376.4 mean 653.4 387.4 closed false fill #00000000 stroke 2.4 #90d1ffff
-line [663.0 379.6 0.0 10.4] n 2 from 663.0 390.0 to 663.0 379.6 mean 663.0 384.8 stroke 2.4 #90d1ffff
-text [644.0 413.0 38.0 13.0] #505050ff@11.0 "Release"
-text [645.6 426.0 34.7 13.0] #505050ff@11.0 "100\u{a0}ms"
-rect [8.0 530.0 439.0 208.0] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
-text [19.0 540.5 33.7 15.0] #000000ff@13.0 "LFO 2"
-line [9.0 567.0 437.0 0.0] n 2 from 9.0 567.0 to 446.0 567.0 mean 227.5 567.0 stroke 1.0 #bebebeff
-text [19.0 585.0 35.4 15.0] #000000ff@13.0 "Shape"
-rect [19.0 607.0 78.0 22.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [34.5 610.5 47.0 15.0] #00537dff@13.0 "Triangle"
-rect [19.0 632.0 78.0 22.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [46.3 635.5 23.4 15.0] #3c3c3cff@13.0 "Saw"
-rect [19.0 657.0 78.0 22.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [34.1 660.5 47.8 15.0] #3c3c3cff@13.0 "Rev Saw"
-rect [19.0 682.0 78.0 22.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [37.8 685.5 40.3 15.0] #3c3c3cff@13.0 "Square"
-rect [19.0 707.0 78.0 22.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [33.8 710.5 48.4 15.0] #3c3c3cff@13.0 "Random"
-circle 144.0 601.0 r 15.0 fill #09090926 stroke 0.0 #00000000
-circle 144.0 601.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
-path [130.4 587.4 27.2 25.4] n 129 from 137.2 612.8 to 150.8 612.8 mean 144.0 598.5 closed false fill #00000000 stroke 2.0 #15151559
-path [130.4 587.4 25.2 25.4] n 90 from 137.2 612.8 to 155.6 593.9 mean 138.9 596.0 closed false fill #00000000 stroke 2.4 #90d1ffff
-line [144.0 595.8 9.0 5.2] n 2 from 144.0 601.0 to 153.0 595.8 mean 148.5 598.4 stroke 2.4 #90d1ffff
-text [133.0 624.0 21.4 13.0] #505050ff@11.0 "Freq"
-text [126.0 637.0 36.0 13.0] #505050ff@11.0 "4.40 Hz"
-rect [191.0 585.0 72.0 22.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [203.5 588.5 46.9 15.0] #3c3c3cff@13.0 "Clk Sync"
-rect [191.0 610.0 72.0 22.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [201.8 613.5 50.3 15.0] #00537dff@13.0 "Key Sync"
-rect [455.0 530.0 439.0 208.0] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
-text [466.0 540.5 63.8 15.0] #000000ff@13.0 "Envelope 2"
-line [456.0 567.0 437.0 0.0] n 2 from 456.0 567.0 to 893.0 567.0 mean 674.5 567.0 stroke 1.0 #bebebeff
-circle 489.0 601.0 r 15.0 fill #09090926 stroke 0.0 #00000000
-circle 489.0 601.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
-path [475.4 587.4 27.2 25.4] n 129 from 482.2 612.8 to 495.8 612.8 mean 489.0 598.5 closed false fill #00000000 stroke 2.0 #15151559
-line [483.8 601.0 5.2 9.0] n 2 from 489.0 601.0 to 483.8 610.0 mean 486.4 605.5 stroke 2.4 #90d1ffff
-text [473.0 624.0 31.4 13.0] #505050ff@11.0 "Attack"
-text [477.6 637.0 22.7 13.0] #505050ff@11.0 "1\u{a0}ms"
-circle 547.0 601.0 r 15.0 fill #09090926 stroke 0.0 #00000000
-circle 547.0 601.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
-path [533.4 587.4 27.2 25.4] n 129 from 540.2 612.8 to 553.8 612.8 mean 547.0 598.5 closed false fill #00000000 stroke 2.0 #15151559
-path [533.4 587.4 20.0 25.4] n 77 from 540.2 612.8 to 553.4 589.0 mean 539.5 596.8 closed false fill #00000000 stroke 2.4 #90d1ffff
-line [547.0 592.0 5.2 9.0] n 2 from 547.0 601.0 to 552.2 592.0 mean 549.6 596.5 stroke 2.4 #90d1ffff
-text [532.0 624.0 29.2 13.0] #505050ff@11.0 "Decay"
-text [529.6 637.0 34.7 13.0] #505050ff@11.0 "251\u{a0}ms"
-circle 605.0 601.0 r 15.0 fill #09090926 stroke 0.0 #00000000
-circle 605.0 601.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
-path [591.4 587.4 27.2 25.4] n 129 from 598.2 612.8 to 611.8 612.8 mean 605.0 598.5 closed false fill #00000000 stroke 2.0 #15151559
-line [599.8 601.0 5.2 9.0] n 2 from 605.0 601.0 to 599.8 610.0 mean 602.4 605.5 stroke 2.4 #90d1ffff
-text [587.0 624.0 35.3 13.0] #505050ff@11.0 "Sustain"
-text [594.4 637.0 21.2 13.0] #505050ff@11.0 "0.00"
-circle 663.0 601.0 r 15.0 fill #09090926 stroke 0.0 #00000000
-circle 663.0 601.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
-path [649.4 587.4 27.2 25.4] n 129 from 656.2 612.8 to 669.8 612.8 mean 663.0 598.5 closed false fill #00000000 stroke 2.0 #15151559
-path [649.4 587.4 13.6 25.4] n 65 from 656.2 612.8 to 663.0 587.4 mean 653.4 598.4 closed false fill #00000000 stroke 2.4 #90d1ffff
-line [663.0 590.6 0.0 10.4] n 2 from 663.0 601.0 to 663.0 590.6 mean 663.0 595.8 stroke 2.4 #90d1ffff
-text [644.0 624.0 38.0 13.0] #505050ff@11.0 "Release"
-text [645.6 637.0 34.7 13.0] #505050ff@11.0 "100\u{a0}ms"
-rect [8.0 749.0 886.0 196.0] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
-text [19.0 759.5 107.1 15.0] #000000ff@13.0 "Modulation Matrix"
-line [9.0 786.0 884.0 0.0] n 2 from 9.0 786.0 to 893.0 786.0 mean 451.0 786.0 stroke 1.0 #bebebeff
-rect [19.0 804.0 28.0 26.0] fill #f8f8f8ff stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
-text [29.3 809.5 7.3 15.0] #505050ff@13.0 "1"
-rect [55.0 808.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [143.1 813.9 9.8 6.3] n 3 from 143.1 813.9 to 148.0 820.2 mean 148.0 816.0 closed true fill #3c3c3cff stroke 0.0 #00000000
-text [59.0 809.5 19.8 15.0] #3c3c3cff@13.0 "Off"
-rect [167.0 808.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [255.1 813.9 9.8 6.3] n 3 from 255.1 813.9 to 260.0 820.2 mean 260.0 816.0 closed true fill #3c3c3cff stroke 0.0 #00000000
-text [171.0 809.5 38.6 15.0] #3c3c3cff@13.0 "Colour"
-text [279.0 809.5 46.9 15.0] #505050ff@13.0 "Amount"
-rect [333.9 808.0 40.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [341.3 809.5 25.2 15.0] #3c3c3cff@13.0 "0.00"
-rect [19.0 837.0 28.0 26.0] fill #f8f8f8ff stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
-text [29.3 842.5 7.3 15.0] #505050ff@13.0 "2"
-rect [55.0 841.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [143.1 846.9 9.8 6.3] n 3 from 143.1 846.9 to 148.0 853.2 mean 148.0 849.0 closed true fill #3c3c3cff stroke 0.0 #00000000
-text [59.0 842.5 19.8 15.0] #3c3c3cff@13.0 "Off"
-rect [167.0 841.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [255.1 846.9 9.8 6.3] n 3 from 255.1 846.9 to 260.0 853.2 mean 260.0 849.0 closed true fill #3c3c3cff stroke 0.0 #00000000
-text [171.0 842.5 38.6 15.0] #3c3c3cff@13.0 "Colour"
-text [279.0 842.5 46.9 15.0] #505050ff@13.0 "Amount"
-rect [333.9 841.0 40.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [341.3 842.5 25.2 15.0] #3c3c3cff@13.0 "0.00"
-rect [19.0 870.0 28.0 26.0] fill #f8f8f8ff stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
-text [29.3 875.5 7.3 15.0] #505050ff@13.0 "3"
-rect [55.0 874.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [143.1 879.9 9.8 6.3] n 3 from 143.1 879.9 to 148.0 886.2 mean 148.0 882.0 closed true fill #3c3c3cff stroke 0.0 #00000000
-text [59.0 875.5 19.8 15.0] #3c3c3cff@13.0 "Off"
-rect [167.0 874.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [255.1 879.9 9.8 6.3] n 3 from 255.1 879.9 to 260.0 886.2 mean 260.0 882.0 closed true fill #3c3c3cff stroke 0.0 #00000000
-text [171.0 875.5 38.6 15.0] #3c3c3cff@13.0 "Colour"
-text [279.0 875.5 46.9 15.0] #505050ff@13.0 "Amount"
-rect [333.9 874.0 40.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [341.3 875.5 25.2 15.0] #3c3c3cff@13.0 "0.00"
-rect [19.0 903.0 28.0 26.0] fill #f8f8f8ff stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
-text [29.3 908.5 7.3 15.0] #505050ff@13.0 "4"
-rect [55.0 907.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [143.1 912.9 9.8 6.3] n 3 from 143.1 912.9 to 148.0 919.2 mean 148.0 915.0 closed true fill #3c3c3cff stroke 0.0 #00000000
-text [59.0 908.5 19.8 15.0] #3c3c3cff@13.0 "Off"
-rect [167.0 907.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [255.1 912.9 9.8 6.3] n 3 from 255.1 912.9 to 260.0 919.2 mean 260.0 915.0 closed true fill #3c3c3cff stroke 0.0 #00000000
-text [171.0 908.5 38.6 15.0] #3c3c3cff@13.0 "Colour"
-text [279.0 908.5 46.9 15.0] #505050ff@13.0 "Amount"
-rect [333.9 907.0 40.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [341.3 908.5 25.2 15.0] #3c3c3cff@13.0 "0.00"
-rect [455.0 804.0 28.0 26.0] fill #f8f8f8ff stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
-text [465.3 809.5 7.3 15.0] #505050ff@13.0 "5"
-rect [491.0 808.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [579.1 813.9 9.8 6.3] n 3 from 579.1 813.9 to 584.0 820.2 mean 584.0 816.0 closed true fill #3c3c3cff stroke 0.0 #00000000
-text [495.0 809.5 19.8 15.0] #3c3c3cff@13.0 "Off"
-rect [603.0 808.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [691.1 813.9 9.8 6.3] n 3 from 691.1 813.9 to 696.0 820.2 mean 696.0 816.0 closed true fill #3c3c3cff stroke 0.0 #00000000
-text [607.0 809.5 38.6 15.0] #3c3c3cff@13.0 "Colour"
-text [715.0 809.5 46.9 15.0] #505050ff@13.0 "Amount"
-rect [769.9 808.0 40.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [777.3 809.5 25.2 15.0] #3c3c3cff@13.0 "0.00"
-rect [455.0 837.0 28.0 26.0] fill #f8f8f8ff stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
-text [465.3 842.5 7.3 15.0] #505050ff@13.0 "6"
-rect [491.0 841.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [579.1 846.9 9.8 6.3] n 3 from 579.1 846.9 to 584.0 853.2 mean 584.0 849.0 closed true fill #3c3c3cff stroke 0.0 #00000000
-text [495.0 842.5 19.8 15.0] #3c3c3cff@13.0 "Off"
-rect [603.0 841.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [691.1 846.9 9.8 6.3] n 3 from 691.1 846.9 to 696.0 853.2 mean 696.0 849.0 closed true fill #3c3c3cff stroke 0.0 #00000000
-text [607.0 842.5 38.6 15.0] #3c3c3cff@13.0 "Colour"
-text [715.0 842.5 46.9 15.0] #505050ff@13.0 "Amount"
-rect [769.9 841.0 40.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [777.3 842.5 25.2 15.0] #3c3c3cff@13.0 "0.00"
-rect [455.0 870.0 28.0 26.0] fill #f8f8f8ff stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
-text [465.3 875.5 7.3 15.0] #505050ff@13.0 "7"
-rect [491.0 874.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [579.1 879.9 9.8 6.3] n 3 from 579.1 879.9 to 584.0 886.2 mean 584.0 882.0 closed true fill #3c3c3cff stroke 0.0 #00000000
-text [495.0 875.5 19.8 15.0] #3c3c3cff@13.0 "Off"
-rect [603.0 874.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [691.1 879.9 9.8 6.3] n 3 from 691.1 879.9 to 696.0 886.2 mean 696.0 882.0 closed true fill #3c3c3cff stroke 0.0 #00000000
-text [607.0 875.5 38.6 15.0] #3c3c3cff@13.0 "Colour"
-text [715.0 875.5 46.9 15.0] #505050ff@13.0 "Amount"
-rect [769.9 874.0 40.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [777.3 875.5 25.2 15.0] #3c3c3cff@13.0 "0.00"
-rect [455.0 903.0 28.0 26.0] fill #f8f8f8ff stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
-text [465.3 908.5 7.3 15.0] #505050ff@13.0 "8"
-rect [491.0 907.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [579.1 912.9 9.8 6.3] n 3 from 579.1 912.9 to 584.0 919.2 mean 584.0 915.0 closed true fill #3c3c3cff stroke 0.0 #00000000
-text [495.0 908.5 19.8 15.0] #3c3c3cff@13.0 "Off"
-rect [603.0 907.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [691.1 912.9 9.8 6.3] n 3 from 691.1 912.9 to 696.0 919.2 mean 696.0 915.0 closed true fill #3c3c3cff stroke 0.0 #00000000
-text [607.0 908.5 38.6 15.0] #3c3c3cff@13.0 "Colour"
-text [715.0 908.5 46.9 15.0] #505050ff@13.0 "Amount"
-rect [769.9 907.0 40.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [777.3 908.5 25.2 15.0] #3c3c3cff@13.0 "0.00"
-rect [8.0 956.0 260.0 205.0] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2] clip [0.0 99.0 900.0 996.0]
-text [19.0 966.5 69.9 15.0] #000000ff@13.0 "Arpeggiator"
-line [9.0 993.0 258.0 0.0] n 2 from 9.0 993.0 to 267.0 993.0 mean 138.0 993.0 stroke 1.0 #bebebeff
-rect [19.0 1011.0 46.0 22.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [33.3 1014.5 17.5 15.0] #3c3c3cff@13.0 "On"
-circle 100.0 1027.0 r 15.0 fill #09090926 stroke 0.0 #00000000
-circle 100.0 1027.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
-path [86.4 1013.4 27.2 25.4] n 129 from 93.2 1038.8 to 106.8 1038.8 mean 100.0 1024.5 closed false fill #00000000 stroke 2.0 #15151559
-line [94.8 1027.0 5.2 9.0] n 2 from 100.0 1027.0 to 94.8 1036.0 mean 97.4 1031.5 stroke 2.4 #90d1ffff
-text [84.0 1050.0 31.0 13.0] #505050ff@11.0 "Range"
-text [87.0 1063.0 26.3 13.0] #505050ff@11.0 "1 Oct"
-rect [135.0 1011.5 120.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [239.1 1017.4 9.8 6.3] n 3 from 239.1 1017.4 to 244.0 1023.7 mean 244.0 1019.5 closed true fill #3c3c3cff stroke 0.0 #00000000
-text [139.0 1013.0 16.4 15.0] #3c3c3cff@13.0 "Up"
-rect [19.0 1085.0 46.0 22.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2] clip [16.0 99.0 244.0 996.0]
-text [28.3 1088.5 27.5 15.0] #3c3c3cff@13.0 "Hold" clip [16.0 99.0 244.0 996.0]
-circle 100.0 1101.0 r 15.0 fill #09090926 stroke 0.0 #00000000 clip [16.0 99.0 244.0 996.0]
-circle 100.0 1101.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff clip [16.0 99.0 244.0 996.0]
-path [86.4 1087.4 27.2 25.4] n 129 from 93.2 1112.8 to 106.8 1112.8 mean 100.0 1098.5 closed false fill #00000000 stroke 2.0 #15151559 clip [16.0 99.0 244.0 996.0]
-line [94.8 1101.0 5.2 9.0] n 2 from 100.0 1101.0 to 94.8 1110.0 mean 97.4 1105.5 stroke 2.4 #90d1ffff clip [16.0 99.0 244.0 996.0]
-rect [135.0 1085.5 120.0 22.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2] clip [16.0 99.0 244.0 996.0]
-text [173.3 1089.0 43.5 15.0] #3c3c3cff@13.0 "Relatch" clip [16.0 99.0 244.0 996.0]
-rect [276.0 956.0 482.0 205.0] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2] clip [0.0 99.0 900.0 996.0]
-text [287.0 966.5 40.7 15.0] #000000ff@13.0 "Effects"
-line [277.0 993.0 480.0 0.0] n 2 from 277.0 993.0 to 757.0 993.0 mean 517.0 993.0 stroke 1.0 #bebebeff
-text [287.0 1019.5 32.3 15.0] #000000ff@13.0 "Delay"
-circle 370.0 1027.0 r 15.0 fill #09090926 stroke 0.0 #00000000
-circle 370.0 1027.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
-path [356.4 1013.4 27.2 25.4] n 129 from 363.2 1038.8 to 376.8 1038.8 mean 370.0 1024.5 closed false fill #00000000 stroke 2.0 #15151559
-line [364.8 1027.0 5.2 9.0] n 2 from 370.0 1027.0 to 364.8 1036.0 mean 367.4 1031.5 stroke 2.4 #90d1ffff
-text [361.0 1050.0 17.5 13.0] #505050ff@11.0 "Mix"
-text [359.4 1063.0 21.2 13.0] #505050ff@11.0 "0.00"
-circle 428.0 1027.5 r 15.0 fill #09090926 stroke 0.0 #00000000
-circle 428.0 1027.5 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
-path [414.4 1013.9 27.2 25.4] n 129 from 421.2 1039.3 to 434.8 1039.3 mean 428.0 1025.0 closed false fill #00000000 stroke 2.0 #15151559
-path [414.4 1013.9 20.0 25.4] n 77 from 421.2 1039.3 to 434.4 1015.5 mean 420.5 1023.3 closed false fill #00000000 stroke 2.4 #90d1ffff
-line [428.0 1018.5 5.2 9.0] n 2 from 428.0 1027.5 to 433.2 1018.5 mean 430.6 1023.0 stroke 2.4 #90d1ffff
-text [416.0 1050.5 24.0 13.0] #505050ff@11.0 "Time"
-text [410.6 1063.5 34.7 13.0] #505050ff@11.0 "317\u{a0}ms"
-rect [463.0 1020.0 72.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [519.1 1025.9 9.8 6.3] n 3 from 519.1 1025.9 to 524.0 1032.2 mean 524.0 1028.0 closed true fill #3c3c3cff stroke 0.0 #00000000
-text [467.0 1021.5 19.8 15.0] #3c3c3cff@13.0 "Off"
-text [488.0 1041.0 22.1 13.0] #505050ff@11.0 "Sync"
-circle 570.0 1027.8 r 15.0 fill #09090926 stroke 0.0 #00000000
-circle 570.0 1027.8 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
-path [556.4 1014.2 27.2 25.4] n 129 from 563.2 1039.5 to 576.8 1039.5 mean 570.0 1025.3 closed false fill #00000000 stroke 2.0 #15151559
-path [556.4 1016.0 6.8 23.5] n 52 from 563.2 1039.5 to 563.1 1016.0 mean 558.8 1027.8 closed false fill #00000000 stroke 2.4 #90d1ffff
-line [564.8 1018.7 5.2 9.0] n 2 from 570.0 1027.8 to 564.8 1018.7 mean 567.4 1023.2 stroke 2.4 #90d1ffff
-text [547.0 1050.8 46.0 13.0] #505050ff@11.0 "Feedback"
-text [559.4 1063.8 21.2 13.0] #505050ff@11.0 "0.40"
-circle 628.0 1027.9 r 15.0 fill #09090926 stroke 0.0 #00000000
-circle 628.0 1027.9 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
-path [614.4 1014.3 27.2 25.4] n 129 from 621.2 1039.7 to 634.8 1039.7 mean 628.0 1025.4 closed false fill #00000000 stroke 2.0 #15151559
-path [614.4 1014.3 20.0 25.4] n 77 from 621.2 1039.7 to 634.4 1015.9 mean 620.5 1023.7 closed false fill #00000000 stroke 2.4 #90d1ffff
-line [628.0 1018.9 5.2 9.0] n 2 from 628.0 1027.9 to 633.2 1018.9 mean 630.6 1023.4 stroke 2.4 #90d1ffff
-text [616.0 1050.9 24.0 13.0] #505050ff@11.0 "Tone"
-text [607.0 1063.9 42.0 13.0] #505050ff@11.0 "4.00 kHz"
-text [287.0 1094.4 41.0 15.0] #000000ff@13.0 "Reverb" clip [284.0 99.0 466.0 996.0]
-circle 370.0 1101.9 r 15.0 fill #09090926 stroke 0.0 #00000000 clip [284.0 99.0 466.0 996.0]
-circle 370.0 1101.9 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff clip [284.0 99.0 466.0 996.0]
-path [356.4 1088.3 27.2 25.4] n 129 from 363.2 1113.7 to 376.8 1113.7 mean 370.0 1099.4 closed false fill #00000000 stroke 2.0 #15151559 clip [284.0 99.0 466.0 996.0]
-line [364.8 1101.9 5.2 9.0] n 2 from 370.0 1101.9 to 364.8 1110.9 mean 367.4 1106.4 stroke 2.4 #90d1ffff clip [284.0 99.0 466.0 996.0]
-circle 428.0 1102.4 r 15.0 fill #09090926 stroke 0.0 #00000000 clip [284.0 99.0 466.0 996.0]
-circle 428.0 1102.4 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff clip [284.0 99.0 466.0 996.0]
-path [414.4 1088.8 27.2 25.4] n 129 from 421.2 1114.2 to 434.8 1114.2 mean 428.0 1099.9 closed false fill #00000000 stroke 2.0 #15151559 clip [284.0 99.0 466.0 996.0]
-path [414.4 1088.8 13.6 25.4] n 65 from 421.2 1114.2 to 428.0 1088.8 mean 418.4 1099.8 closed false fill #00000000 stroke 2.4 #90d1ffff clip [284.0 99.0 466.0 996.0]
-line [428.0 1092.0 0.0 10.4] n 2 from 428.0 1102.4 to 428.0 1092.0 mean 428.0 1097.2 stroke 2.4 #90d1ffff clip [284.0 99.0 466.0 996.0]
-circle 486.0 1102.6 r 15.0 fill #09090926 stroke 0.0 #00000000 clip [284.0 99.0 466.0 996.0]
-circle 486.0 1102.6 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff clip [284.0 99.0 466.0 996.0]
-path [472.4 1089.0 27.2 25.4] n 129 from 479.2 1114.4 to 492.8 1114.4 mean 486.0 1100.1 closed false fill #00000000 stroke 2.0 #15151559 clip [284.0 99.0 466.0 996.0]
-path [472.4 1089.0 17.4 25.4] n 72 from 479.2 1114.4 to 489.8 1089.6 mean 477.6 1099.0 closed false fill #00000000 stroke 2.4 #90d1ffff clip [284.0 99.0 466.0 996.0]
-line [486.0 1092.7 3.2 9.9] n 2 from 486.0 1102.6 to 489.2 1092.7 mean 487.6 1097.7 stroke 2.4 #90d1ffff clip [284.0 99.0 466.0 996.0]
-rect [766.0 956.0 128.0 205.0] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2] clip [0.0 99.0 900.0 996.0]
-text [777.0 966.5 23.8 15.0] #000000ff@13.0 "Play"
-line [767.0 993.0 126.0 0.0] n 2 from 767.0 993.0 to 893.0 993.0 mean 830.0 993.0 stroke 1.0 #bebebeff
-circle 800.0 1027.0 r 15.0 fill #09090926 stroke 0.0 #00000000
-circle 800.0 1027.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
-path [786.4 1013.4 27.2 25.4] n 129 from 793.2 1038.8 to 806.8 1038.8 mean 800.0 1024.5 closed false fill #00000000 stroke 2.0 #15151559
-line [794.8 1027.0 5.2 9.0] n 2 from 800.0 1027.0 to 794.8 1036.0 mean 797.4 1031.5 stroke 2.4 #90d1ffff
-text [787.0 1050.0 25.0 13.0] #505050ff@11.0 "Glide"
-text [788.6 1063.0 22.7 13.0] #505050ff@11.0 "0\u{a0}ms"
-circle 858.0 1027.0 r 15.0 fill #09090926 stroke 0.0 #00000000
-circle 858.0 1027.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
-path [844.4 1013.4 27.2 25.4] n 129 from 851.2 1038.8 to 864.8 1038.8 mean 858.0 1024.5 closed false fill #00000000 stroke 2.0 #15151559
-path [844.4 1013.4 21.4 25.4] n 80 from 851.2 1038.8 to 865.8 1015.9 mean 851.0 1022.5 closed false fill #00000000 stroke 2.4 #90d1ffff
-line [858.0 1018.6 6.1 8.4] n 2 from 858.0 1027.0 to 864.1 1018.6 mean 861.1 1022.8 stroke 2.4 #90d1ffff
-text [838.0 1050.0 39.1 13.0] #505050ff@11.0 "Damper"
-text [847.4 1063.0 21.2 13.0] #505050ff@11.0 "0.62"
-rect [777.0 1085.0 104.0 22.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2] clip [0.0 99.0 900.0 996.0]
-text [808.8 1088.5 40.3 15.0] #3c3c3cff@13.0 "Legato" clip [0.0 99.0 900.0 996.0]
+text [466.0 382.5 31.2 15.0] #000000ff@13.0 "Env 1"
+circle 549.0 390.0 r 15.0 fill #09090926 stroke 0.0 #00000000
+circle 549.0 390.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
+path [535.4 376.4 27.2 25.4] n 129 from 542.2 401.8 to 555.8 401.8 mean 549.0 387.5 closed false fill #00000000 stroke 2.0 #15151559
+line [543.8 390.0 5.2 9.0] n 2 from 549.0 390.0 to 543.8 399.0 mean 546.4 394.5 stroke 2.4 #90d1ffff
+text [533.0 413.0 31.4 13.0] #505050ff@11.0 "Attack"
+text [537.6 426.0 22.7 13.0] #505050ff@11.0 "1\u{a0}ms"
+circle 607.0 390.0 r 15.0 fill #09090926 stroke 0.0 #00000000
+circle 607.0 390.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
+path [593.4 376.4 27.2 25.4] n 129 from 600.2 401.8 to 613.8 401.8 mean 607.0 387.5 closed false fill #00000000 stroke 2.0 #15151559
+path [593.4 376.4 20.0 25.4] n 77 from 600.2 401.8 to 613.4 378.0 mean 599.5 385.8 closed false fill #00000000 stroke 2.4 #90d1ffff
+line [607.0 381.0 5.2 9.0] n 2 from 607.0 390.0 to 612.2 381.0 mean 609.6 385.5 stroke 2.4 #90d1ffff
+text [592.0 413.0 29.2 13.0] #505050ff@11.0 "Decay"
+text [589.6 426.0 34.7 13.0] #505050ff@11.0 "251\u{a0}ms"
+circle 665.0 390.0 r 15.0 fill #09090926 stroke 0.0 #00000000
+circle 665.0 390.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
+path [651.4 376.4 27.2 25.4] n 129 from 658.2 401.8 to 671.8 401.8 mean 665.0 387.5 closed false fill #00000000 stroke 2.0 #15151559
+line [659.8 390.0 5.2 9.0] n 2 from 665.0 390.0 to 659.8 399.0 mean 662.4 394.5 stroke 2.4 #90d1ffff
+text [647.0 413.0 35.3 13.0] #505050ff@11.0 "Sustain"
+text [654.4 426.0 21.2 13.0] #505050ff@11.0 "0.00"
+circle 723.0 390.0 r 15.0 fill #09090926 stroke 0.0 #00000000
+circle 723.0 390.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
+path [709.4 376.4 27.2 25.4] n 129 from 716.2 401.8 to 729.8 401.8 mean 723.0 387.5 closed false fill #00000000 stroke 2.0 #15151559
+path [709.4 376.4 13.6 25.4] n 65 from 716.2 401.8 to 723.0 376.4 mean 713.4 387.4 closed false fill #00000000 stroke 2.4 #90d1ffff
+line [723.0 379.6 0.0 10.4] n 2 from 723.0 390.0 to 723.0 379.6 mean 723.0 384.8 stroke 2.4 #90d1ffff
+text [704.0 413.0 38.0 13.0] #505050ff@11.0 "Release"
+text [705.6 426.0 34.7 13.0] #505050ff@11.0 "100\u{a0}ms"
+text [466.0 450.5 31.2 15.0] #000000ff@13.0 "Env 2"
+circle 549.0 458.0 r 15.0 fill #09090926 stroke 0.0 #00000000
+circle 549.0 458.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
+path [535.4 444.4 27.2 25.4] n 129 from 542.2 469.8 to 555.8 469.8 mean 549.0 455.5 closed false fill #00000000 stroke 2.0 #15151559
+line [543.8 458.0 5.2 9.0] n 2 from 549.0 458.0 to 543.8 467.0 mean 546.4 462.5 stroke 2.4 #90d1ffff
+text [533.0 481.0 31.4 13.0] #505050ff@11.0 "Attack"
+text [537.6 494.0 22.7 13.0] #505050ff@11.0 "1\u{a0}ms"
+circle 607.0 458.0 r 15.0 fill #09090926 stroke 0.0 #00000000
+circle 607.0 458.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
+path [593.4 444.4 27.2 25.4] n 129 from 600.2 469.8 to 613.8 469.8 mean 607.0 455.5 closed false fill #00000000 stroke 2.0 #15151559
+path [593.4 444.4 20.0 25.4] n 77 from 600.2 469.8 to 613.4 446.0 mean 599.5 453.8 closed false fill #00000000 stroke 2.4 #90d1ffff
+line [607.0 449.0 5.2 9.0] n 2 from 607.0 458.0 to 612.2 449.0 mean 609.6 453.5 stroke 2.4 #90d1ffff
+text [592.0 481.0 29.2 13.0] #505050ff@11.0 "Decay"
+text [589.6 494.0 34.7 13.0] #505050ff@11.0 "251\u{a0}ms"
+circle 665.0 458.0 r 15.0 fill #09090926 stroke 0.0 #00000000
+circle 665.0 458.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
+path [651.4 444.4 27.2 25.4] n 129 from 658.2 469.8 to 671.8 469.8 mean 665.0 455.5 closed false fill #00000000 stroke 2.0 #15151559
+line [659.8 458.0 5.2 9.0] n 2 from 665.0 458.0 to 659.8 467.0 mean 662.4 462.5 stroke 2.4 #90d1ffff
+text [647.0 481.0 35.3 13.0] #505050ff@11.0 "Sustain"
+text [654.4 494.0 21.2 13.0] #505050ff@11.0 "0.00"
+circle 723.0 458.0 r 15.0 fill #09090926 stroke 0.0 #00000000
+circle 723.0 458.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
+path [709.4 444.4 27.2 25.4] n 129 from 716.2 469.8 to 729.8 469.8 mean 723.0 455.5 closed false fill #00000000 stroke 2.0 #15151559
+path [709.4 444.4 13.6 25.4] n 65 from 716.2 469.8 to 723.0 444.4 mean 713.4 455.4 closed false fill #00000000 stroke 2.4 #90d1ffff
+line [723.0 447.6 0.0 10.4] n 2 from 723.0 458.0 to 723.0 447.6 mean 723.0 452.8 stroke 2.4 #90d1ffff
+text [704.0 481.0 38.0 13.0] #505050ff@11.0 "Release"
+text [705.6 494.0 34.7 13.0] #505050ff@11.0 "100\u{a0}ms"
+rect [8.0 538.0 886.0 196.0] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
+text [19.0 548.5 107.1 15.0] #000000ff@13.0 "Modulation Matrix"
+line [9.0 575.0 884.0 0.0] n 2 from 9.0 575.0 to 893.0 575.0 mean 451.0 575.0 stroke 1.0 #bebebeff
+rect [19.0 593.0 28.0 26.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [29.3 598.5 7.3 15.0] #3c3c3cff@13.0 "1"
+rect [55.0 597.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+path [143.1 602.9 9.8 6.3] n 3 from 143.1 602.9 to 148.0 609.2 mean 148.0 605.0 closed true fill #3c3c3cff stroke 0.0 #00000000
+text [59.0 598.5 19.8 15.0] #3c3c3cff@13.0 "Off"
+rect [167.0 597.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+path [255.1 602.9 9.8 6.3] n 3 from 255.1 602.9 to 260.0 609.2 mean 260.0 605.0 closed true fill #3c3c3cff stroke 0.0 #00000000
+text [171.0 598.5 38.6 15.0] #3c3c3cff@13.0 "Colour"
+text [279.0 598.5 46.9 15.0] #505050ff@13.0 "Amount"
+rect [333.9 597.0 40.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [341.3 598.5 25.2 15.0] #3c3c3cff@13.0 "0.00"
+rect [19.0 626.0 28.0 26.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [29.3 631.5 7.3 15.0] #3c3c3cff@13.0 "2"
+rect [55.0 630.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+path [143.1 635.9 9.8 6.3] n 3 from 143.1 635.9 to 148.0 642.2 mean 148.0 638.0 closed true fill #3c3c3cff stroke 0.0 #00000000
+text [59.0 631.5 19.8 15.0] #3c3c3cff@13.0 "Off"
+rect [167.0 630.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+path [255.1 635.9 9.8 6.3] n 3 from 255.1 635.9 to 260.0 642.2 mean 260.0 638.0 closed true fill #3c3c3cff stroke 0.0 #00000000
+text [171.0 631.5 38.6 15.0] #3c3c3cff@13.0 "Colour"
+text [279.0 631.5 46.9 15.0] #505050ff@13.0 "Amount"
+rect [333.9 630.0 40.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [341.3 631.5 25.2 15.0] #3c3c3cff@13.0 "0.00"
+rect [19.0 659.0 28.0 26.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [29.3 664.5 7.3 15.0] #3c3c3cff@13.0 "3"
+rect [55.0 663.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+path [143.1 668.9 9.8 6.3] n 3 from 143.1 668.9 to 148.0 675.2 mean 148.0 671.0 closed true fill #3c3c3cff stroke 0.0 #00000000
+text [59.0 664.5 19.8 15.0] #3c3c3cff@13.0 "Off"
+rect [167.0 663.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+path [255.1 668.9 9.8 6.3] n 3 from 255.1 668.9 to 260.0 675.2 mean 260.0 671.0 closed true fill #3c3c3cff stroke 0.0 #00000000
+text [171.0 664.5 38.6 15.0] #3c3c3cff@13.0 "Colour"
+text [279.0 664.5 46.9 15.0] #505050ff@13.0 "Amount"
+rect [333.9 663.0 40.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [341.3 664.5 25.2 15.0] #3c3c3cff@13.0 "0.00"
+rect [19.0 692.0 28.0 26.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [29.3 697.5 7.3 15.0] #3c3c3cff@13.0 "4"
+rect [55.0 696.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+path [143.1 701.9 9.8 6.3] n 3 from 143.1 701.9 to 148.0 708.2 mean 148.0 704.0 closed true fill #3c3c3cff stroke 0.0 #00000000
+text [59.0 697.5 19.8 15.0] #3c3c3cff@13.0 "Off"
+rect [167.0 696.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+path [255.1 701.9 9.8 6.3] n 3 from 255.1 701.9 to 260.0 708.2 mean 260.0 704.0 closed true fill #3c3c3cff stroke 0.0 #00000000
+text [171.0 697.5 38.6 15.0] #3c3c3cff@13.0 "Colour"
+text [279.0 697.5 46.9 15.0] #505050ff@13.0 "Amount"
+rect [333.9 696.0 40.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [341.3 697.5 25.2 15.0] #3c3c3cff@13.0 "0.00"
+rect [455.0 593.0 28.0 26.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [465.3 598.5 7.3 15.0] #3c3c3cff@13.0 "5"
+rect [491.0 597.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+path [579.1 602.9 9.8 6.3] n 3 from 579.1 602.9 to 584.0 609.2 mean 584.0 605.0 closed true fill #3c3c3cff stroke 0.0 #00000000
+text [495.0 598.5 19.8 15.0] #3c3c3cff@13.0 "Off"
+rect [603.0 597.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+path [691.1 602.9 9.8 6.3] n 3 from 691.1 602.9 to 696.0 609.2 mean 696.0 605.0 closed true fill #3c3c3cff stroke 0.0 #00000000
+text [607.0 598.5 38.6 15.0] #3c3c3cff@13.0 "Colour"
+text [715.0 598.5 46.9 15.0] #505050ff@13.0 "Amount"
+rect [769.9 597.0 40.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [777.3 598.5 25.2 15.0] #3c3c3cff@13.0 "0.00"
+rect [455.0 626.0 28.0 26.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [465.3 631.5 7.3 15.0] #3c3c3cff@13.0 "6"
+rect [491.0 630.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+path [579.1 635.9 9.8 6.3] n 3 from 579.1 635.9 to 584.0 642.2 mean 584.0 638.0 closed true fill #3c3c3cff stroke 0.0 #00000000
+text [495.0 631.5 19.8 15.0] #3c3c3cff@13.0 "Off"
+rect [603.0 630.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+path [691.1 635.9 9.8 6.3] n 3 from 691.1 635.9 to 696.0 642.2 mean 696.0 638.0 closed true fill #3c3c3cff stroke 0.0 #00000000
+text [607.0 631.5 38.6 15.0] #3c3c3cff@13.0 "Colour"
+text [715.0 631.5 46.9 15.0] #505050ff@13.0 "Amount"
+rect [769.9 630.0 40.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [777.3 631.5 25.2 15.0] #3c3c3cff@13.0 "0.00"
+rect [455.0 659.0 28.0 26.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [465.3 664.5 7.3 15.0] #3c3c3cff@13.0 "7"
+rect [491.0 663.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+path [579.1 668.9 9.8 6.3] n 3 from 579.1 668.9 to 584.0 675.2 mean 584.0 671.0 closed true fill #3c3c3cff stroke 0.0 #00000000
+text [495.0 664.5 19.8 15.0] #3c3c3cff@13.0 "Off"
+rect [603.0 663.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+path [691.1 668.9 9.8 6.3] n 3 from 691.1 668.9 to 696.0 675.2 mean 696.0 671.0 closed true fill #3c3c3cff stroke 0.0 #00000000
+text [607.0 664.5 38.6 15.0] #3c3c3cff@13.0 "Colour"
+text [715.0 664.5 46.9 15.0] #505050ff@13.0 "Amount"
+rect [769.9 663.0 40.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [777.3 664.5 25.2 15.0] #3c3c3cff@13.0 "0.00"
+rect [455.0 692.0 28.0 26.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [465.3 697.5 7.3 15.0] #3c3c3cff@13.0 "8"
+rect [491.0 696.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+path [579.1 701.9 9.8 6.3] n 3 from 579.1 701.9 to 584.0 708.2 mean 584.0 704.0 closed true fill #3c3c3cff stroke 0.0 #00000000
+text [495.0 697.5 19.8 15.0] #3c3c3cff@13.0 "Off"
+rect [603.0 696.0 104.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+path [691.1 701.9 9.8 6.3] n 3 from 691.1 701.9 to 696.0 708.2 mean 696.0 704.0 closed true fill #3c3c3cff stroke 0.0 #00000000
+text [607.0 697.5 38.6 15.0] #3c3c3cff@13.0 "Colour"
+text [715.0 697.5 46.9 15.0] #505050ff@13.0 "Amount"
+rect [769.9 696.0 40.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [777.3 697.5 25.2 15.0] #3c3c3cff@13.0 "0.00"
+rect [8.0 745.0 260.0 205.0] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
+text [19.0 755.5 69.9 15.0] #000000ff@13.0 "Arpeggiator"
+line [9.0 782.0 258.0 0.0] n 2 from 9.0 782.0 to 267.0 782.0 mean 138.0 782.0 stroke 1.0 #bebebeff
+rect [19.0 800.0 46.0 22.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [33.3 803.5 17.5 15.0] #3c3c3cff@13.0 "On"
+circle 100.0 816.0 r 15.0 fill #09090926 stroke 0.0 #00000000
+circle 100.0 816.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
+path [86.4 802.4 27.2 25.4] n 129 from 93.2 827.8 to 106.8 827.8 mean 100.0 813.5 closed false fill #00000000 stroke 2.0 #15151559
+line [94.8 816.0 5.2 9.0] n 2 from 100.0 816.0 to 94.8 825.0 mean 97.4 820.5 stroke 2.4 #90d1ffff
+text [84.0 839.0 31.0 13.0] #505050ff@11.0 "Range"
+text [87.0 852.0 26.3 13.0] #505050ff@11.0 "1 Oct"
+rect [135.0 800.5 120.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+path [239.1 806.4 9.8 6.3] n 3 from 239.1 806.4 to 244.0 812.7 mean 244.0 808.5 closed true fill #3c3c3cff stroke 0.0 #00000000
+text [139.0 802.0 16.4 15.0] #3c3c3cff@13.0 "Up"
+rect [19.0 874.0 46.0 22.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [28.3 877.5 27.5 15.0] #3c3c3cff@13.0 "Hold"
+circle 100.0 890.0 r 15.0 fill #09090926 stroke 0.0 #00000000
+circle 100.0 890.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
+path [86.4 876.4 27.2 25.4] n 129 from 93.2 901.8 to 106.8 901.8 mean 100.0 887.5 closed false fill #00000000 stroke 2.0 #15151559
+line [94.8 890.0 5.2 9.0] n 2 from 100.0 890.0 to 94.8 899.0 mean 97.4 894.5 stroke 2.4 #90d1ffff
+text [80.0 913.0 39.7 13.0] #505050ff@11.0 "Repeats"
+text [94.0 926.0 11.5 13.0] #505050ff@11.0 "1x"
+rect [135.0 874.5 120.0 22.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [173.3 878.0 43.5 15.0] #3c3c3cff@13.0 "Relatch"
+rect [276.0 745.0 482.0 205.0] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
+text [287.0 755.5 40.7 15.0] #000000ff@13.0 "Effects"
+line [277.0 782.0 480.0 0.0] n 2 from 277.0 782.0 to 757.0 782.0 mean 517.0 782.0 stroke 1.0 #bebebeff
+text [287.0 808.5 32.3 15.0] #000000ff@13.0 "Delay"
+circle 370.0 816.0 r 15.0 fill #09090926 stroke 0.0 #00000000
+circle 370.0 816.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
+path [356.4 802.4 27.2 25.4] n 129 from 363.2 827.8 to 376.8 827.8 mean 370.0 813.5 closed false fill #00000000 stroke 2.0 #15151559
+line [364.8 816.0 5.2 9.0] n 2 from 370.0 816.0 to 364.8 825.0 mean 367.4 820.5 stroke 2.4 #90d1ffff
+text [361.0 839.0 17.5 13.0] #505050ff@11.0 "Mix"
+text [359.4 852.0 21.2 13.0] #505050ff@11.0 "0.00"
+circle 428.0 816.5 r 15.0 fill #09090926 stroke 0.0 #00000000
+circle 428.0 816.5 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
+path [414.4 802.9 27.2 25.4] n 129 from 421.2 828.3 to 434.8 828.3 mean 428.0 814.0 closed false fill #00000000 stroke 2.0 #15151559
+path [414.4 802.9 20.0 25.4] n 77 from 421.2 828.3 to 434.4 804.5 mean 420.5 812.3 closed false fill #00000000 stroke 2.4 #90d1ffff
+line [428.0 807.5 5.2 9.0] n 2 from 428.0 816.5 to 433.2 807.5 mean 430.6 812.0 stroke 2.4 #90d1ffff
+text [416.0 839.5 24.0 13.0] #505050ff@11.0 "Time"
+text [410.6 852.5 34.7 13.0] #505050ff@11.0 "317\u{a0}ms"
+rect [463.0 809.0 72.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+path [519.1 814.9 9.8 6.3] n 3 from 519.1 814.9 to 524.0 821.2 mean 524.0 817.0 closed true fill #3c3c3cff stroke 0.0 #00000000
+text [467.0 810.5 19.8 15.0] #3c3c3cff@13.0 "Off"
+text [488.0 830.0 22.1 13.0] #505050ff@11.0 "Sync"
+circle 570.0 816.8 r 15.0 fill #09090926 stroke 0.0 #00000000
+circle 570.0 816.8 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
+path [556.4 803.2 27.2 25.4] n 129 from 563.2 828.5 to 576.8 828.5 mean 570.0 814.3 closed false fill #00000000 stroke 2.0 #15151559
+path [556.4 805.0 6.8 23.5] n 52 from 563.2 828.5 to 563.1 805.0 mean 558.8 816.8 closed false fill #00000000 stroke 2.4 #90d1ffff
+line [564.8 807.7 5.2 9.0] n 2 from 570.0 816.8 to 564.8 807.7 mean 567.4 812.2 stroke 2.4 #90d1ffff
+text [547.0 839.8 46.0 13.0] #505050ff@11.0 "Feedback"
+text [559.4 852.8 21.2 13.0] #505050ff@11.0 "0.40"
+circle 628.0 816.9 r 15.0 fill #09090926 stroke 0.0 #00000000
+circle 628.0 816.9 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
+path [614.4 803.3 27.2 25.4] n 129 from 621.2 828.7 to 634.8 828.7 mean 628.0 814.4 closed false fill #00000000 stroke 2.0 #15151559
+path [614.4 803.3 20.0 25.4] n 77 from 621.2 828.7 to 634.4 804.9 mean 620.5 812.7 closed false fill #00000000 stroke 2.4 #90d1ffff
+line [628.0 807.9 5.2 9.0] n 2 from 628.0 816.9 to 633.2 807.9 mean 630.6 812.4 stroke 2.4 #90d1ffff
+text [616.0 839.9 24.0 13.0] #505050ff@11.0 "Tone"
+text [607.0 852.9 42.0 13.0] #505050ff@11.0 "4.00 kHz"
+text [287.0 883.4 41.0 15.0] #000000ff@13.0 "Reverb"
+circle 370.0 890.9 r 15.0 fill #09090926 stroke 0.0 #00000000
+circle 370.0 890.9 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
+path [356.4 877.3 27.2 25.4] n 129 from 363.2 902.7 to 376.8 902.7 mean 370.0 888.4 closed false fill #00000000 stroke 2.0 #15151559
+line [364.8 890.9 5.2 9.0] n 2 from 370.0 890.9 to 364.8 899.9 mean 367.4 895.4 stroke 2.4 #90d1ffff
+text [361.0 913.9 17.5 13.0] #505050ff@11.0 "Mix"
+text [359.4 926.9 21.2 13.0] #505050ff@11.0 "0.00"
+circle 428.0 891.4 r 15.0 fill #09090926 stroke 0.0 #00000000
+circle 428.0 891.4 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
+path [414.4 877.8 27.2 25.4] n 129 from 421.2 903.2 to 434.8 903.2 mean 428.0 888.9 closed false fill #00000000 stroke 2.0 #15151559
+path [414.4 877.8 13.6 25.4] n 65 from 421.2 903.2 to 428.0 877.8 mean 418.4 888.8 closed false fill #00000000 stroke 2.4 #90d1ffff
+line [428.0 881.0 0.0 10.4] n 2 from 428.0 891.4 to 428.0 881.0 mean 428.0 886.2 stroke 2.4 #90d1ffff
+text [413.0 914.4 29.2 13.0] #505050ff@11.0 "Decay"
+text [414.1 927.4 27.7 13.0] #505050ff@11.0 "1.73\u{a0}s" clip [413.1 926.4 29.7 15.0]
+circle 486.0 891.6 r 15.0 fill #09090926 stroke 0.0 #00000000
+circle 486.0 891.6 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
+path [472.4 878.0 27.2 25.4] n 129 from 479.2 903.4 to 492.8 903.4 mean 486.0 889.1 closed false fill #00000000 stroke 2.0 #15151559
+path [472.4 878.0 17.4 25.4] n 72 from 479.2 903.4 to 489.8 878.6 mean 477.6 888.0 closed false fill #00000000 stroke 2.4 #90d1ffff
+line [486.0 881.7 3.2 9.9] n 2 from 486.0 891.6 to 489.2 881.7 mean 487.6 886.7 stroke 2.4 #90d1ffff
+text [474.0 914.6 24.0 13.0] #505050ff@11.0 "Tone"
+text [465.0 927.6 42.0 13.0] #505050ff@11.0 "4.02 kHz"
+rect [766.0 745.0 128.0 205.0] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
+text [777.0 755.5 23.8 15.0] #000000ff@13.0 "Play"
+line [767.0 782.0 126.0 0.0] n 2 from 767.0 782.0 to 893.0 782.0 mean 830.0 782.0 stroke 1.0 #bebebeff
+circle 800.0 816.0 r 15.0 fill #09090926 stroke 0.0 #00000000
+circle 800.0 816.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
+path [786.4 802.4 27.2 25.4] n 129 from 793.2 827.8 to 806.8 827.8 mean 800.0 813.5 closed false fill #00000000 stroke 2.0 #15151559
+line [794.8 816.0 5.2 9.0] n 2 from 800.0 816.0 to 794.8 825.0 mean 797.4 820.5 stroke 2.4 #90d1ffff
+text [787.0 839.0 25.0 13.0] #505050ff@11.0 "Glide"
+text [788.6 852.0 22.7 13.0] #505050ff@11.0 "0\u{a0}ms"
+circle 858.0 816.0 r 15.0 fill #09090926 stroke 0.0 #00000000
+circle 858.0 816.0 r 16.0 fill #00000000 stroke 2.0 #3c3c3cff
+path [844.4 802.4 27.2 25.4] n 129 from 851.2 827.8 to 864.8 827.8 mean 858.0 813.5 closed false fill #00000000 stroke 2.0 #15151559
+path [844.4 802.4 21.4 25.4] n 80 from 851.2 827.8 to 865.8 804.9 mean 851.0 811.5 closed false fill #00000000 stroke 2.4 #90d1ffff
+line [858.0 807.6 6.1 8.4] n 2 from 858.0 816.0 to 864.1 807.6 mean 861.1 811.8 stroke 2.4 #90d1ffff
+text [838.0 839.0 39.1 13.0] #505050ff@11.0 "Damper"
+text [847.4 852.0 21.2 13.0] #505050ff@11.0 "0.62"
+rect [777.0 874.0 104.0 22.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [808.8 877.5 40.3 15.0] #3c3c3cff@13.0 "Legato"

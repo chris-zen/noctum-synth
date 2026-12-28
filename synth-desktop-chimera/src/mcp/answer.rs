@@ -289,6 +289,7 @@ fn edit(program: &mut Program, op: McpOp) -> Result<Value, String> {
             ..
         } => {
             let route = ModSlot {
+                enabled: true,
                 source: parse_source(source.as_deref())?,
                 destination: parse_destination(&destination)?,
                 amount: amount.clamp(-1.0, 1.0),
@@ -335,7 +336,7 @@ fn set_route(patch: &mut Patch, slot: usize, route: ModSlot) -> Result<Value, St
     patch.modulation[slot] = route;
     Ok(json!({
         "slot": slot + 1,
-        "enabled": route.source != ModSource::Off,
+        "enabled": route.enabled && route.source != ModSource::Off,
         "routes": routes(patch),
     }))
 }
@@ -487,6 +488,7 @@ fn routes(patch: &Patch) -> Vec<Value> {
         .map(|(index, route)| {
             json!({
                 "slot": index + 1,
+                "enabled": route.enabled,
                 "source": route.source.name(),
                 "destination": route.destination.name(),
                 "amount": round_sig(route.amount),

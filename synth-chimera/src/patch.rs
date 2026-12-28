@@ -72,6 +72,17 @@ impl Patch {
         reverb: ReverbPatch::DEFAULT,
     };
 
+    /// Whether a route of this patch changes anything: it is on, it has a
+    /// source and an amount, and its LFO, if that is the source, is on.
+    pub fn is_live(&self, route: &ModSlot) -> bool {
+        route.is_active()
+            && match route.source {
+                ModSource::Lfo => self.lfo.enabled,
+                ModSource::Lfo2 => self.lfo2.enabled,
+                _ => true,
+            }
+    }
+
     /// Value of a parameter, in the unit of its [`ParamId::spec`].
     pub fn param(&self, id: ParamId) -> f32 {
         let Self {
@@ -93,12 +104,16 @@ impl Patch {
                 source,
                 destination,
                 amount,
+                ..
             } = modulation[slot];
             return match field {
                 0 => position(&ModSource::ALL, source),
                 1 => position(&ModDestination::ALL, destination),
                 _ => amount,
             };
+        }
+        if let Some(slot) = id.mod_enabled() {
+            return f32::from(u8::from(modulation[slot].enabled));
         }
         match id {
             ParamId::ExciterEngine => position(&ExciterEngine::ALL, exciter.engine),
@@ -114,6 +129,8 @@ impl Patch {
             ParamId::PlayGlide => play.glide,
             ParamId::PlayLegato => f32::from(u8::from(play.legato)),
             ParamId::PlayDamper => play.damper,
+            ParamId::LfoEnabled => f32::from(u8::from(lfo.enabled)),
+            ParamId::Lfo2Enabled => f32::from(u8::from(lfo2.enabled)),
             ParamId::LfoRate => lfo.rate,
             ParamId::LfoWave => lfo.wave.index() as f32,
             ParamId::LfoRetrigger => f32::from(u8::from(lfo.key_sync)),
@@ -184,6 +201,10 @@ impl Patch {
             }
             return;
         }
+        if let Some(slot) = id.mod_enabled() {
+            modulation[slot].enabled = value >= 0.5;
+            return;
+        }
         match id {
             ParamId::ExciterEngine => exciter.engine = ExciterEngine::ALL[value as usize],
             ParamId::ExciterColour => exciter.colour = value,
@@ -198,6 +219,8 @@ impl Patch {
             ParamId::PlayGlide => play.glide = value,
             ParamId::PlayLegato => play.legato = value >= 0.5,
             ParamId::PlayDamper => play.damper = value,
+            ParamId::LfoEnabled => lfo.enabled = value >= 0.5,
+            ParamId::Lfo2Enabled => lfo2.enabled = value >= 0.5,
             ParamId::LfoRate => lfo.rate = value,
             ParamId::LfoWave => lfo.wave = LfoWaveform::from_index(value as usize),
             ParamId::LfoRetrigger => lfo.key_sync = value >= 0.5,
@@ -340,6 +363,8 @@ impl Default for PlayPatch {
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize), serde(default))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LfoPatch {
+    /// Off, it moves nothing: the routes from it count as off.
+    pub enabled: bool,
     /// From 0.05 to 30 Hz by equal ratios: see [`lfo_rate_hz`](crate::lfo_rate_hz).
     pub rate: f32,
     pub wave: LfoWaveform,
@@ -353,6 +378,7 @@ pub struct LfoPatch {
 
 impl LfoPatch {
     pub const DEFAULT: Self = Self {
+        enabled: true,
         rate: 0.7,
         wave: LfoWaveform::Triangle,
         key_sync: true,
@@ -406,6 +432,8 @@ impl Default for ModEnvelopePatch {
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize), serde(default))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ModSlot {
+    /// Off, the route keeps what it is set to and changes nothing.
+    pub enabled: bool,
     pub source: ModSource,
     pub destination: ModDestination,
     /// From -1 to 1. To a macro, the share of its range that a full source
@@ -418,6 +446,7 @@ pub struct ModSlot {
 
 impl ModSlot {
     pub const DEFAULT: Self = Self {
+        enabled: true,
         source: ModSource::Off,
         destination: ModDestination::ExciterColour,
         amount: 0.0,
@@ -433,7 +462,7 @@ impl Default for ModSlot {
 impl ModSlot {
     /// Whether it changes anything.
     pub(crate) fn is_active(&self) -> bool {
-        self.source != ModSource::Off && self.amount != 0.0
+        self.enabled && self.source != ModSource::Off && self.amount != 0.0
     }
 }
 

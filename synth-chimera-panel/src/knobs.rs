@@ -1,8 +1,8 @@
 //! The knobs that are more than a parameter, and how values read.
 
 use synth_chimera::{
-    DelaySync, GlobalParam, MOD_SLOT_PARAMS, ModDestination, ModSource, ParamId,
-    delay_time_seconds, delay_tone_hz, envelope_seconds, glide_seconds, lfo_rate_hz,
+    DelaySync, GlobalParam, MOD_ENABLED_PARAMS, MOD_SLOT_PARAMS, ModDestination, ModSource,
+    ParamId, delay_time_seconds, delay_tone_hz, envelope_seconds, glide_seconds, lfo_rate_hz,
     reverb_decay_seconds, reverb_tone_hz,
 };
 use synth_core::{
@@ -266,13 +266,20 @@ impl SpecialKnobs {
 /// if none move it. Routes to the Level only take away from it, each a share of
 /// what the others leave; the others add, either way.
 fn reach(values: &Values, destination: ModDestination, value: f32) -> Option<(f32, f32)> {
+    let on = |id| values.get(id) >= 0.5;
+    let live = |source: usize| match ModSource::ALL.get(source) {
+        None | Some(ModSource::Off) => false,
+        Some(ModSource::Lfo) => on(ParamId::LfoEnabled),
+        Some(ModSource::Lfo2) => on(ParamId::Lfo2Enabled),
+        Some(_) => true,
+    };
     let amounts = MOD_SLOT_PARAMS
         .iter()
-        .filter(|&&[source, to, _]| {
-            values.choice(source) != ModSource::Off as usize
-                && values.choice(to) == destination as usize
+        .zip(MOD_ENABLED_PARAMS)
+        .filter(|&(&[source, to, _], enabled)| {
+            on(enabled) && live(values.choice(source)) && values.choice(to) == destination as usize
         })
-        .map(|&[_, _, amount]| values.get(amount).abs());
+        .map(|(&[_, _, amount], _)| values.get(amount).abs());
     let (from, to) = if destination == ModDestination::Level {
         let left = amounts.fold(1.0, |left, amount| left * (1.0 - amount));
         (value * left, value)

@@ -409,11 +409,8 @@ where
         let slot = usize::from(slot);
         if let Some(found) = self.patch.modulation.get_mut(slot) {
             *found = ModSlot {
-                source: if route.enabled {
-                    source
-                } else {
-                    ModSource::Off
-                },
+                enabled: route.enabled,
+                source,
                 destination,
                 amount: route.amount.clamp(-1.0, 1.0),
             };

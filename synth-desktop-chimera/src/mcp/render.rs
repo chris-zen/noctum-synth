@@ -161,6 +161,7 @@ mod tests {
         for source in [ModSource::ModWheel, ModSource::Aftertouch] {
             let mut patch = Patch::default();
             patch.modulation[0] = ModSlot {
+                enabled: true,
                 source,
                 destination: ModDestination::Level,
                 amount: 1.0,

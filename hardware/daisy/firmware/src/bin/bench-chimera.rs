@@ -489,6 +489,7 @@ fn modulated(patch: &Patch) -> Patch {
     patch.envelope.sustain = 0.8;
     for (slot, destination) in patch.modulation.iter_mut().zip(ModDestination::ALL) {
         *slot = ModSlot {
+            enabled: true,
             source: if destination == ModDestination::Level {
                 ModSource::Envelope
             } else {

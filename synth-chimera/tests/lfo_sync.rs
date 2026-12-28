@@ -21,6 +21,7 @@ fn gated(length: LfoSyncDivision) -> Patch {
     patch.lfo.clock_sync = true;
     patch.lfo.sync_division = length;
     patch.modulation[0] = ModSlot {
+        enabled: true,
         source: ModSource::Lfo,
         destination: ModDestination::Level,
         amount: 1.0,

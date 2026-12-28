@@ -243,6 +243,7 @@ fn route(text: &str) -> Result<ModSlot, String> {
         .parse()
         .map_err(|_| format!("no amount {amount:?}"))?;
     Ok(ModSlot {
+        enabled: true,
         source,
         destination,
         amount,
@@ -285,6 +286,7 @@ fn demos() -> Vec<(&'static str, Vec<Section>)> {
                      (attack, decay): (f32, f32)| {
         for (slot, &(source, destination, amount)) in patch.modulation.iter_mut().zip(routes) {
             *slot = ModSlot {
+                enabled: true,
                 source,
                 destination,
                 amount,

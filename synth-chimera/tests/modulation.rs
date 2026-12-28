@@ -316,6 +316,7 @@ fn messages_set_routes_by_number_and_bad_ones_are_ignored() {
     engine.handle_control(set(2, route(true, 4, 6, 3.0)));
     let mut expected = Patch::default();
     expected.modulation[2] = ModSlot {
+        enabled: true,
         source: ModSource::ModWheel,
         destination: ModDestination::Pitch,
         amount: 1.0,
@@ -365,11 +366,17 @@ fn messages_set_routes_by_number_and_bad_ones_are_ignored() {
     });
     engine.handle_control(set(2, route(false, 4, 6, 1.0)));
     expected.modulation[0] = ModSlot {
+        enabled: true,
         source: ModSource::Lfo,
         destination: ModDestination::ResonatorStructure,
         amount: -0.5,
     };
-    expected.modulation[2].source = ModSource::Off;
+    expected.modulation[2] = ModSlot {
+        enabled: false,
+        source: ModSource::ALL[4],
+        destination: ModDestination::ALL[6],
+        amount: 1.0,
+    };
     assert_eq!(engine.patch(), &expected);
 }
 
@@ -413,6 +420,7 @@ fn base() -> Patch {
 fn routed(patch: &Patch, source: ModSource, destination: ModDestination, amount: f32) -> Patch {
     let mut patch = *patch;
     patch.modulation[0] = ModSlot {
+        enabled: true,
         source,
         destination,
         amount,
@@ -466,6 +474,7 @@ fn random_run(
     patch.play.damper = 0.0;
     for (slot, destination) in patch.modulation.iter_mut().zip(ModDestination::ALL) {
         *slot = ModSlot {
+            enabled: true,
             source: ModSource::Lfo,
             destination,
             amount: 1.0,

@@ -90,6 +90,16 @@ schema_version 1
 88	env2_decay	Env 2 Decay	Amount	0..1	default 0.6	patch 0.28125
 89	env2_sustain	Env 2 Sustain	Amount	0..1	default 0	patch 0.296875
 90	env2_release	Env 2 Release	Amount	0..1	default 0.5	patch 0.3125
+91	lfo_enabled	LFO On	Toggle	0..1	default 1	patch 0
+92	lfo2_enabled	LFO 2 On	Toggle	0..1	default 1	patch 0
+93	mod1_enabled	Mod 1 On	Toggle	0..1	default 1	patch 0
+94	mod2_enabled	Mod 2 On	Toggle	0..1	default 1	patch 0
+95	mod3_enabled	Mod 3 On	Toggle	0..1	default 1	patch 0
+96	mod4_enabled	Mod 4 On	Toggle	0..1	default 1	patch 0
+97	mod5_enabled	Mod 5 On	Toggle	0..1	default 1	patch 0
+98	mod6_enabled	Mod 6 On	Toggle	0..1	default 1	patch 0
+99	mod7_enabled	Mod 7 On	Toggle	0..1	default 1	patch 0
+100	mod8_enabled	Mod 8 On	Toggle	0..1	default 1	patch 0
 global
 0	master_volume	Master Volume	Amount	0..1	default 1
 1	midi_clock_mode	MIDI Clock	Choice[Off|Master|Slave|Slave Thru|Slave No S/S]	0..4	default 0

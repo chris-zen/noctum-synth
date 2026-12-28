@@ -116,7 +116,7 @@ pub(crate) const PAGES: [Page<Special, Picture>; PAGE_COUNT] = [
         keys: [
             switch("Retrig", ParamId::LfoRetrigger.index()),
             switch("Clk Sync", ParamId::LfoClockSync.index()),
-            None,
+            switch("On", ParamId::LfoEnabled.index()),
             None,
         ],
         picture: Some(Picture::Lfo),
@@ -148,7 +148,7 @@ pub(crate) const PAGES: [Page<Special, Picture>; PAGE_COUNT] = [
         keys: [
             switch("Retrig", ParamId::Lfo2Retrigger.index()),
             switch("Clk Sync", ParamId::Lfo2ClockSync.index()),
-            None,
+            switch("On", ParamId::Lfo2Enabled.index()),
             None,
         ],
         picture: Some(Picture::Lfo2),

@@ -66,6 +66,7 @@
     "damper": 0.203125
   },
   "lfo": {
+    "enabled": false,
     "rate": 0.21875,
     "wave": "Square",
     "key_sync": false,
@@ -79,6 +80,7 @@
     "release": 0.3125
   },
   "lfo2": {
+    "enabled": false,
     "rate": 0.34375,
     "wave": "Square",
     "key_sync": false,
@@ -93,41 +95,49 @@
   },
   "modulation": [
     {
+      "enabled": false,
       "source": "envelope",
       "destination": "resonator_structure",
       "amount": -0.609375
     },
     {
+      "enabled": false,
       "source": "aftertouch",
       "destination": "pitch",
       "amount": 0.65625
     },
     {
+      "enabled": false,
       "source": "velocity",
       "destination": "exciter_contour",
       "amount": -0.703125
     },
     {
+      "enabled": false,
       "source": "lfo",
       "destination": "resonator_damping",
       "amount": 0.75
     },
     {
+      "enabled": false,
       "source": "mod_wheel",
       "destination": "exciter_shape",
       "amount": -0.796875
     },
     {
+      "enabled": false,
       "source": "envelope",
       "destination": "resonator_brightness",
       "amount": 0.84375
     },
     {
+      "enabled": false,
       "source": "aftertouch",
       "destination": "level",
       "amount": -0.890625
     },
     {
+      "enabled": false,
       "source": "velocity",
       "destination": "resonator_structure",
       "amount": 0.9375

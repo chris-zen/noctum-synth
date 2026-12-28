@@ -652,6 +652,7 @@ mod tests {
                 .enumerate()
             {
                 patch.modulation[slot] = ModSlot {
+                    enabled: true,
                     source,
                     destination: ModDestination::Level,
                     amount: -1.0,

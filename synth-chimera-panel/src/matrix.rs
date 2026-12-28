@@ -3,7 +3,7 @@
 
 use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 
-use synth_chimera::{MOD_SLOT_PARAMS, MOD_SLOTS, ModDestination, ModSource};
+use synth_chimera::{MOD_ENABLED_PARAMS, MOD_SLOT_PARAMS, MOD_SLOTS, ModDestination, ModSource};
 use synth_panel::{
     draw::{
         canvas::{Canvas, Paint},
@@ -78,16 +78,24 @@ impl Matrix {
         }
     }
 
-    /// The fourth push clears the route.
+    /// The first push switches the route on or off, the fourth clears it.
     pub(crate) fn push(&mut self, column: usize, values: &mut Values) -> bool {
-        let clears = column == 3;
-        if clears {
-            for id in MOD_SLOT_PARAMS[self.cursor] {
-                // Off, the first destination and no amount.
-                values.set(id, 0.0);
+        let enabled = MOD_ENABLED_PARAMS[self.cursor];
+        match column {
+            0 => {
+                let on = values.get(enabled) >= 0.5;
+                values.set(enabled, if on { 0.0 } else { 1.0 });
             }
+            3 => {
+                for id in MOD_SLOT_PARAMS[self.cursor] {
+                    // Off, the first destination and no amount.
+                    values.set(id, 0.0);
+                }
+                values.set(enabled, 1.0);
+            }
+            _ => return false,
         }
-        clears
+        true
     }
 
     pub(crate) fn view<'a>(&self, values: &Values, room: &'a mut Room<'a>) -> MatrixScreen<'a> {
@@ -108,7 +116,8 @@ impl Matrix {
                 destination: destination.map_or("", |it| it.name()),
                 amount: values.get(amount),
                 text,
-                enabled: source != Some(&ModSource::Off),
+                enabled: source != Some(&ModSource::Off)
+                    && values.get(MOD_ENABLED_PARAMS[n]) >= 0.5,
             };
         }
         MatrixScreen(Routes {
@@ -117,7 +126,15 @@ impl Matrix {
             top: 0,
             cursor: self.cursor,
             total: MOD_SLOTS,
-            toggles: [None, None, None, Some(CLEAR)],
+            toggles: [
+                Some(Toggle {
+                    label: "On",
+                    on: values.get(MOD_ENABLED_PARAMS[self.cursor]) >= 0.5,
+                }),
+                None,
+                None,
+                Some(CLEAR),
+            ],
         })
     }
 }

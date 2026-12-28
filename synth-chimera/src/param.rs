@@ -109,6 +109,16 @@ pub enum ParamId {
     Envelope2Decay,
     Envelope2Sustain,
     Envelope2Release,
+    LfoEnabled,
+    Lfo2Enabled,
+    Mod1Enabled,
+    Mod2Enabled,
+    Mod3Enabled,
+    Mod4Enabled,
+    Mod5Enabled,
+    Mod6Enabled,
+    Mod7Enabled,
+    Mod8Enabled,
 }
 
 /// The source, destination and amount of each route of the matrix.
@@ -122,9 +132,27 @@ pub const MOD_SLOT_PARAMS: [[ParamId; 3]; MOD_SLOTS] = {
     slots
 };
 
+/// The switch of each route of the matrix.
+pub const MOD_ENABLED_PARAMS: [ParamId; MOD_SLOTS] = [
+    ParamId::Mod1Enabled,
+    ParamId::Mod2Enabled,
+    ParamId::Mod3Enabled,
+    ParamId::Mod4Enabled,
+    ParamId::Mod5Enabled,
+    ParamId::Mod6Enabled,
+    ParamId::Mod7Enabled,
+    ParamId::Mod8Enabled,
+];
+
 impl ParamId {
+    /// The route that the parameter switches, from 0.
+    pub(crate) fn mod_enabled(self) -> Option<usize> {
+        let index = (self as usize).checked_sub(Self::Mod1Enabled as usize)?;
+        (index < MOD_SLOTS).then_some(index)
+    }
+
     /// Every parameter in index order.
-    pub const ALL: [Self; 91] = [
+    pub const ALL: [Self; 101] = [
         Self::ExciterEngine,
         Self::ExciterColour,
         Self::ExciterShape,
@@ -216,6 +244,16 @@ impl ParamId {
         Self::Envelope2Decay,
         Self::Envelope2Sustain,
         Self::Envelope2Release,
+        Self::LfoEnabled,
+        Self::Lfo2Enabled,
+        Self::Mod1Enabled,
+        Self::Mod2Enabled,
+        Self::Mod3Enabled,
+        Self::Mod4Enabled,
+        Self::Mod5Enabled,
+        Self::Mod6Enabled,
+        Self::Mod7Enabled,
+        Self::Mod8Enabled,
     ];
 
     /// The route of the matrix that the parameter is of, from 0, and which of
@@ -766,6 +804,76 @@ const LAST_SPECS: [ParamSpec; ParamId::ALL.len() - ParamId::LfoClockSync as usiz
         "Env 2 Release",
         ENVELOPE2,
         "Release of the second envelope after the key, from 1 ms to 10 s.",
+    ),
+    toggle(
+        ParamId::LfoEnabled,
+        "lfo_enabled",
+        "LFO On",
+        LFO,
+        "Off: the LFO moves nothing; the routes from it keep their settings.",
+    ),
+    toggle(
+        ParamId::Lfo2Enabled,
+        "lfo2_enabled",
+        "LFO 2 On",
+        LFO2,
+        "Off: the second LFO moves nothing; the routes from it keep their settings.",
+    ),
+    toggle(
+        ParamId::Mod1Enabled,
+        "mod1_enabled",
+        "Mod 1 On",
+        MODULATION,
+        "Off: the route keeps its settings and changes nothing.",
+    ),
+    toggle(
+        ParamId::Mod2Enabled,
+        "mod2_enabled",
+        "Mod 2 On",
+        MODULATION,
+        "Off: the route keeps its settings and changes nothing.",
+    ),
+    toggle(
+        ParamId::Mod3Enabled,
+        "mod3_enabled",
+        "Mod 3 On",
+        MODULATION,
+        "Off: the route keeps its settings and changes nothing.",
+    ),
+    toggle(
+        ParamId::Mod4Enabled,
+        "mod4_enabled",
+        "Mod 4 On",
+        MODULATION,
+        "Off: the route keeps its settings and changes nothing.",
+    ),
+    toggle(
+        ParamId::Mod5Enabled,
+        "mod5_enabled",
+        "Mod 5 On",
+        MODULATION,
+        "Off: the route keeps its settings and changes nothing.",
+    ),
+    toggle(
+        ParamId::Mod6Enabled,
+        "mod6_enabled",
+        "Mod 6 On",
+        MODULATION,
+        "Off: the route keeps its settings and changes nothing.",
+    ),
+    toggle(
+        ParamId::Mod7Enabled,
+        "mod7_enabled",
+        "Mod 7 On",
+        MODULATION,
+        "Off: the route keeps its settings and changes nothing.",
+    ),
+    toggle(
+        ParamId::Mod8Enabled,
+        "mod8_enabled",
+        "Mod 8 On",
+        MODULATION,
+        "Off: the route keeps its settings and changes nothing.",
     ),
 ];
 

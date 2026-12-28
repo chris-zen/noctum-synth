@@ -2073,6 +2073,7 @@ const fn envelope(attack: f32, decay: f32, sustain: f32, release: f32) -> ModEnv
 
 const fn route(source: ModSource, destination: ModDestination, amount: f32) -> ModSlot {
     ModSlot {
+        enabled: true,
         source,
         destination,
         amount,

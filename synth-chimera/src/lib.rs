@@ -62,7 +62,7 @@ pub use models::{
     MalletModel, NoiseModel, PositionModel, ResonatorModels, SawModel, TubeModel, WavetableBank,
     WavetableModel,
 };
-pub use param::{MOD_SLOT_PARAMS, PARAMS, ParamId};
+pub use param::{MOD_ENABLED_PARAMS, MOD_SLOT_PARAMS, PARAMS, ParamId};
 pub use patch::{
     ArpPatch, ClockPatch, DelayPatch, DelaySync, ExciterEngine, ExciterPatch, LfoPatch, MOD_SLOTS,
     ModDestination, ModEnvelopePatch, ModSlot, ModSource, Patch, PlayPatch, ResonatorEngine,
