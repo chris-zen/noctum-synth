@@ -28,6 +28,13 @@ set_arpeggiator {}
 set_layer_setup {"master_volume": 0.5}
 set_layer_setup {"mode": "stack"}
 set_layer_setup {"filter_model": "vintage"}
+set_layer_setup {"layers": 3}
+set_layer_setup {"layers": 2, "edit_layer": "2", "zones": [{"layer": "1", "high": "B2", "channel": 1}, {"layer": "2", "low": "C3", "level": 0.5, "pan": 0.5, "transpose": -12, "patch": "Factory/Bass/Round Bass"}]}
+set_params {"layer": "2", "params": {"resonator_damping": 0.25, "bpm": 96}}
+get_patch {"layer": "1", "groups": ["clock"]}
+get_patch {"layer": "3"}
+set_layer_setup {"zones": [{"layer": "1", "channel": 17}]}
+set_layer_setup {"layers": 1, "zones": [{"layer": "1", "high": 127, "channel": 0}]}
 set_sequence {"steps": [{"notes": ["E2"]}], "bpm": 111}
 set_gated_sequence {"tracks": [{"track": 1, "destination": "Pan", "steps": [1]}]}
 get_sequence {}

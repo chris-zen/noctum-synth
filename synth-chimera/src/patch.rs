@@ -2,6 +2,14 @@
 //! them, the arpeggiator and the effects.
 
 #[cfg(feature = "serde")]
+use alloc::vec::Vec;
+
+#[cfg(feature = "serde")]
+use crate::{
+    multi::{Layer, MAX_TIMBRES, Multi},
+    zone::Zone,
+};
+#[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "serde")]
 use synth_core::sequencer::PatternBank;
@@ -30,6 +38,10 @@ pub const PATCH_SCHEMA_VERSION: u8 = 1;
 /// the patterns.
 #[cfg(feature = "serde")]
 const PATTERNS_SCHEMA_VERSION: u8 = 2;
+/// The version of a file with a zone or several timbres. Builds from before refuse it
+/// rather than lose them.
+#[cfg(feature = "serde")]
+pub const TIMBRES_SCHEMA_VERSION: u8 = 3;
 
 /// A sound as the engine plays it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -939,6 +951,12 @@ pub struct PatchFile {
     reverb: ReverbPatch,
     #[serde(default, skip_serializing_if = "PatternBank::is_empty")]
     patterns: PatternBank,
+    /// Where the sound is played, if not everywhere in the middle at full level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    zone: Option<Zone>,
+    /// The timbres after this one, each with its zone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    timbres: Vec<PatchFile>,
 }
 
 /// Reads up to [`MOD_SLOTS`] routes: those that a file lacks stay off.
@@ -992,6 +1010,8 @@ impl From<&Patch> for PatchFile {
             delay: patch.delay,
             reverb: patch.reverb,
             patterns: PatternBank::default(),
+            zone: None,
+            timbres: Vec::new(),
         }
     }
 }
@@ -1005,6 +1025,48 @@ impl From<&Program> for PatchFile {
             file.patterns.clone_from(&program.patterns);
         }
         file
+    }
+}
+
+#[cfg(feature = "serde")]
+impl From<&Multi> for PatchFile {
+    fn from(multi: &Multi) -> Self {
+        let file = |layer: &Layer| {
+            let mut file = Self::from(&layer.program);
+            file.zone = (layer.zone != Zone::DEFAULT).then_some(layer.zone);
+            file
+        };
+        let mut first = file(multi.layer(0));
+        first.timbres = multi.layers()[1..].iter().map(file).collect();
+        if first.zone.is_some() || !first.timbres.is_empty() {
+            first.schema_version = TIMBRES_SCHEMA_VERSION;
+        }
+        first
+    }
+}
+
+#[cfg(feature = "serde")]
+impl PatchFile {
+    /// All its timbres with their zones, or `None` for a version this build does not
+    /// know or more timbres than it has.
+    pub fn into_multi(mut self) -> Option<Multi> {
+        let timbres = core::mem::take(&mut self.timbres);
+        if timbres.len() >= MAX_TIMBRES {
+            return None;
+        }
+        let layer = |file: Self| {
+            if !file.timbres.is_empty() {
+                return None;
+            }
+            let zone = file.zone.unwrap_or_default().validated();
+            let program = file.into_program()?;
+            Some(Layer { program, zone })
+        };
+        let layers = core::iter::once(self)
+            .chain(timbres)
+            .map(layer)
+            .collect::<Option<Vec<_>>>()?;
+        Some(Multi::from_layers(layers))
     }
 }
 
@@ -1033,10 +1095,12 @@ impl PatchFile {
             delay,
             reverb,
             mut patterns,
+            zone: _,
+            timbres: _,
         } = self;
         if !matches!(
             schema_version,
-            PATCH_SCHEMA_VERSION | PATTERNS_SCHEMA_VERSION
+            PATCH_SCHEMA_VERSION | PATTERNS_SCHEMA_VERSION | TIMBRES_SCHEMA_VERSION
         ) {
             return None;
         }
@@ -1233,7 +1297,7 @@ mod tests {
             ..Patch::default()
         };
         assert_eq!(patch, expected);
-        assert_eq!(read(r#"{"schema_version": 3}"#), None);
+        assert_eq!(read(r#"{"schema_version": 4}"#), None);
     }
 
     #[cfg(feature = "serde")]

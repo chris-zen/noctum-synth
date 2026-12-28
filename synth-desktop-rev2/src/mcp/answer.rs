@@ -236,6 +236,12 @@ fn routes_of(patch: &Value) -> Value {
 }
 
 fn layer_setup(input: &LayerSetupInput) -> Result<LayerSetup, String> {
+    if input.layers.is_some() || !input.zones.is_empty() {
+        return Err(
+            "The Rev2 has layers A and B, set by mode and split_point; leave out layers and zones"
+                .into(),
+        );
+    }
     Ok(LayerSetup {
         mode: input
             .mode

@@ -3,10 +3,10 @@
 
 use serde_json::{Map, Value, json};
 
-use synth_chimera::{Program, SynthEngine, delay_memory_len};
+use synth_chimera::{Multi, SynthEngine, delay_memory_len};
 use synth_core::{
     ControlMessage,
-    control::{LayerTarget, TransportCommand},
+    control::{LayerIndex, LayerTarget, TransportCommand},
     sequencer::PatternBank,
 };
 use synth_desktop_core::mcp::{
@@ -14,12 +14,15 @@ use synth_desktop_core::mcp::{
     render::{RenderNote, RenderRequest},
 };
 
-use crate::mcp::{answer::values, sequence};
+use crate::mcp::{
+    answer::{values, zone_json},
+    sequence,
+};
 
 /// A copy of a sound, to render it on another thread and to keep it with an attempt.
 #[derive(Debug, Clone)]
 pub struct RenderSnapshot {
-    pub program: Program,
+    pub program: Multi,
     /// What the patch or buffer is called. The live one may have no name.
     pub name: String,
     pub sample_rate: u32,
@@ -48,41 +51,67 @@ impl RenderSnapshot {
         Map::new()
     }
 
-    /// The parameters that `after` has different, with both values.
+    /// The parameters that `after` has different, with both values. With layers, each
+    /// is named with its number.
     pub fn changes_to(&self, after: &Self) -> Vec<Value> {
-        let new = values(&after.program, None);
-        let mut changes: Vec<_> = values(&self.program, None)
-            .into_iter()
-            .filter(|(key, old)| new[key] != *old)
-            .map(|(key, old)| json!({ "param": key, "from": old, "to": new[&key] }))
-            .collect();
-        if self.program.patterns != after.program.patterns {
-            let [from, to] = [self, after].map(|side| sequence::describe(&side.program));
-            changes.push(json!({ "param": "sequence", "from": from, "to": to }));
+        let (old, new) = (&self.program, &after.program);
+        let mut changes = Vec::new();
+        if old.count() != new.count() {
+            changes.push(json!({ "param": "layers", "from": old.count(), "to": new.count() }));
+        }
+        let several = old.count().max(new.count()) > 1;
+        for (index, (old, new)) in old.layers().iter().zip(new.layers()).enumerate() {
+            let name = |key: &str| {
+                if several {
+                    format!("layer {}: {key}", index + 1)
+                } else {
+                    key.to_owned()
+                }
+            };
+            let new_values = values(&new.program, None);
+            changes.extend(
+                values(&old.program, None)
+                    .into_iter()
+                    .filter(|(key, from)| new_values[key] != *from)
+                    .map(|(key, from)| {
+                        let to = &new_values[&key];
+                        json!({ "param": name(&key), "from": from, "to": to })
+                    }),
+            );
+            if old.zone != new.zone {
+                let (from, to) = (zone_json(old.zone), zone_json(new.zone));
+                changes.push(json!({ "param": name("zone"), "from": from, "to": to }));
+            }
+            if old.program.patterns != new.program.patterns {
+                let [from, to] = [old, new].map(|side| sequence::describe(&side.program));
+                changes.push(json!({ "param": name("sequence"), "from": from, "to": to }));
+            }
         }
         changes
     }
 }
 
-fn render(
-    program: &Program,
-    sample_rate: u32,
-    request: &RenderRequest,
-) -> Result<Rendered, String> {
+fn render(multi: &Multi, sample_rate: u32, request: &RenderRequest) -> Result<Rendered, String> {
     let rate = sample_rate as f32;
     let memory = vec![0.0; delay_memory_len(rate)];
     let mut engine = SynthEngine::<_, Box<PatternBank>>::with_patterns(rate, memory)
         .map_err(|error| format!("Could not build the render engine: {error}"))?;
-    engine.apply_patch(program);
-    engine.set_patterns(Some(Box::new(program.patterns.clone())));
+    engine.set_timbre_count(multi.count());
+    for (index, layer) in multi.layers().iter().enumerate() {
+        engine.set_zone(index, layer.zone);
+        engine.apply_timbre_patch(index, &layer.program);
+        engine.set_timbre_patterns(index, Some(Box::new(layer.program.patterns.clone())));
+    }
     engine.mod_wheel(request.controllers.mod_wheel);
     engine.pressure(request.controllers.aftertouch);
 
     if request.run_sequencer {
-        engine.handle_control(ControlMessage::RunSequencer {
-            target: LayerTarget::Edit,
-            command: TransportCommand::Start,
-        });
+        for index in 0..multi.count() {
+            engine.handle_control(ControlMessage::RunSequencer {
+                target: LayerTarget::Explicit(LayerIndex(index as u8)),
+                command: TransportCommand::Start,
+            });
+        }
     }
 
     let notes = &request.notes;
@@ -137,8 +166,8 @@ fn render(
 #[cfg(test)]
 mod tests {
     use synth_chimera::{
-        ExciterEngine, ModDestination, ModSlot, ModSource, Patch, Program, ResonatorEngine,
-        SynthEngine, delay_memory_len,
+        ExciterEngine, ModDestination, ModSlot, ModSource, Patch, ResonatorEngine, SynthEngine,
+        delay_memory_len,
     };
     use synth_desktop_core::mcp::render::{Controllers, RenderNote, RenderRequest};
 
@@ -229,7 +258,7 @@ mod tests {
                 run_sequencer,
                 ..one_note(48, 1.0)
             };
-            let rendered = render(&program, 48_000, &request).unwrap();
+            let rendered = render(&program.clone().into(), 48_000, &request).unwrap();
             rendered.left.iter().fold(0.0_f32, |a, b| a.max(b.abs()))
         };
         assert_eq!(peak(false), 0.0);
@@ -240,8 +269,8 @@ mod tests {
     fn a_change_is_listed_with_both_values() {
         let before = snapshot("Bass/Round Bass");
         let mut after = before.clone();
-        after.program.resonator.damping = 0.5;
-        after.program.play.legato = true;
+        after.program.layer_mut(0).program.resonator.damping = 0.5;
+        after.program.layer_mut(0).program.play.legato = true;
         let changes = before.changes_to(&after);
         let listed: Vec<String> = changes.iter().map(ToString::to_string).collect();
         assert_eq!(
@@ -261,7 +290,7 @@ mod tests {
 
     fn snapshot(name: &str) -> RenderSnapshot {
         RenderSnapshot {
-            program: Program::default(),
+            program: Default::default(),
             name: name.to_owned(),
             sample_rate: 48_000,
         }

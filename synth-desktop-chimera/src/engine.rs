@@ -8,10 +8,14 @@ use std::sync::{
 use parking_lot::Mutex;
 use rtrb::{PushError, RingBuffer};
 
-use synth_chimera::{GlobalParam, ParamId, Patch, Program, midi::ALL_SOUND_OFF};
+use synth_chimera::{
+    GlobalParam, MAX_TIMBRES, Multi, ParamId, Patch, Program, SynthEngine, Zone,
+    midi::ALL_SOUND_OFF,
+};
 use synth_core::{
     ControlMessage,
-    control::{LayerTarget, TransportCommand},
+    control::{LayerIndex, LayerTarget, TransportCommand},
+    midi::MidiChannel,
     midi::clock::{MidiClockMode, MidiClockStatus, MidiRealtimeEvent},
     sequencer::{BankEdit, KeyEvent, PatternBank},
 };
@@ -29,10 +33,41 @@ const FEEDBACK_QUEUE_CAPACITY: usize = 1024;
 #[allow(clippy::large_enum_variant)]
 pub enum EngineCommand {
     Control(ControlMessage),
-    /// Another sound, under the patterns that play.
-    Patch(Patch),
-    Program(Patch, Box<PatternBank>),
+    /// Another sound for a layer, under the patterns that play.
+    Patch(usize, Patch),
+    /// A layer's sound and patterns.
+    Program(usize, Patch, Box<PatternBank>),
+    /// 1, 2 or 4 layers.
+    Layers(usize),
+    Zone(usize, Zone),
+    /// A key of a MIDI channel, pressed with a velocity or let go.
+    Note(MidiChannel, u8, Option<f32>),
 }
+
+/// Does `command` to the engine. Patterns that it is done with wait in it, see
+/// [`SynthEngine::take_used_patterns`].
+pub(crate) fn apply_command<Memory: AsMut<[f32]>>(
+    engine: &mut SynthEngine<Memory, Box<PatternBank>>,
+    command: EngineCommand,
+) {
+    match command {
+        EngineCommand::Control(message) => engine.handle_control(message),
+        EngineCommand::Patch(layer, patch) => engine.apply_timbre_patch(layer, &patch),
+        EngineCommand::Program(layer, patch, patterns) => {
+            engine.apply_timbre_patch(layer, &patch);
+            engine.set_timbre_patterns(layer, Some(patterns));
+        }
+        EngineCommand::Layers(count) => engine.set_timbre_count(count),
+        EngineCommand::Zone(layer, zone) => engine.set_zone(layer, zone),
+        EngineCommand::Note(channel, note, Some(velocity)) => {
+            engine.note_on_from(Some(channel), note, velocity);
+        }
+        EngineCommand::Note(channel, note, None) => engine.note_off_from(Some(channel), note),
+    }
+}
+
+/// What the sequencer of each layer does.
+pub type Playback = [SequencerPlaybackStatus; MAX_TIMBRES];
 
 /// What the engine reports.
 #[derive(Debug)]
@@ -40,9 +75,9 @@ pub enum Feedback {
     /// What it makes of the MIDI clock, when that changed.
     Clock(MidiClockStatus),
     /// What the sequencer does, when that changed.
-    Playback(SequencerPlaybackStatus),
-    /// A key played while it records.
-    RecordedKey(KeyEvent),
+    Playback(Playback),
+    /// A key played while a layer records.
+    RecordedKey(usize, KeyEvent),
     /// Patterns that it is done with, to be freed by whoever reads this.
     UsedPatterns(Box<PatternBank>),
 }
@@ -126,58 +161,77 @@ pub struct EngineControl {
 }
 
 impl EngineControl {
-    /// Plays another program. If the sequencer runs, it starts on the new patterns.
-    pub fn play_program(&self, program: &Program) {
+    /// Plays another setup. If the sequencer runs and the layers are as many, it starts
+    /// on the new patterns.
+    pub fn play_multi(&self, multi: &Multi) {
+        self.queue(EngineCommand::Layers(multi.count()), true);
+        for (layer, found) in multi.layers().iter().enumerate() {
+            self.set_zone(layer, found.zone);
+            self.play_program(layer, &found.program);
+        }
+    }
+
+    /// Gives a layer another sound and other patterns.
+    pub fn play_program(&self, layer: usize, program: &Program) {
         let patterns = Box::new(program.patterns.clone());
-        self.queue(EngineCommand::Program(program.patch, patterns), true);
+        self.queue(EngineCommand::Program(layer, program.patch, patterns), true);
     }
 
     /// Changes the sound alone; a note that sounds fades to it, and a pattern plays on.
-    pub fn play_patch(&self, patch: &Patch) {
-        self.queue(EngineCommand::Patch(*patch), true);
+    pub fn play_patch(&self, layer: usize, patch: &Patch) {
+        self.queue(EngineCommand::Patch(layer, *patch), true);
     }
 
-    pub fn set_param(&self, id: ParamId, value: f32) {
+    pub fn set_zone(&self, layer: usize, zone: Zone) {
+        self.queue(EngineCommand::Zone(layer, zone), true);
+    }
+
+    /// The layer that the knobs of the MIDI inputs turn.
+    pub fn set_edit_layer(&self, layer: usize) {
+        self.send(ControlMessage::SetEditLayer(layer_index(layer)));
+    }
+
+    pub fn set_param(&self, layer: usize, id: ParamId, value: f32) {
         self.send(ControlMessage::SetParam {
-            target: LayerTarget::Edit,
+            target: target(layer),
             param: id.into(),
             value,
         });
     }
 
-    pub fn edit_pattern(&self, edit: BankEdit) {
+    pub fn edit_pattern(&self, layer: usize, edit: BankEdit) {
         self.send(ControlMessage::EditPattern {
-            target: LayerTarget::Edit,
+            target: target(layer),
             edit,
         });
     }
 
-    /// Brings the patterns from `old` to `new`, and a running one plays on. Returns
-    /// `false`, with nothing done, if that takes so many edits that playing the program
-    /// again is better.
-    pub fn change_patterns(&self, old: &PatternBank, new: &PatternBank) -> bool {
+    /// Brings the patterns of a layer from `old` to `new`, and a running one plays on.
+    /// Returns `false`, with nothing done, if that takes so many edits that playing the
+    /// program again is better.
+    pub fn change_patterns(&self, layer: usize, old: &PatternBank, new: &PatternBank) -> bool {
         let mut edits = Vec::new();
         old.edits_to(new, |edit| edits.push(edit));
         if edits.len() > MAX_PATTERN_EDITS {
             return false;
         }
         for edit in edits {
-            self.edit_pattern(edit);
+            self.edit_pattern(layer, edit);
         }
         true
     }
 
-    /// Has the keys recorded, which come back as [`Feedback::RecordedKey`].
-    pub fn record_pattern(&self, recording: bool) {
+    /// Has the keys of a layer recorded, which come back as [`Feedback::RecordedKey`].
+    pub fn record_pattern(&self, layer: usize, recording: bool) {
         self.send(ControlMessage::RecordPattern {
-            target: LayerTarget::Edit,
+            target: target(layer),
             recording,
         });
     }
 
-    pub fn run_sequencer(&self, running: bool) {
+    pub fn run_sequencer(&self, layer: usize, running: bool) {
         self.send(ControlMessage::RunSequencer {
-            target: LayerTarget::Edit,
+            target: target(layer),
             command: if running {
                 TransportCommand::Start
             } else {
@@ -204,6 +258,11 @@ impl EngineControl {
 
     pub fn note_off(&self, note: u8) {
         self.send(ControlMessage::NoteOff { note });
+    }
+
+    /// A key of a MIDI channel, which only the layers of that channel hear.
+    pub(crate) fn note_from(&self, channel: MidiChannel, note: u8, velocity: Option<f32>) {
+        self.queue(EngineCommand::Note(channel, note, velocity), true);
     }
 
     /// Lifts the pedal, brings the pitch wheel back to the middle and the mod
@@ -251,6 +310,14 @@ impl EngineControl {
     }
 }
 
+fn layer_index(layer: usize) -> LayerIndex {
+    LayerIndex(layer as u8)
+}
+
+fn target(layer: usize) -> LayerTarget {
+    LayerTarget::Explicit(layer_index(layer))
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
@@ -265,8 +332,8 @@ mod tests {
         let started = Instant::now();
         drop(bridge.rebind());
         for round in 0..1_000_u32 {
-            bridge.control.play_patch(&Patch::default());
-            bridge.control.set_param(ParamId::ResonatorDamping, 0.5);
+            bridge.control.play_patch(0, &Patch::default());
+            bridge.control.set_param(0, ParamId::ResonatorDamping, 0.5);
             bridge.control.note_on(48, 1.0);
             bridge.control.note_off(48);
             if round == 500 {
@@ -283,14 +350,16 @@ mod tests {
         let mut audio = bridge.rebind();
         for step in 0..1_000 {
             let value = step as f32 / 1_000.0;
-            bridge.control.set_param(ParamId::ResonatorDamping, value);
+            bridge
+                .control
+                .set_param(0, ParamId::ResonatorDamping, value);
         }
         let mut patch = Patch::default();
         patch.set_param(ParamId::ResonatorDamping, 0.9);
         let control = bridge.control.clone();
-        let sending = std::thread::spawn(move || control.play_patch(&patch));
+        let sending = std::thread::spawn(move || control.play_patch(0, &patch));
         let mut last = None;
-        while last != Some(EngineCommand::Patch(patch)) {
+        while last != Some(EngineCommand::Patch(0, patch)) {
             last = audio.commands.pop().ok().or(last);
         }
         sending.join().unwrap();

@@ -9,7 +9,10 @@ use synth_chimera::{
     GlobalParam, ParamId,
     midi::{FIRST_KNOB, KNOBS, decode, is_reserved},
 };
-use synth_core::{ControlMessage, midi::clock::MidiRealtimeEvent};
+use synth_core::{
+    ControlMessage,
+    midi::{MidiChannel, clock::MidiRealtimeEvent},
+};
 use synth_desktop_core::{
     midi::{InputReceiver, route::Listening},
     midi_learn::{self, Learning},
@@ -166,6 +169,7 @@ impl MidiInput {
             self.assign_learnt(controller);
         }
         let knob = |controller| self.shared.lock().map.knob(controller);
+        let status = message.first().copied().unwrap_or_default();
         decode(message, knob, |message| {
             let update = ui_update(&message);
             let mut shared = self.shared.lock();
@@ -174,7 +178,15 @@ impl MidiInput {
             }
             shared.updates.extend(update);
             drop(shared);
-            self.control.send(message);
+            // A layer may hear one channel only.
+            let channel = MidiChannel::from_index(status & 0x0f);
+            match message {
+                ControlMessage::NoteOn { note, velocity } => {
+                    self.control.note_from(channel, note, Some(velocity));
+                }
+                ControlMessage::NoteOff { note } => self.control.note_from(channel, note, None),
+                message => self.control.send(message),
+            }
         });
     }
 
@@ -531,7 +543,11 @@ mod tests {
         std::iter::from_fn(|| audio.commands.pop().ok())
             .map(|command| match command {
                 EngineCommand::Control(message) => message,
-                EngineCommand::Patch(_) | EngineCommand::Program(..) => panic!("a patch"),
+                EngineCommand::Note(_, note, velocity) => match velocity {
+                    Some(velocity) => ControlMessage::NoteOn { note, velocity },
+                    None => ControlMessage::NoteOff { note },
+                },
+                _ => panic!("a patch"),
             })
             .collect()
     }

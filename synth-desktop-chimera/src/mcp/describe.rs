@@ -19,7 +19,9 @@ const SEMANTICS_VERSION: u32 = 3;
 /// First thing `describe_synth` says. The descriptions of the tools are the same for
 /// every instrument, with names and depths of another one.
 const START_HERE: &str = "Chimera is a synth of an exciter that sets a resonator in motion, \
-    Mono or Poly (play_mode), with one patch for the whole sound. Read `semantics` before setting values: it says what the \
+    Mono or Poly (play_mode), with 1, 2 or 4 layers that play together, each a whole \
+    sound with its zone of keys and MIDI channel (set_layer_setup). The layer argument of the \
+    tools is \"1\" to \"4\"; left out, it is the one edited in the app. Read `semantics` before setting values: it says what the \
     macros do in each engine and how far a modulation route goes. The parameter names, depths and \
     layers in the descriptions of the tools are examples from another synth; what is said here \
     counts. Call describe_synth without groups to get it all. Recipes are in \
@@ -49,7 +51,9 @@ pub fn describe(groups: Option<&[String]>) -> Result<Value, String> {
         "sequencer": "set_sequence writes one note a step, and set_gated_sequence up to 4 \
             tracks that move parameters; both play together in the selected pattern",
         "track_destinations": sequence::target_keys(),
-        "no_layers": "leave out layer everywhere; set_layer_setup takes master_volume only",
+        "layers": "set_layer_setup takes layers (1, 2 or 4), zones, edit_layer and \
+            master_volume; 16 voices are shared equally between the layers, and the tempo is \
+            one for all",
     });
     description["notes"] = json!(
         "Note names use C3 = middle C = MIDI 60. Most parameters go from 0 to 1; what that is in \

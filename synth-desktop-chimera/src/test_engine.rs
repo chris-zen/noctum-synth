@@ -4,7 +4,7 @@ use synth_chimera::{Program, SynthEngine, delay_memory_len};
 use synth_core::sequencer::{NoteStep, PatternBank, PatternEdit, RowSettings};
 
 use crate::{
-    engine::{EngineAudio, EngineBridge, EngineCommand},
+    engine::{EngineAudio, EngineBridge, apply_command},
     output::{Control, output},
 };
 
@@ -32,6 +32,7 @@ impl Played {
         Control {
             engine: self.bridge.control.clone(),
             output: output(),
+            edit: 0,
         }
     }
 
@@ -55,14 +56,7 @@ pub fn test_engine() -> TestEngine {
 
 pub fn take_commands(audio: &mut EngineAudio, engine: &mut TestEngine) {
     while let Ok(command) = audio.commands.pop() {
-        match command {
-            EngineCommand::Control(message) => engine.handle_control(message),
-            EngineCommand::Patch(patch) => engine.apply_patch(&patch),
-            EngineCommand::Program(patch, patterns) => {
-                engine.apply_patch(&patch);
-                engine.set_patterns(Some(patterns));
-            }
-        }
+        apply_command(engine, command);
     }
 }
 

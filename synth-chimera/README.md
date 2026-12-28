@@ -291,7 +291,10 @@ A new count fades the sound out, then every note and pattern stops. The layer of
 `ControlMessage` is a timbre; the calls without a number of a timbre reach the edited one.
 The Daisy has one voice and so one timbre.
 
-A patch file holds one sound so far, so timbres are set up by the host.
+A patch file holds them as a [`Multi`]: the first timbre as before, then `zone` and
+`timbres`, each with its sound, patterns and zone, at `schema_version` 3. One timbre that
+is played everywhere is written as before, so old files and new ones of that kind are the
+same. An older build refuses a version 3 file. The Daisy's records hold one sound.
 
 ## Sequencer
 

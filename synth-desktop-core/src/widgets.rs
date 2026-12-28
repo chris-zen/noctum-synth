@@ -5,6 +5,7 @@ pub mod arpeggiator;
 pub mod choice;
 pub mod dial;
 pub mod discrete;
+pub mod layers;
 pub mod log_hz;
 pub mod master;
 pub mod modulation;

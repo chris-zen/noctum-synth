@@ -12,7 +12,7 @@ use std::path::Path;
 use eframe::egui;
 use tempfile::TempDir;
 
-use synth_chimera::{ExciterEngine, ParamId, Patch, ResonatorEngine};
+use synth_chimera::{ExciterEngine, Multi, ParamId, Patch, ResonatorEngine};
 use synth_desktop_core::{
     config::{DesktopSettings, SettingsFile},
     host::HostState,
@@ -52,6 +52,23 @@ fn the_sound_with_the_most_settings_matches() {
         page.chimera.set_patch(patch);
         screen.settle(|ui| page.sound(ui));
         screen.click("History", |ui| page.sound(ui));
+        screen.settle(|ui| page.sound(ui));
+    });
+}
+
+/// Four layers with a split, a channel and another one edited.
+#[test]
+fn the_sound_with_four_layers_matches() {
+    check("sound-layers", SOUND_HEIGHT, |screen| {
+        let mut multi = Multi::default();
+        multi.set_count(4);
+        multi.layer_mut(0).zone.high = 47;
+        multi.layer_mut(1).zone.low = 48;
+        multi.layer_mut(2).zone.channel = 10;
+        multi.layer_mut(3).zone.transpose = -12;
+        let mut page = Page::new();
+        page.chimera.set_patch(multi);
+        page.chimera.select_layer(1);
         screen.settle(|ui| page.sound(ui));
     });
 }

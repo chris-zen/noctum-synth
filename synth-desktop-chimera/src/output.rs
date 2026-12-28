@@ -7,7 +7,7 @@
 //! ([`crate::midi::CcMap`]) does not count.
 
 use synth_chimera::{
-    ParamId, Patch, Program,
+    Multi, ParamId, Patch,
     midi::{ALL_SOUND_OFF, FIRST_KNOB, KNOBS, LEGATO_PEDAL, VOLUME},
 };
 use synth_core::midi::clock::MidiClockMode;
@@ -52,19 +52,24 @@ pub(crate) fn is_own_sysex(message: &[u8]) -> bool {
 pub struct Control {
     pub(crate) engine: EngineControl,
     pub(crate) output: Output,
+    /// The layer that is edited. The hardware has the sound of the first only.
+    pub(crate) edit: usize,
 }
 
 impl Control {
-    /// The hardware gets the sound: it has no sequencer.
-    pub fn play_program(&self, program: &Program) {
-        self.engine.play_program(program);
-        self.send_patch(program);
+    /// The hardware gets the first sound: it has no layers and no sequencer.
+    pub fn play_multi(&self, multi: &Multi) {
+        self.engine.play_multi(multi);
+        self.engine.set_edit_layer(self.edit);
+        self.send_patch(&multi.layer(0).program);
     }
 
-    /// Changes the sound alone, and a pattern plays on.
-    pub fn play_patch(&self, patch: &Patch) {
-        self.engine.play_patch(patch);
-        self.send_patch(patch);
+    /// Changes the sound of a layer alone, and a pattern plays on.
+    pub fn play_patch(&self, layer: usize, patch: &Patch) {
+        self.engine.play_patch(layer, patch);
+        if layer == 0 {
+            self.send_patch(patch);
+        }
     }
 
     /// Tells the hardware alone.
@@ -72,9 +77,22 @@ impl Control {
         send_patch(&mut self.output.lock(), patch);
     }
 
+    /// Makes `layer` the edited one.
+    pub fn select(&mut self, layer: usize) {
+        self.edit = layer;
+        self.engine.set_edit_layer(layer);
+    }
+
+    /// Sets a parameter of the edited layer.
     pub fn set_param(&self, id: ParamId, value: f32) {
-        self.engine.set_param(id, value);
-        send_param(&mut self.output.lock(), id, value);
+        self.set_layer_param(self.edit, id, value);
+    }
+
+    pub fn set_layer_param(&self, layer: usize, id: ParamId, value: f32) {
+        self.engine.set_param(layer, id, value);
+        if layer == 0 || id == ParamId::Bpm {
+            send_param(&mut self.output.lock(), id, value);
+        }
     }
 
     pub fn set_master_volume(&self, volume: f32) {
@@ -174,7 +192,7 @@ mod tests {
             patch.set_param(id, step as f32 / 10.0);
         }
         patch.play.legato = true;
-        control.play_patch(&patch);
+        control.play_patch(0, &patch);
         let mut heard = Patch::default();
         let sent = sent(&ports);
         assert_eq!(sent.len(), 11);
@@ -209,7 +227,7 @@ mod tests {
         let control = control();
         let mut patch = Patch::default();
         patch.exciter.colour = 1.0;
-        control.play_patch(&patch);
+        control.play_patch(0, &patch);
         control.follow(&patch, 0.0);
         control.output.lock().set_channel(2);
         assert_eq!(sent(&ports), [[0; 3]; 0]);
@@ -245,6 +263,7 @@ mod tests {
         Control {
             engine: EngineBridge::new().control,
             output: output(),
+            edit: 0,
         }
     }
 

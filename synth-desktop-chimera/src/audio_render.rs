@@ -5,7 +5,7 @@
 
 use std::sync::atomic::Ordering;
 
-use synth_chimera::{GlobalParam, SynthEngine, delay_memory_len};
+use synth_chimera::{GlobalParam, MAX_TIMBRES, SynthEngine, delay_memory_len};
 use synth_core::{
     ControlMessage,
     midi::clock::{MidiClockFollower, MidiClockStatus},
@@ -19,7 +19,7 @@ use synth_desktop_core::{
 };
 use synth_parallel::ParallelEngine;
 
-use crate::engine::{EngineAudio, EngineCommand, Feedback};
+use crate::engine::{EngineAudio, EngineCommand, Feedback, Playback, apply_command};
 
 type Engine = SynthEngine<Box<[f32]>, Box<PatternBank>>;
 
@@ -39,7 +39,7 @@ pub struct Renderer {
     clock: MidiClockFollower,
     /// The last that the UI was told.
     reported_clock: Option<MidiClockStatus>,
-    reported_playback: SequencerPlaybackStatus,
+    reported_playback: Playback,
 }
 
 impl Renderer {
@@ -67,7 +67,7 @@ impl Renderer {
             followed_frames: 0,
             clock: MidiClockFollower::new(sample_rate),
             reported_clock: None,
-            reported_playback: SequencerPlaybackStatus::default(),
+            reported_playback: Playback::default(),
         })
     }
 
@@ -97,20 +97,13 @@ impl Render for Renderer {
             self.followed_frames = frames;
         }
         while let Ok(command) = self.engine_audio.commands.pop() {
-            match command {
-                EngineCommand::Control(message) => {
-                    self.follow_clock(&message);
-                    self.engine.handle_control(message);
-                }
-                EngineCommand::Patch(patch) => self.engine.apply_patch(&patch),
-                EngineCommand::Program(patch, patterns) => {
-                    self.engine.apply_patch(&patch);
-                    self.engine.set_patterns(Some(patterns));
-                    // Several programs may come in one callback.
-                    while let Some(used) = self.engine.take_used_patterns() {
-                        self.engine_audio.return_patterns(used);
-                    }
-                }
+            if let EngineCommand::Control(message) = &command {
+                self.follow_clock(message);
+            }
+            apply_command(&mut self.engine, command);
+            // Several programs may come in one callback.
+            while let Some(used) = self.engine.take_used_patterns() {
+                self.engine_audio.return_patterns(used);
             }
         }
     }
@@ -125,20 +118,22 @@ impl Render for Renderer {
             .active_voices
             .store(self.engine.active_voice_count(), Ordering::Relaxed);
         let feedback = &mut self.engine_audio.feedback;
-        while !feedback.is_full()
-            && let Some(key) = self.engine.pop_recorded_key()
-        {
-            let _ = feedback.push(Feedback::RecordedKey(key));
+        for layer in 0..MAX_TIMBRES {
+            while !feedback.is_full()
+                && let Some(key) = self.engine.pop_timbre_recorded_key(layer)
+            {
+                let _ = feedback.push(Feedback::RecordedKey(layer, key));
+            }
         }
         let clock = self.clock.status(self.engine.tempo_bpm());
         if self.reported_clock != Some(clock) && feedback.push(Feedback::Clock(clock)).is_ok() {
             self.reported_clock = Some(clock);
         }
-        let playback = SequencerPlaybackStatus {
-            running: self.engine.sequencer_running(),
-            pattern: self.engine.pattern_position(),
-            recording: self.engine.pattern_recording(),
-        };
+        let playback: Playback = std::array::from_fn(|layer| SequencerPlaybackStatus {
+            running: self.engine.timbre_sequencer_running(layer),
+            pattern: self.engine.timbre_pattern_position(layer),
+            recording: self.engine.timbre_pattern_recording(layer),
+        });
         if self.reported_playback != playback && feedback.push(Feedback::Playback(playback)).is_ok()
         {
             self.reported_playback = playback;
@@ -150,7 +145,7 @@ impl Render for Renderer {
 mod tests {
     use rtrb::RingBuffer;
 
-    use synth_chimera::{ParamId, Patch, Program};
+    use synth_chimera::{Multi, ParamId, Patch, Program};
     use synth_core::{
         midi::clock::{MidiClockMode, MidiClockStatus, MidiRealtimeEvent},
         sequencer::KeyEvent,
@@ -197,19 +192,31 @@ mod tests {
                 let value = spec.min + position * (spec.max - spec.min);
                 patch.set_param(id, value);
                 if round % 2 == 0 {
-                    bridge.control.set_param(id, value);
+                    bridge.control.set_param(0, id, value);
                 }
             }
             if round % 2 == 1 {
-                bridge.control.play_patch(&patch);
+                bridge.control.play_patch(0, &patch);
             }
             if round % 3 == 1 {
                 let mut program = with_note(48, usize::from(round % 4));
                 program.patch = patch;
-                bridge.control.play_program(&program);
-                bridge.control.play_program(&program);
-                bridge.control.record_pattern(round % 2 == 0);
-                bridge.control.run_sequencer(round % 5 != 0);
+                bridge.control.play_program(0, &program);
+                bridge.control.play_program(0, &program);
+                bridge.control.record_pattern(0, round % 2 == 0);
+                bridge.control.run_sequencer(0, round % 5 != 0);
+            }
+            // Layers come and go under the notes, with what each of them plays.
+            if round % 8 == 3 {
+                let mut multi = Multi::from(patch);
+                multi.set_count([4, 2, 1][usize::from(round % 3)]);
+                for layer in 0..multi.count() {
+                    multi.layer_mut(layer).program = with_note(48, layer);
+                }
+                bridge.control.play_multi(&multi);
+                for layer in 0..multi.count() {
+                    bridge.control.run_sequencer(layer, true);
+                }
             }
             bridge.control.note_on(36 + round, 0.9);
             bridge.control.note_off(35 + round);
@@ -250,7 +257,7 @@ mod tests {
     #[test]
     fn the_clock_and_the_tempo_are_reported() {
         let (mut renderer, bridge, _host) = renderer();
-        bridge.control.set_param(ParamId::Bpm, 97.0);
+        bridge.control.set_param(0, ParamId::Bpm, 97.0);
         play(&mut renderer);
         let status = last_clock(&bridge).unwrap();
         assert_eq!((status.effective_bpm, status.live), (97.0, false));
@@ -278,10 +285,10 @@ mod tests {
     #[test]
     fn what_the_sequencer_does_and_the_keys_it_records_are_reported() {
         let (mut renderer, bridge, _host) = renderer();
-        bridge.control.play_program(&Program::default());
-        bridge.control.play_program(&with_note(48, 0));
-        bridge.control.record_pattern(true);
-        bridge.control.run_sequencer(true);
+        bridge.control.play_program(0, &Program::default());
+        bridge.control.play_program(0, &with_note(48, 0));
+        bridge.control.record_pattern(0, true);
+        bridge.control.run_sequencer(0, true);
         play(&mut renderer);
         bridge.control.note_on(50, 1.0);
         play(&mut renderer);
@@ -291,11 +298,12 @@ mod tests {
             _ => None,
         });
         let playback = playback.unwrap();
+        let playback = playback[0];
         assert!(playback.running && playback.recording && playback.pattern.is_some());
         let is_press = |message: &Feedback| {
             matches!(
                 message,
-                Feedback::RecordedKey(KeyEvent::Press { note: 50, .. })
+                Feedback::RecordedKey(0, KeyEvent::Press { note: 50, .. })
             )
         };
         assert!(feedback.iter().any(is_press));
@@ -305,8 +313,7 @@ mod tests {
         bridge.control.panic();
         play(&mut renderer);
         let stopped = bridge.take_feedback();
-        let is_stop =
-            |message: &Feedback| matches!(message, Feedback::Playback(status) if !status.running);
+        let is_stop = |message: &Feedback| matches!(message, Feedback::Playback(status) if !status[0].running);
         assert!(stopped.iter().any(is_stop));
     }
 

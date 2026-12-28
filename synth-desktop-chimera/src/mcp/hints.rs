@@ -8,11 +8,11 @@ use synth_desktop_core::mcp::hints::{Hint, phrases};
 use crate::mcp::render::RenderSnapshot;
 
 impl RenderSnapshot {
-    /// Suggestions for this patch, which was the candidate.
+    /// Suggestions for this patch, which was the candidate. With layers they are of
+    /// the first.
     pub fn hints(&self, difference: &Difference) -> Vec<String> {
-        phrases(suggestions(difference, &self.program), |key| {
-            value_of(&self.program, key)
-        })
+        let patch = &self.program.layer(0).program.patch;
+        phrases(suggestions(difference, patch), |key| value_of(patch, key))
     }
 }
 

@@ -1,7 +1,7 @@
-//! What a Chimera patch is to the desktop host: a [`Program`], kept as a
+//! What a Chimera patch is to the desktop host: a [`Multi`], kept as a
 //! [`PatchFile`].
 
-use synth_chimera::{PATCH_SCHEMA_VERSION, PatchFile, Program};
+use synth_chimera::{Multi, PatchFile, TIMBRES_SCHEMA_VERSION};
 use synth_desktop_core::patches::{PatchFormat, history, store};
 
 /// The history of the live patch.
@@ -14,26 +14,26 @@ pub type PatchStore = store::PatchStore<ChimeraPatches>;
 pub enum ChimeraPatches {}
 
 impl PatchFormat for ChimeraPatches {
-    type Patch = Program;
+    type Patch = Multi;
     type File = PatchFile;
 
     const EXTENSION: &'static str = "chimera";
-    const SCHEMA_VERSION: u8 = PATCH_SCHEMA_VERSION;
+    const SCHEMA_VERSION: u8 = TIMBRES_SCHEMA_VERSION;
 
-    fn to_file(patch: &Program) -> PatchFile {
+    fn to_file(patch: &Multi) -> PatchFile {
         PatchFile::from(patch)
     }
 
-    fn from_file(file: PatchFile) -> Option<Program> {
-        file.into_program()
+    fn from_file(file: PatchFile) -> Option<Multi> {
+        file.into_multi()
     }
 
-    fn same(a: &Program, b: &Program) -> bool {
+    fn same(a: &Multi, b: &Multi) -> bool {
         a == b
     }
 
     /// A patch has no name but that of its file.
-    fn title(_patch: &Program) -> &str {
+    fn title(_patch: &Multi) -> &str {
         ""
     }
 
@@ -44,7 +44,7 @@ impl PatchFormat for ChimeraPatches {
 
 #[cfg(test)]
 mod tests {
-    use synth_chimera::{ExciterEngine, ParamId, Program};
+    use synth_chimera::{ExciterEngine, Multi, ParamId, Program};
     use synth_desktop_core::patches::{PatchFormat, history::Source};
 
     use crate::patch_format::{ChimeraPatches, History};
@@ -52,16 +52,26 @@ mod tests {
     #[test]
     fn a_change_is_labelled_with_its_value() {
         let mut history = History::default();
-        let mut patch = Program::default();
+        let mut patch = Multi::default();
         history.observe(&patch, "", Source::User);
-        let before = patch.resonator.damping;
-        patch.set_param(ParamId::ResonatorDamping, 0.75);
+        let before = patch.layer(0).program.resonator.damping;
+        patch.set_param(0, ParamId::ResonatorDamping, 0.75);
         history.observe(&patch, "", Source::User);
         assert_eq!(
             history.entries()[1].label,
             format!("resonator.damping: {before} -> 0.75")
         );
-        assert_eq!(history.undo().unwrap().patch.resonator.damping, before);
+        assert_eq!(
+            history
+                .undo()
+                .unwrap()
+                .patch
+                .layer(0)
+                .program
+                .resonator
+                .damping,
+            before
+        );
     }
 
     #[test]
@@ -71,7 +81,7 @@ mod tests {
             let loaded = ChimeraPatches::parse(&text).unwrap();
             let mut expected = Program::default();
             expected.resonator.engine = synth_chimera::ResonatorEngine::Modal;
-            assert_eq!(loaded, expected);
+            assert_eq!(loaded, Multi::from(expected));
         }
     }
 
@@ -94,8 +104,9 @@ mod tests {
             patch
         });
         for patch in engines.into_iter().chain([moved]) {
-            let text = serde_json::to_string(&ChimeraPatches::to_file(&patch)).unwrap();
-            assert_eq!(ChimeraPatches::parse(&text), Ok(patch));
+            let text =
+                serde_json::to_string(&ChimeraPatches::to_file(&patch.clone().into())).unwrap();
+            assert_eq!(ChimeraPatches::parse(&text), Ok(patch.into()));
         }
     }
 }

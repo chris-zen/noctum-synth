@@ -249,6 +249,36 @@ pub struct LayerSetupInput {
     pub edit_layer: Option<String>,
     pub filter_model: Option<String>,
     pub master_volume: Option<f32>,
+    /// How many layers to have, where that is a choice.
+    pub layers: Option<u8>,
+    pub zones: Vec<ZoneInput>,
+}
+
+/// Where one layer is played; what is left out stays as it is.
+#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
+pub struct ZoneInput {
+    /// The layer, as `layer` names it in the other tools.
+    pub layer: String,
+    /// Lowest and highest key that plays it, as names or MIDI numbers.
+    #[serde(default)]
+    pub low: Option<NoteInput>,
+    #[serde(default)]
+    pub high: Option<NoteInput>,
+    /// MIDI channel 1-16 that plays it, or 0 for every channel.
+    #[serde(default)]
+    pub channel: Option<u8>,
+    /// Level in the mix, 0-1.
+    #[serde(default)]
+    pub level: Option<f32>,
+    /// -1 (left) to 1 (right).
+    #[serde(default)]
+    pub pan: Option<f32>,
+    /// Semitones added to the keys, -48 to 48.
+    #[serde(default)]
+    pub transpose: Option<i8>,
+    /// A saved patch whose sound and patterns the layer takes.
+    #[serde(default)]
+    pub patch: Option<String>,
 }
 
 /// What of an arpeggiator to change.

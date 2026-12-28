@@ -42,6 +42,24 @@ are read with their units (`250 ms`, `2 s`, `5 Hz`, `3 kHz`). FM Fine and Comb T
 are in semitones (`st`) and Wavetable Detune in cents; for the first two, `ct` after a
 number means cents.
 
+## Layers
+
+The **Layers** bar above the page sets 1, 2 or 4 layers. Each layer is a whole sound with
+its patterns, arpeggiator, delay and reverb, and the 16 voices are shared equally: 16, 8 or
+4 each. With more than one, a row for each gives the keys that play it, its MIDI channel
+(or all), level, pan and transpose. Layers with the same keys stack, different key ranges
+split the keyboard, and different channels make each a part of its own.
+
+Click **Layer N** to edit it: the Sound and Sequencer pages, and the controllers on the
+MIDI inputs, then act on that layer. **Sound…** gives it the sound and patterns of a saved
+patch (its first layer). A new layer starts from the init patch, and going down to fewer
+drops the last ones; undo brings them back. Tempo, the pedal and the wheels are shared, and
+Play runs the patterns of all layers. Changing the number stops what sounds.
+
+A saved patch holds all layers and their zones. Versions of the app from before this do not
+open a patch with several layers or a changed zone. A Chimera on the MIDI output is sent
+the first layer only.
+
 ## Sequencer
 
 A patch has patterns, written and recorded with the same
@@ -49,7 +67,8 @@ A patch has patterns, written and recorded with the same
 Sequencer view and the bar at the top of Sound play the same ones, and Space plays and stops.
 What is Chimera's own:
 
-- There is one layer, and it is mono: of the notes that start together, one sounds.
+- Each [layer](#layers) has patterns of its own. In Mono, of the notes that start together,
+  one sounds; in Poly they sound as a chord.
 - A row of values moves one of the ten knobs of the table below, the rate of the LFO, the
   amount of a route, or the mix of the delay or the reverb. It
   adds to where the knob stands, and the knob on the page does not move.

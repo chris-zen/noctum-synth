@@ -33,6 +33,24 @@ impl Zone {
         transpose: 0,
     };
 
+    /// The furthest a zone transposes, in semitones either way.
+    pub const MAX_TRANSPOSE: i8 = 48;
+
+    /// The zone with its values in range.
+    pub fn validated(self) -> Self {
+        let finite = |value: f32, or: f32| if value.is_finite() { value } else { or };
+        Self {
+            low: self.low.min(127),
+            high: self.high.min(127),
+            channel: if self.channel > 16 { 0 } else { self.channel },
+            level: finite(self.level, 1.0).clamp(0.0, 1.0),
+            pan: finite(self.pan, 0.0).clamp(-1.0, 1.0),
+            transpose: self
+                .transpose
+                .clamp(-Self::MAX_TRANSPOSE, Self::MAX_TRANSPOSE),
+        }
+    }
+
     /// The note that the timbre plays for `note` from `channel`, or `None` if the key
     /// or the channel is not its. A key of no channel, as of a host's own keyboard, is
     /// every timbre's.

@@ -74,7 +74,7 @@ mod tests {
     use serde_json::json;
     use tempfile::TempDir;
 
-    use synth_chimera::{FACTORY_PATCHES, ParamId, PatchFile, Program};
+    use synth_chimera::{FACTORY_PATCHES, Multi, ParamId, PatchFile, Program};
     use synth_desktop_core::{
         config::Entries,
         library::{LibraryError, LibraryPath},
@@ -95,7 +95,7 @@ mod tests {
             serde_json::to_string_pretty(&PatchFile::from(&patch)).unwrap()
         );
         assert!(!store.is_modified(&patch));
-        assert!(store.is_modified(&Program::default()));
+        assert!(store.is_modified(&Multi::default()));
 
         let store = open_new(&dir);
         let found = store.resolve("deep").unwrap();
@@ -113,11 +113,11 @@ mod tests {
             let found = path(&format!("Factory/{}", factory.path));
             assert_eq!(
                 store.load_patch(found.as_str()),
-                Ok(factory.program()),
+                Ok(factory.program().into()),
                 "{found}"
             );
             assert!(matches!(
-                store.save(&found, &Program::default()),
+                store.save(&found, &Multi::default()),
                 Err(LibraryError::ReadOnly(_))
             ));
         }
@@ -202,10 +202,10 @@ mod tests {
         }
     }
 
-    fn damped(damping: f32) -> Program {
+    fn damped(damping: f32) -> Multi {
         let mut patch = Program::default();
         patch.set_param(ParamId::ResonatorDamping, damping);
-        patch
+        patch.into()
     }
 
     fn path(text: &str) -> LibraryPath {

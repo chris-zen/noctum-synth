@@ -7,6 +7,13 @@ voices on each note, detuned by unison_detune (0.2 is 10 cents); in Poly a stack
 leaves 8 notes, of 4 leaves 4. voice_spread places the voices between left and right.
 Poly plays 6 dB softer a voice than Mono, to leave room for chords.
 
+There are 1, 2 or 4 layers, each a whole sound with patterns and effects of its own, that
+share the 16 voices equally. set_layer_setup sets layers, and in zones the keys (low,
+high), MIDI channel (0 is all), level, pan and transpose of each, and with patch gives one a
+saved sound. Same keys stack the layers, different ranges split the keyboard. The layer
+argument of the other tools is "1" to "4". bpm is one for all, and save_patch saves them
+all. With several, play_note reaches every layer whose keys have the note.
+
 The arpeggiator, a synced LFO and a synced delay share one clock: the tempo is bpm, and
 clock_divide is the length of a step. With arp_enabled the held keys play one after
 another, a step each; arp_hold keeps them playing after release. With lfo_clock_sync on,

@@ -115,8 +115,10 @@ with the other engine, calls wait.
 The tables below describe the tools for the Prophet Rev2, and so do the names and depths in the
 descriptions that clients get. On [Chimera](chimera.md):
 
-- There are no layers: a `layer`, a layer mode, a split point or a filter model is refused.
-  `set_layer_setup` sets the `master_volume` only.
+- There are [1, 2 or 4 layers](chimera.md#layers), named `"1"` to `"4"` in `layer`.
+  `set_layer_setup` takes `layers`, `zones` (keys, channel, level, pan, transpose and a saved
+  `patch` for a layer), `edit_layer` and `master_volume`; a layer mode, a split point or a
+  filter model is refused.
 - `set_sequence` writes one note a step. `set_gated_sequence` takes no `mode`, up to 64
   steps, and as `destination` the key of a parameter that a pattern can move, which
   `describe_synth` lists; its tracks play together with the notes, with no key held.
@@ -148,7 +150,7 @@ Optional arguments are marked with `?`.
 | `describe_synth` | `groups?` | Parameter catalogue (key, group, range and unit or choices, default, meaning), the `semantics` rules (see below), modulation sources and destinations, dedicated slots, layer modes and filter models. With `groups`, only those parameter groups. |
 | `get_patch` | `layer?`, `groups?` | The live program: name, modified flag, layer mode, split point, parameters and active modulation routes. With `groups`, only those parameters and no modulation. |
 | `set_params` | `params`, `layer?` | Sets parameters by key; values may be numbers, booleans or choice labels. Out-of-range numbers are clamped, and the reply lists stored values and which were clamped. An unknown key or label changes nothing. |
-| `set_layer_setup` | `mode?`, `split_point?`, `edit_layer?`, `filter_model?`, `master_volume?` | Layer mode (`normal`, `stack`, `split`), split point, edited layer, filter model and the app's output volume. |
+| `set_layer_setup` | `mode?`, `split_point?`, `edit_layer?`, `filter_model?`, `master_volume?`, and for Chimera `layers?`, `zones?` | Layer mode (`normal`, `stack`, `split`), split point, edited layer, filter model and the app's output volume. |
 | `init_patch` | `layer?` | Resets the program or one layer to the init sound, keeping the name. |
 | `get_modulation` | `layer?` | Active modulation routes. |
 | `set_modulation` | `slot`, `destination`, `amount`, `source?`, `layer?` | Sets mod-matrix slot 1–8, or a dedicated slot (`mod_wheel`, `pressure`, `breath`, `velocity`, `footswitch`), which needs no `source`. `amount` is -1 to 1. |

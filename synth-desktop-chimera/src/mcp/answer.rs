@@ -9,7 +9,8 @@
 use serde_json::{Map, Value, json};
 
 use synth_chimera::{
-    MOD_SLOTS, ModDestination, ModSlot, ModSource, PARAMS, ParamId, Patch, Program,
+    MAX_TIMBRES, MOD_SLOTS, ModDestination, ModSlot, ModSource, Multi, PARAMS, ParamId, Patch,
+    Program, Zone,
 };
 use synth_core::param::ParamSpec;
 use synth_desktop_core::mcp::{
@@ -19,7 +20,7 @@ use synth_desktop_core::mcp::{
     notes::note_name,
     op::{
         ArpeggiatorInput, BufferFrom, LayerSetupInput, McpOp, McpReply, PatchSource,
-        TransportCommand,
+        TransportCommand, ZoneInput,
     },
     params::{display_value, normalize, parse_groups, parse_params},
     round_sig,
@@ -31,8 +32,8 @@ use crate::{
     patch_format::ChimeraPatches,
 };
 
-const NO_LAYERS: &str = "Chimera has no layers: one patch is the whole sound. Leave out layer, \
-    mode, split_point and edit_layer.";
+const NO_MODES: &str = "Chimera has no layer modes: set layers to 1, 2 or 4 and give each \
+    in zones its keys and channel. Leave out mode and split_point.";
 const NO_FILTER_MODELS: &str = "Chimera has no filter models. Its filter is a resonator: with \
     set_params, set resonator_engine to Filter, and see filter_mode and filter_drive.";
 const NOT_IN_A_BUFFER: &str = "That tool works on the live synth only";
@@ -41,36 +42,51 @@ pub type Reply = McpReply<RenderSnapshot>;
 
 /// What of the app an operation may read or change.
 pub struct McpContext<'a> {
-    pub program: &'a mut Program,
+    pub program: &'a mut Multi,
     pub library: LibraryTools<'a, ChimeraPatches>,
     /// The engine and the hardware.
-    pub control: &'a Control,
+    pub control: &'a mut Control,
     /// The app's volume.
     pub master_volume: &'a mut f32,
     pub muted: bool,
     /// 0 while the audio device has not reported one.
     pub sample_rate: u32,
     /// Working copies that the live synth does not hear.
-    pub buffers: &'a mut Buffers<Program>,
+    pub buffers: &'a mut Buffers<Multi>,
 }
 
 pub fn answer(ctx: &mut McpContext<'_>, op: McpOp) -> Result<Reply, String> {
-    if op.layer().is_some() {
-        return Err(NO_LAYERS.to_owned());
-    }
+    // A buffer has layers of its own, so its layer is read there.
+    let named = match &op {
+        McpOp::InBuffer { .. } => None,
+        op => op
+            .layer()
+            .map(|name| parse_layer(name, ctx.program.count()))
+            .transpose()?,
+    };
+    let edited = named.unwrap_or(ctx.control.edit);
     let json = match op {
         McpOp::Transport { command, .. } => {
             let running = command == TransportCommand::Start;
-            ctx.control.engine.run_sequencer(running);
+            for layer in 0..ctx.program.count() {
+                if named.is_none_or(|named| named == layer) {
+                    ctx.control.engine.run_sequencer(layer, running);
+                }
+            }
             json!({ "running": running })
         }
         McpOp::GetPatch { groups, .. } => {
             let mut summary = summary(ctx);
-            describe_patch(&mut summary, ctx.program, groups.as_deref())?;
+            let layer = ctx.program.layer(edited);
+            describe_patch(&mut summary, &layer.program, groups.as_deref())?;
             summary
         }
         McpOp::InitPatch { .. } => {
-            play(ctx, Program::default());
+            let multi = match named {
+                Some(layer) => initialised(ctx.program.clone(), layer),
+                None => Multi::default(),
+            };
+            play(ctx, multi);
             summary(ctx)
         }
         McpOp::GetModulation { .. }
@@ -82,9 +98,9 @@ pub fn answer(ctx: &mut McpContext<'_>, op: McpOp) -> Result<Reply, String> {
         | McpOp::SetSequence { .. }
         | McpOp::SetGatedSequence { .. }
         | McpOp::ClearSequence { .. } => {
-            let mut program = ctx.program.clone();
-            let reply = edit(&mut program, op)?;
-            play_changes(ctx, program);
+            let mut multi = ctx.program.clone();
+            let reply = edit_layer(&mut multi, edited, op)?;
+            play_changes(ctx, multi);
             reply
         }
         McpOp::SetLayerSetup(setup) => set_layer_setup(ctx, &setup)?,
@@ -96,8 +112,8 @@ pub fn answer(ctx: &mut McpContext<'_>, op: McpOp) -> Result<Reply, String> {
             .library
             .list(filter.as_deref(), folder.as_deref(), recursive)?,
         McpOp::LoadPatch { name } => {
-            let (path, program) = ctx.library.read(&name)?;
-            play(ctx, program);
+            let (path, multi) = ctx.library.read(&name)?;
+            play(ctx, multi);
             ctx.library.store.set_loaded_patch(&path, ctx.program);
             summary(ctx)
         }
@@ -107,13 +123,13 @@ pub fn answer(ctx: &mut McpContext<'_>, op: McpOp) -> Result<Reply, String> {
             tone_only,
         } => {
             let path = ctx.library.save_target(&name, false)?;
-            let program = match (from_current, tone_only) {
-                (false, _) => Program::default(),
+            let multi = match (from_current, tone_only) {
+                (false, _) => Multi::default(),
                 (true, true) => tone_of(ctx.program.clone()),
                 (true, false) => ctx.program.clone(),
             };
-            if program != *ctx.program {
-                play(ctx, program);
+            if multi != *ctx.program {
+                play(ctx, multi);
             }
             ctx.library.save(&path, ctx.program)?;
             summary(ctx)
@@ -148,9 +164,9 @@ pub fn answer(ctx: &mut McpContext<'_>, op: McpOp) -> Result<Reply, String> {
         McpOp::NewBuffer { from, tone_only } => new_buffer(ctx, from, tone_only)?,
         McpOp::ApplyBuffer { buffer, .. } => {
             let taken = ctx.buffers.take(&buffer)?;
-            let program = taken.sound.clone();
+            let multi = taken.sound.clone();
             ctx.buffers.put(&buffer, taken);
-            let mut summary = apply_program(ctx, program);
+            let mut summary = apply_program(ctx, multi);
             summary["applied_buffer"] = json!(buffer);
             summary
         }
@@ -166,51 +182,115 @@ pub fn answer(ctx: &mut McpContext<'_>, op: McpOp) -> Result<Reply, String> {
     Ok(McpReply::Json(json))
 }
 
-/// Makes `program` the live one, unsaved, under whatever name was loaded before.
-pub fn apply_program(ctx: &mut McpContext<'_>, program: Program) -> Value {
-    play(ctx, program);
+/// The place of the layer that `name` means, "1" or "A" for the first.
+fn parse_layer(name: &str, count: usize) -> Result<usize, String> {
+    let name = normalize(name);
+    let name = name.strip_prefix("layer").unwrap_or(&name);
+    let place = match name {
+        "a" => Some(0),
+        "b" => Some(1),
+        "c" => Some(2),
+        "d" => Some(3),
+        number => number
+            .parse::<usize>()
+            .ok()
+            .and_then(|number| number.checked_sub(1)),
+    };
+    place.filter(|&place| place < count).ok_or_else(|| {
+        let layers = match count {
+            1 => "one layer, \"1\"".to_owned(),
+            count => format!("layers \"1\" to \"{count}\""),
+        };
+        format!("The sound has {layers}; set_layer_setup with layers gives it up to {MAX_TIMBRES}")
+    })
+}
+
+/// `multi` with the init patch in `layer`, which keeps its zone and the shared tempo.
+fn initialised(mut multi: Multi, layer: usize) -> Multi {
+    multi.layer_mut(layer).program = Program::default();
+    multi.share_tempo(usize::from(layer == 0 && multi.count() > 1));
+    multi
+}
+
+/// Does `op` to the sound of one layer.
+fn edit_layer(multi: &mut Multi, layer: usize, op: McpOp) -> Result<Value, String> {
+    let bpm = multi.layer(layer).program.clock.bpm;
+    let reply = edit(&mut multi.layer_mut(layer).program, op)?;
+    if multi.layer(layer).program.clock.bpm != bpm {
+        multi.share_tempo(layer);
+    }
+    Ok(reply)
+}
+
+/// Makes `multi` the live one, unsaved, under whatever name was loaded before.
+pub fn apply_program(ctx: &mut McpContext<'_>, multi: Multi) -> Value {
+    play(ctx, multi);
     summary(ctx)
 }
 
-fn play(ctx: &mut McpContext<'_>, program: Program) {
-    ctx.control.play_program(&program);
-    *ctx.program = program;
+fn play(ctx: &mut McpContext<'_>, multi: Multi) {
+    ctx.control.select(ctx.control.edit.min(multi.count() - 1));
+    ctx.control.play_multi(&multi);
+    *ctx.program = multi;
 }
 
-/// Makes `program`, which came of the live one, the live one. A pattern plays on.
-fn play_changes(ctx: &mut McpContext<'_>, program: Program) {
-    let engine = &ctx.control.engine;
-    if !engine.change_patterns(&ctx.program.patterns, &program.patterns) {
-        return play(ctx, program);
-    }
-    let changed: Vec<ParamId> = ParamId::ALL
-        .into_iter()
-        .filter(|id| program.param(*id) != ctx.program.param(*id))
-        .collect();
-    if changed.len() >= BULK_EDIT_THRESHOLD {
-        ctx.control.play_patch(&program);
-    } else {
-        for id in changed {
-            ctx.control.set_param(id, program.param(id));
+/// Makes `multi`, which came of the live one with as many layers, the live one. A
+/// pattern plays on.
+fn play_changes(ctx: &mut McpContext<'_>, multi: Multi) {
+    let layers = ctx.program.layers().iter().zip(multi.layers());
+    for (index, (old, new)) in layers.enumerate() {
+        let engine = &ctx.control.engine;
+        if old.zone != new.zone {
+            engine.set_zone(index, new.zone);
+        }
+        let (old, new) = (&old.program, &new.program);
+        if !engine.change_patterns(index, &old.patterns, &new.patterns) {
+            engine.play_program(index, new);
+            if index == 0 {
+                ctx.control.send_patch(new);
+            }
+            continue;
+        }
+        let changed: Vec<ParamId> = ParamId::ALL
+            .into_iter()
+            .filter(|id| new.param(*id) != old.param(*id))
+            .collect();
+        if changed.len() >= BULK_EDIT_THRESHOLD {
+            ctx.control.play_patch(index, new);
+        } else {
+            for id in changed {
+                ctx.control.set_layer_param(index, id, new.param(id));
+            }
         }
     }
-    *ctx.program = program;
+    *ctx.program = multi;
 }
 
 /// Does `op` to the sound of a buffer, or saves it.
 fn in_buffer(
     ctx: &mut McpContext<'_>,
-    buffer: &mut Buffer<Program>,
+    buffer: &mut Buffer<Multi>,
     op: McpOp,
 ) -> Result<Value, String> {
+    let count = buffer.sound.count();
+    let named = op
+        .layer()
+        .map(|name| parse_layer(name, count))
+        .transpose()?;
+    let edited = named.unwrap_or(ctx.control.edit.min(count - 1));
     match op {
         McpOp::GetPatch { groups, .. } => {
             let mut reply = json!({ "name": buffer.name });
-            describe_patch(&mut reply, &buffer.sound, groups.as_deref())?;
+            describe_layers(&mut reply, &buffer.sound);
+            let program = &buffer.sound.layer(edited).program;
+            describe_patch(&mut reply, program, groups.as_deref())?;
             Ok(reply)
         }
         McpOp::InitPatch { .. } => {
-            buffer.sound = Program::default();
+            buffer.sound = match named {
+                Some(layer) => initialised(buffer.sound.clone(), layer),
+                None => Multi::default(),
+            };
             Ok(json!({ "name": buffer.name }))
         }
         McpOp::GetModulation { .. }
@@ -221,10 +301,19 @@ fn in_buffer(
         | McpOp::GetSequence { .. }
         | McpOp::SetSequence { .. }
         | McpOp::SetGatedSequence { .. }
-        | McpOp::ClearSequence { .. } => edit_copy(&mut buffer.sound, op),
+        | McpOp::ClearSequence { .. } => edit_copy(&mut buffer.sound, edited, op),
         McpOp::SetLayerSetup(setup) => {
-            check_layer_setup(&setup)?;
-            Err("master_volume is the app's and not in a buffer; leave out buffer to set it".into())
+            if setup.master_volume.is_some() || setup.edit_layer.is_some() {
+                return Err(
+                    "master_volume and edit_layer are the app's and not in a buffer; leave out \
+                     buffer to set them"
+                        .into(),
+                );
+            }
+            buffer.sound = set_up(&mut ctx.library, &buffer.sound, &setup)?;
+            let mut reply = json!({ "name": buffer.name });
+            describe_layers(&mut reply, &buffer.sound);
+            Ok(reply)
         }
         McpOp::SavePatch { name, overwrite } => {
             let name = name
@@ -242,10 +331,10 @@ fn in_buffer(
 }
 
 /// As [`edit`], but if something in `op` is wrong, nothing changes.
-fn edit_copy(program: &mut Program, op: McpOp) -> Result<Value, String> {
-    let mut edited = program.clone();
-    let reply = edit(&mut edited, op)?;
-    *program = edited;
+fn edit_copy(multi: &mut Multi, layer: usize, op: McpOp) -> Result<Value, String> {
+    let mut edited = multi.clone();
+    let reply = edit_layer(&mut edited, layer, op)?;
+    *multi = edited;
     Ok(reply)
 }
 
@@ -364,7 +453,20 @@ fn arpeggiator_params(input: ArpeggiatorInput) -> Map<String, Value> {
 }
 
 fn set_layer_setup(ctx: &mut McpContext<'_>, setup: &LayerSetupInput) -> Result<Value, String> {
-    check_layer_setup(setup)?;
+    let multi = set_up(&mut ctx.library, ctx.program, setup)?;
+    let edit = setup
+        .edit_layer
+        .as_deref()
+        .map(|name| parse_layer(name, multi.count()))
+        .transpose()?;
+    if multi.count() != ctx.program.count() {
+        play(ctx, multi);
+    } else {
+        play_changes(ctx, multi);
+    }
+    if let Some(layer) = edit {
+        ctx.control.select(layer);
+    }
     if let Some(volume) = setup.master_volume {
         *ctx.master_volume = volume.clamp(0.0, 1.0);
         if !ctx.muted {
@@ -374,15 +476,78 @@ fn set_layer_setup(ctx: &mut McpContext<'_>, setup: &LayerSetupInput) -> Result<
     Ok(summary(ctx))
 }
 
-/// Of the setup Chimera has only the volume.
-fn check_layer_setup(setup: &LayerSetupInput) -> Result<(), String> {
+/// `multi` with the layers and zones of `setup`, if all of it is right.
+fn set_up(
+    library: &mut LibraryTools<'_, ChimeraPatches>,
+    multi: &Multi,
+    setup: &LayerSetupInput,
+) -> Result<Multi, String> {
     if setup.filter_model.is_some() {
         return Err(NO_FILTER_MODELS.to_owned());
     }
-    if setup.mode.is_some() || setup.split_point.is_some() || setup.edit_layer.is_some() {
-        return Err(format!("{NO_LAYERS} master_volume can be set."));
+    if setup.mode.is_some() || setup.split_point.is_some() {
+        return Err(NO_MODES.to_owned());
     }
-    Ok(())
+    let mut multi = multi.clone();
+    match setup.layers {
+        None => {}
+        Some(count @ (1 | 2 | 4)) => multi.set_count(count.into()),
+        Some(count) => return Err(format!("layers is 1, 2 or 4, got {count}")),
+    }
+    for input in &setup.zones {
+        let layer = parse_layer(&input.layer, multi.count())?;
+        let zone = zone_of(multi.layer(layer).zone, input)?;
+        multi.layer_mut(layer).zone = zone;
+        if let Some(name) = &input.patch {
+            let (_, loaded) = library.read(name)?;
+            multi.layer_mut(layer).program = loaded.layer(0).program.clone();
+            multi.share_tempo(usize::from(layer == 0 && multi.count() > 1));
+        }
+    }
+    Ok(multi)
+}
+
+/// `zone` with what `input` gives.
+fn zone_of(mut zone: Zone, input: &ZoneInput) -> Result<Zone, String> {
+    if let Some(low) = &input.low {
+        zone.low = low.midi()?;
+    }
+    if let Some(high) = &input.high {
+        zone.high = high.midi()?;
+    }
+    match input.channel {
+        Some(channel @ 0..=16) => zone.channel = channel,
+        Some(channel) => return Err(format!("channel is 1-16, or 0 for all, got {channel}")),
+        None => {}
+    }
+    zone.level = input.level.unwrap_or(zone.level);
+    zone.pan = input.pan.unwrap_or(zone.pan);
+    zone.transpose = input.transpose.unwrap_or(zone.transpose);
+    Ok(zone.validated())
+}
+
+pub(super) fn zone_json(zone: Zone) -> Value {
+    json!({
+        "low": zone.low,
+        "high": zone.high,
+        "channel": zone.channel,
+        "level": round_sig(zone.level),
+        "pan": round_sig(zone.pan),
+        "transpose": zone.transpose,
+    })
+}
+
+/// Adds how many layers there are and their zones, if there is more than one plain one.
+fn describe_layers(reply: &mut Value, multi: &Multi) {
+    if multi.count() == 1 && multi.layer(0).zone == Zone::DEFAULT {
+        return;
+    }
+    let zones = multi.layers().iter().enumerate().map(|(index, layer)| {
+        let mut zone = zone_json(layer.zone);
+        zone["layer"] = json!((index + 1).to_string());
+        zone
+    });
+    reply["layers"] = json!(zones.collect::<Vec<_>>());
 }
 
 fn new_buffer(
@@ -392,7 +557,7 @@ fn new_buffer(
 ) -> Result<Value, String> {
     let (mut program, name) = match from {
         BufferFrom::Current => (ctx.program.clone(), current_name(ctx)),
-        BufferFrom::Init => (Program::default(), "init".to_owned()),
+        BufferFrom::Init => (Multi::default(), "init".to_owned()),
         BufferFrom::Named(name) => {
             let (path, program) = ctx.library.read(&name)?;
             (program, path)
@@ -410,11 +575,14 @@ fn new_buffer(
     }))
 }
 
-/// The sound without its arpeggio and its patterns.
-fn tone_of(mut program: Program) -> Program {
-    program.arp.enabled = false;
-    program.patterns = Default::default();
-    program
+/// The sounds without their arpeggios and patterns.
+fn tone_of(mut multi: Multi) -> Multi {
+    for layer in 0..multi.count() {
+        let program = &mut multi.layer_mut(layer).program;
+        program.arp.enabled = false;
+        program.patterns = Default::default();
+    }
+    multi
 }
 
 fn snapshot(ctx: &mut McpContext<'_>, source: PatchSource) -> Result<RenderSnapshot, String> {
@@ -441,11 +609,16 @@ fn snapshot(ctx: &mut McpContext<'_>, source: PatchSource) -> Result<RenderSnaps
 
 /// Name and save state of the live patch.
 fn summary(ctx: &McpContext<'_>) -> Value {
-    json!({
+    let mut summary = json!({
         "name": current_name(ctx),
         "modified": ctx.library.store.is_modified(ctx.program),
         "master_volume": round_sig(*ctx.master_volume),
-    })
+    });
+    if ctx.program.count() > 1 {
+        summary["edit_layer"] = json!((ctx.control.edit + 1).to_string());
+    }
+    describe_layers(&mut summary, ctx.program);
+    summary
 }
 
 fn current_name(ctx: &McpContext<'_>) -> String {

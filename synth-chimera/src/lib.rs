@@ -36,6 +36,10 @@
 
 #![no_std]
 
+// Setups of several timbres come from files, so only hosts with files have them.
+#[cfg(feature = "serde")]
+extern crate alloc;
+
 mod effects;
 mod engine;
 mod factory;
@@ -43,6 +47,8 @@ mod global_param;
 mod macros;
 pub mod midi;
 mod models;
+#[cfg(feature = "serde")]
+mod multi;
 mod param;
 mod patch;
 mod pattern_target;
@@ -67,6 +73,8 @@ pub use models::{
     MalletModel, NoiseModel, PositionModel, ResonatorModels, SawModel, TubeModel, WavetableBank,
     WavetableModel,
 };
+#[cfg(feature = "serde")]
+pub use multi::{Layer, MAX_TIMBRES, Multi, timbre_count_of};
 pub use param::{MOD_ENABLED_PARAMS, MOD_SLOT_PARAMS, PARAMS, ParamId};
 pub use patch::{
     ArpPatch, ClockPatch, DelayPatch, DelaySync, ExciterEngine, ExciterPatch, LfoPatch, MOD_SLOTS,
@@ -74,7 +82,7 @@ pub use patch::{
     ResonatorEngine, ResonatorPatch, ReverbPatch, lfo_wave_name,
 };
 #[cfg(feature = "serde")]
-pub use patch::{PATCH_SCHEMA_VERSION, PatchFile};
+pub use patch::{PATCH_SCHEMA_VERSION, PatchFile, TIMBRES_SCHEMA_VERSION};
 pub use pattern_target::{PATTERN_TARGETS, pattern_target, pattern_target_index};
 pub use program::Program;
 pub use record::{

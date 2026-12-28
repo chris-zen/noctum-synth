@@ -1228,9 +1228,23 @@
         "name": "set_gated_sequence"
       },
       {
-        "description": "Layer topology and app-wide settings. mode: normal (only the selected layer sounds), stack (both layers on every key) or split (A below the split point, B from it up). Also the split point, which layer the app edits, the filter model and master_volume. master_volume is the app's output volume: it is not saved with the patch and render_preview ignores it. The per-layer level saved with the patch is the program_volume parameter (set_params).",
+        "description": "Layer topology and app-wide settings. mode: normal (only the selected layer sounds), stack (both layers on every key) or split (A below the split point, B from it up). Also the split point, which layer the app edits, the filter model and master_volume. master_volume is the app's output volume: it is not saved with the patch and render_preview ignores it. The per-layer level saved with the patch is the program_volume parameter (set_params). Chimera has 1, 2 or 4 layers instead of a mode: set layers, and give each in zones its keys (low, high), MIDI channel, level, pan, transpose and, with patch, a saved sound. Its layers are named 1 to 4.",
         "inputSchema": {
           "$defs": {
+            "NoteInput": {
+              "anyOf": [
+                {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "description": "A note as a name or MIDI number."
+            },
             "NoteSchema": {
               "anyOf": [
                 {
@@ -1244,6 +1258,88 @@
                 }
               ],
               "description": "A note: MIDI number 0-127, or a name where C3 is middle C (MIDI 60)."
+            },
+            "ZoneInput": {
+              "description": "Where one layer is played; what is left out stays as it is.",
+              "properties": {
+                "channel": {
+                  "default": null,
+                  "description": "MIDI channel 1-16 that plays it, or 0 for every channel.",
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "high": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/NoteInput"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "layer": {
+                  "description": "The layer, as `layer` names it in the other tools.",
+                  "type": "string"
+                },
+                "level": {
+                  "default": null,
+                  "description": "Level in the mix, 0-1.",
+                  "format": "float",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "low": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/NoteInput"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Lowest and highest key that plays it, as names or MIDI numbers."
+                },
+                "pan": {
+                  "default": null,
+                  "description": "-1 (left) to 1 (right).",
+                  "format": "float",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "patch": {
+                  "default": null,
+                  "description": "A saved patch whose sound and patterns the layer takes.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "transpose": {
+                  "default": null,
+                  "description": "Semitones added to the keys, -48 to 48.",
+                  "format": "int8",
+                  "maximum": 127,
+                  "minimum": -128,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "layer"
+              ],
+              "type": "object"
             }
           },
           "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1269,6 +1365,17 @@
               "description": "Filter model name as listed by describe_synth.",
               "type": [
                 "string",
+                "null"
+              ]
+            },
+            "layers": {
+              "default": null,
+              "description": "Chimera only: how many layers play together, 1, 2 or 4.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": [
+                "integer",
                 "null"
               ]
             },
@@ -1300,6 +1407,13 @@
               ],
               "default": null,
               "description": "Split point note (name or MIDI number); layer A plays below it, B from it up."
+            },
+            "zones": {
+              "description": "Chimera only: where each layer is played.",
+              "items": {
+                "$ref": "#/$defs/ZoneInput"
+              },
+              "type": "array"
             }
           },
           "type": "object"

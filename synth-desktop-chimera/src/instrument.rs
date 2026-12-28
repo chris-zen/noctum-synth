@@ -4,7 +4,7 @@ use std::{collections::BTreeSet, path::Path};
 
 use eframe::egui;
 
-use synth_chimera::Program;
+use synth_chimera::{Multi, Zone};
 use synth_core::midi::clock::{MidiClockMode, MidiClockStatus};
 use synth_desktop_core::{
     computer_keyboard::KeyboardNote,
@@ -14,15 +14,16 @@ use synth_desktop_core::{
     midi::InputChanges,
     patches::{bar::patch_bar, deck, history::Source},
     sequencer::{
-        PatternKey, PatternView, SequencerPlaybackStatus, play_or_stop, sequencer_control_bar,
-        sequencer_tab, take_keys, take_play_key,
+        PatternKey, PatternView, play_or_stop, sequencer_control_bar, sequencer_tab, take_keys,
+        take_play_key,
     },
     settings::MidiState,
+    widgets::layers::{LayerStripResponse, LayerZone, layer_strip, layer_tabs},
 };
 
 use crate::{
     config::{Config, INSTRUMENT},
-    engine::{EngineBridge, Feedback},
+    engine::{EngineBridge, Feedback, Playback},
     mcp::{
         RenderSnapshot,
         answer::{self, McpContext, Reply},
@@ -34,9 +35,6 @@ use crate::{
     patch_store,
     ui::{panel, sequencer::ChimeraSequencer, settings_view},
 };
-
-/// It has one, so all its patterns are of this one.
-const LAYER: usize = 0;
 
 /// Chimera on the UI thread. The app calls its methods in the order of a frame:
 /// [`Self::take_keys`], [`Self::tick`], [`Self::finish_tick`], [`Self::undo`] or
@@ -55,13 +53,13 @@ pub struct Chimera {
     /// The key that plays and stops waits too.
     play_key: bool,
     /// What the sequencer last reported.
-    playback: SequencerPlaybackStatus,
+    playback: Playback,
     /// What the engine last made of the MIDI clock.
     clock: Option<MidiClockStatus>,
     /// Patch files that the MCP tools wrote in this run.
     mcp_created_patches: BTreeSet<String>,
     /// Working copies of the MCP tools.
-    mcp_buffers: Buffers<Program>,
+    mcp_buffers: Buffers<Multi>,
 }
 
 impl Chimera {
@@ -80,11 +78,12 @@ impl Chimera {
             patch_store::open(dir, &config.unused()),
             History::load(dir),
             config.browser.clone(),
-            Program::default(),
+            Multi::default(),
         );
         let control = Control {
             engine: engine.control.clone(),
             output: output::output(),
+            edit: 0,
         };
         let midi_input = MidiInput::new(
             engine.control.clone(),
@@ -98,7 +97,7 @@ impl Chimera {
             pattern_view: PatternView::default(),
             pattern_keys: Vec::new(),
             play_key: false,
-            playback: SequencerPlaybackStatus::default(),
+            playback: Playback::default(),
             clock: None,
             engine,
             control,
@@ -123,7 +122,8 @@ impl Chimera {
     /// too, with nothing held.
     pub fn start(&mut self, host: &HostState) {
         self.audio_started(host);
-        self.control.follow(&self.deck.patch, host.master_volume);
+        self.control
+            .follow(&self.deck.patch.layer(0).program, host.master_volume);
         let output = host.desktop.midi.output(INSTRUMENT);
         self.control.output.lock().set_channel(output.channel);
         self.connect_midi_output(host);
@@ -136,7 +136,7 @@ impl Chimera {
         self.control.output.connect(None);
         self.midi_input.learn(None);
         self.clock = None;
-        self.playback = SequencerPlaybackStatus::default();
+        self.playback = Playback::default();
     }
 
     /// Brings the engine of a new audio session to the live patch, the volume and the
@@ -144,8 +144,9 @@ impl Chimera {
     pub fn audio_started(&mut self, host: &HostState) {
         let engine = &self.engine.control;
         engine.panic();
-        engine.play_program(&self.deck.patch);
-        self.playback = SequencerPlaybackStatus::default();
+        engine.play_multi(&self.deck.patch);
+        engine.set_edit_layer(self.control.edit);
+        self.playback = Playback::default();
         self.control
             .set_midi_clock_mode(host.desktop.midi.clock_mode);
         self.mute_changed(host);
@@ -200,7 +201,7 @@ impl Chimera {
         EngineStatus {
             active_voices: self.engine.active_voices(),
             total_voices: synth_chimera::VOICES,
-            sequencing: self.playback.running || self.playback.recording,
+            sequencing: self.playback.iter().any(|p| p.running || p.recording),
         }
     }
 
@@ -224,7 +225,8 @@ impl Chimera {
             self.pattern_keys = take_keys(input);
         }
         // Elsewhere only if there is something to play.
-        if on_sequencer || self.deck.patch.patterns.has_rows() {
+        let layers = self.deck.patch.layers();
+        if on_sequencer || layers.iter().any(|l| l.program.patterns.has_rows()) {
             self.play_key = take_play_key(input);
         }
     }
@@ -232,6 +234,8 @@ impl Chimera {
     /// Does what the keys of [`Self::take_keys`] are for, so that this frame already
     /// shows it.
     pub fn apply_keys(&mut self, ctx: &egui::Context, host: &HostState) {
+        self.follow_layers();
+        let layer = self.control.edit;
         let view = &mut self.pattern_view;
         let mut sequencer = sequencer(
             &mut self.deck,
@@ -241,12 +245,12 @@ impl Chimera {
             host,
         );
         for key in std::mem::take(&mut self.pattern_keys) {
-            if let Some(text) = view.handle_key(key, &mut sequencer, LAYER) {
+            if let Some(text) = view.handle_key(key, &mut sequencer, layer) {
                 ctx.copy_text(text);
             }
         }
         if std::mem::take(&mut self.play_key) {
-            play_or_stop(&mut sequencer, LAYER);
+            play_or_stop(&mut sequencer, layer);
         }
     }
 
@@ -257,7 +261,10 @@ impl Chimera {
             match message {
                 Feedback::Clock(clock) => self.clock = Some(clock),
                 Feedback::Playback(playback) => self.playback = playback,
-                Feedback::RecordedKey(key) => {
+                Feedback::RecordedKey(layer, key) => {
+                    if layer >= self.deck.patch.count() {
+                        continue;
+                    }
                     let mut sequencer = sequencer(
                         &mut self.deck,
                         &self.control,
@@ -265,7 +272,7 @@ impl Chimera {
                         self.clock,
                         host,
                     );
-                    self.pattern_view.record_key(&mut sequencer, LAYER, key);
+                    self.pattern_view.record_key(&mut sequencer, layer, key);
                 }
                 Feedback::UsedPatterns(patterns) => drop(patterns),
             }
@@ -273,7 +280,9 @@ impl Chimera {
         let mut map_changed = false;
         for update in self.midi_input.take_updates() {
             match update {
-                UiUpdate::Param(id, value) => self.deck.patch.set_param(id, value),
+                UiUpdate::Param(id, value) => {
+                    self.deck.patch.set_param(self.control.edit, id, value);
+                }
                 UiUpdate::MasterVolume(volume) => host.master_volume = volume,
                 UiUpdate::MapChanged => map_changed = true,
             }
@@ -289,6 +298,27 @@ impl Chimera {
             let change = self.pattern_view.take_change();
             self.deck.record_labelled(change.as_deref());
         }
+        self.follow_layers();
+    }
+
+    /// The layer that is edited, from 0.
+    pub fn edit_layer(&self) -> usize {
+        self.control.edit
+    }
+
+    /// Edits another layer, if the sound has it.
+    pub fn select_layer(&mut self, layer: usize) {
+        let layer = layer.min(self.deck.patch.count() - 1);
+        if layer != self.control.edit {
+            self.control.select(layer);
+            // A knob that waits belongs to the layer that was shown.
+            self.midi_input.learn(None);
+        }
+    }
+
+    /// The edited layer may be gone, as after an undo.
+    fn follow_layers(&mut self) {
+        self.select_layer(self.control.edit);
     }
 
     /// Answers a tool of the app's MCP server, between [`Self::tick`] and
@@ -313,6 +343,7 @@ impl Chimera {
         label: Option<&str>,
         run: impl FnOnce(&mut McpContext<'_>) -> T,
     ) -> T {
+        self.follow_layers();
         let mut library_changes = Vec::new();
         let answer = run(&mut McpContext {
             program: &mut self.deck.patch,
@@ -322,7 +353,7 @@ impl Chimera {
                 changes: &mut library_changes,
                 allow_overwrite: host.desktop.mcp.allow_overwrite_patches,
             },
-            control: &self.control,
+            control: &mut self.control,
             muted: host.synth_muted(),
             master_volume: &mut host.master_volume,
             sample_rate: host.audio.sample_rate,
@@ -343,7 +374,8 @@ impl Chimera {
     pub fn finish_tick(&mut self, ctx: &egui::Context, host: &HostState) {
         let (deck, mut player) = self.player(host);
         deck.tick(ctx, &mut player);
-        self.control.follow(&self.deck.patch, host.master_volume);
+        self.control
+            .follow(&self.deck.patch.layer(0).program, host.master_volume);
         self.control.output.tick();
     }
 
@@ -358,13 +390,17 @@ impl Chimera {
     }
 
     pub fn sound_tab(&mut self, ui: &mut egui::Ui, host: &HostState) {
+        self.follow_layers();
         // Another instrument's page has lists and bars of the same names.
         ui.push_id(INSTRUMENT, |ui| {
             let (deck, mut player) = self.player(host);
-            patch_bar(ui, deck, &mut player, Program::default, |_, _, _| None);
+            patch_bar(ui, deck, &mut player, Multi::default, |_, _, _| None);
             deck.show_dialogs(ui.ctx());
             ui.add_space(8.0);
+            self.layer_strip(ui);
+            ui.add_space(8.0);
             let followed_bpm = followed_bpm(self.clock, host);
+            let layer = self.control.edit;
             let mut sequencer = sequencer(
                 &mut self.deck,
                 &self.control,
@@ -372,15 +408,28 @@ impl Chimera {
                 self.clock,
                 host,
             );
-            sequencer_control_bar(ui, &mut self.pattern_view, &mut sequencer, LAYER);
+            sequencer_control_bar(ui, &mut self.pattern_view, &mut sequencer, layer);
             ui.add_space(8.0);
-            let (control, patch) = (&self.control, &mut self.deck.patch.patch);
-            panel::show(ui, patch, control, &self.midi_input, followed_bpm);
+            let multi = &mut self.deck.patch;
+            let patch = &mut multi.layer_mut(layer).program.patch;
+            panel::show(ui, patch, &self.control, &self.midi_input, followed_bpm);
+            multi.share_tempo(layer);
         });
     }
 
     pub fn sequencer_tab(&mut self, ui: &mut egui::Ui, host: &HostState) {
+        self.follow_layers();
         ui.push_id(INSTRUMENT, |ui| {
+            let count = self.deck.patch.count();
+            if count > 1 {
+                let selected = ui
+                    .horizontal(|ui| layer_tabs(ui, count, self.control.edit))
+                    .inner;
+                if let Some(layer) = selected {
+                    self.select_layer(layer);
+                }
+            }
+            let layer = self.control.edit;
             let mut sequencer = sequencer(
                 &mut self.deck,
                 &self.control,
@@ -388,8 +437,84 @@ impl Chimera {
                 self.clock,
                 host,
             );
-            sequencer_tab(ui, &mut self.pattern_view, &mut sequencer, LAYER);
+            sequencer_tab(ui, &mut self.pattern_view, &mut sequencer, layer);
         });
+    }
+
+    /// The count of layers, the zone of each and the one that is edited.
+    fn layer_strip(&mut self, ui: &mut egui::Ui) {
+        let mut zones: Vec<LayerZone> = self
+            .deck
+            .patch
+            .layers()
+            .iter()
+            .map(|layer| layer_zone(layer.zone))
+            .collect();
+        let sounds: Vec<String> = self
+            .deck
+            .store
+            .snapshot()
+            .patches()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        let response = layer_strip(
+            ui,
+            &COUNTS,
+            &mut zones,
+            self.control.edit,
+            &sounds,
+            Zone::MAX_TRANSPOSE,
+        );
+        self.change_layers(&zones, &sounds, response);
+    }
+
+    /// Does what was done on the strip.
+    fn change_layers(
+        &mut self,
+        zones: &[LayerZone],
+        sounds: &[String],
+        response: LayerStripResponse,
+    ) {
+        for (index, edited) in zones.iter().enumerate() {
+            let edited = zone_of(*edited);
+            if edited != self.deck.patch.layer(index).zone {
+                self.deck.patch.layer_mut(index).zone = edited;
+                self.control.engine.set_zone(index, edited);
+            }
+        }
+        if let Some(layer) = response.select {
+            self.select_layer(layer);
+        }
+        if let Some(count) = response.count {
+            self.deck.patch.set_count(count);
+            self.follow_layers();
+            self.control.play_multi(&self.deck.patch);
+        }
+        if let Some((layer, sound)) = response.load {
+            self.load_into_layer(layer, &sounds[sound]);
+        }
+    }
+
+    /// Gives a layer the sound and patterns of the first layer of a saved patch.
+    fn load_into_layer(&mut self, layer: usize, name: &str) {
+        let loaded = match self.deck.store.load_patch(name) {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                eprintln!("Could not load {name}: {error}");
+                return;
+            }
+        };
+        let program = loaded.layer(0).program.clone();
+        let multi = &mut self.deck.patch;
+        multi.layer_mut(layer).program = program;
+        // The tempo stays that of the others.
+        multi.share_tempo(usize::from(layer == 0 && multi.count() > 1));
+        let program = &multi.layer(layer).program;
+        self.control.engine.play_program(layer, program);
+        if layer == 0 {
+            self.control.send_patch(program);
+        }
     }
 
     /// Chimera's part of the Settings page.
@@ -451,21 +576,23 @@ impl Chimera {
         self.control.output.connect(None);
     }
 
+    /// The sound of the first layer.
     #[cfg(any(test, feature = "test-support"))]
     pub fn patch(&self) -> synth_chimera::Patch {
-        self.deck.patch.patch
+        self.deck.patch.layer(0).program.patch
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn program(&self) -> &Program {
+    pub fn program(&self) -> &Multi {
         &self.deck.patch
     }
 
     /// Has this in place of the live program, as if the user had made it.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn set_patch(&mut self, program: impl Into<Program>) {
-        self.deck.patch = program.into();
-        self.control.play_program(&self.deck.patch);
+    pub fn set_patch(&mut self, multi: impl Into<Multi>) {
+        self.deck.patch = multi.into();
+        self.follow_layers();
+        self.control.play_multi(&self.deck.patch);
     }
 
     fn save_config(&mut self) {
@@ -485,15 +612,40 @@ impl Chimera {
 fn sequencer<'a>(
     deck: &'a mut PatchDeck,
     control: &'a Control,
-    playback: SequencerPlaybackStatus,
+    playback: Playback,
     clock: Option<MidiClockStatus>,
     host: &HostState,
 ) -> ChimeraSequencer<'a> {
     ChimeraSequencer {
-        program: &mut deck.patch,
+        multi: &mut deck.patch,
         control,
         playback,
         followed_bpm: followed_bpm(clock, host),
+    }
+}
+
+/// The numbers of layers that the strip offers.
+const COUNTS: [usize; 3] = [1, 2, 4];
+
+fn layer_zone(zone: Zone) -> LayerZone {
+    LayerZone {
+        low: zone.low,
+        high: zone.high,
+        channel: zone.channel,
+        level: zone.level,
+        pan: zone.pan,
+        transpose: zone.transpose,
+    }
+}
+
+fn zone_of(zone: LayerZone) -> Zone {
+    Zone {
+        low: zone.low,
+        high: zone.high,
+        channel: zone.channel,
+        level: zone.level,
+        pan: zone.pan,
+        transpose: zone.transpose,
     }
 }
 
@@ -513,7 +665,7 @@ mod tests {
     use tempfile::TempDir;
 
     use synth_chimera::{
-        ModDestination, ModSlot, ModSource, ParamId, Patch, PatchFile, ResonatorEngine,
+        ModDestination, ModSlot, ModSource, Multi, ParamId, Patch, PatchFile, ResonatorEngine, Zone,
     };
     use synth_core::midi::clock::MidiClockMode;
     use synth_core::sequencer::KeyEvent;
@@ -527,12 +679,13 @@ mod tests {
             offline::{OfflinePorts, PortEvent},
         },
         render::Monitor,
+        widgets::layers::LayerStripResponse,
     };
 
     use crate::{
         config::{self, INSTRUMENT},
         engine::{EngineAudio, EngineBridge, Feedback},
-        instrument::Chimera,
+        instrument::{Chimera, layer_zone},
         test_engine::{TestEngine, take_commands, test_engine, with_note},
     };
 
@@ -646,7 +799,7 @@ mod tests {
         for release in releases {
             let mut fixture = Fixture::new();
             // The wheel and the aftertouch each silence it.
-            let patch = &mut fixture.chimera.deck.patch;
+            let patch = &mut fixture.chimera.deck.patch.layer_mut(0).program.patch;
             for (slot, source) in [ModSource::ModWheel, ModSource::Aftertouch]
                 .into_iter()
                 .enumerate()
@@ -697,13 +850,31 @@ mod tests {
         fixture.chimera.midi_input.learn(Some(ParamId::TubeReed));
         fixture.hears(&[0xb0, 21, 127]);
         fixture.tick();
-        assert_eq!(fixture.chimera.deck.patch.param(ParamId::TubeReed), 1.0);
+        assert_eq!(
+            fixture
+                .chimera
+                .deck
+                .patch
+                .layer(0)
+                .program
+                .param(ParamId::TubeReed),
+            1.0
+        );
         assert_eq!(fixture.saved()["cc_map"]["tube_reed"], 21);
 
         fixture.reopen();
         fixture.hears(&[0xb0, 21, 0]);
         fixture.tick();
-        assert_eq!(fixture.chimera.deck.patch.param(ParamId::TubeReed), -1.0);
+        assert_eq!(
+            fixture
+                .chimera
+                .deck
+                .patch
+                .layer(0)
+                .program
+                .param(ParamId::TubeReed),
+            -1.0
+        );
     }
 
     #[test]
@@ -718,13 +889,13 @@ mod tests {
         fixture.host.tab = Tab::Sequencer;
         fixture.press(egui::Key::Enter);
         fixture.play();
-        let patterns = fixture.chimera.deck.patch.patterns.clone();
+        let patterns = fixture.chimera.deck.patch.layer(0).program.patterns.clone();
         assert!(!patterns.selected().rows[0].note_steps()[0].on);
         assert_eq!(fixture.engine.patterns(), Some(&patterns));
         assert!(fixture.engine.sequencer_running());
         fixture.tick();
         fixture.chimera.undo(&fixture.host);
-        assert_eq!(fixture.chimera.deck.patch, with_note(48, 0));
+        assert_eq!(fixture.chimera.deck.patch, with_note(48, 0).into());
         fixture.play();
         assert!(fixture.engine.sequencer_running());
 
@@ -756,13 +927,16 @@ mod tests {
         // A key goes into a stopped pattern once it is let go.
         for key in [press, KeyEvent::Release { note: 50, tick: 0 }] {
             let feedback = &mut fixture.audio.feedback;
-            feedback.push(Feedback::RecordedKey(key)).unwrap();
+            feedback.push(Feedback::RecordedKey(0, key)).unwrap();
         }
         fixture.tick();
         let written = fixture.chimera.deck.patch.clone();
-        assert_eq!(written.patterns.selected().rows.len(), 1);
+        assert_eq!(written.layer(0).program.patterns.selected().rows.len(), 1);
         fixture.play();
-        assert_eq!(fixture.engine.patterns(), Some(&written.patterns));
+        assert_eq!(
+            fixture.engine.patterns(),
+            Some(&written.layer(0).program.patterns)
+        );
         fixture.chimera.close();
         fixture.chimera.save();
         fixture.reopen();
@@ -798,7 +972,7 @@ mod tests {
             .chimera
             .follow_midi_settings(&fixture.host, &previous);
         fixture.play();
-        let bpm = fixture.chimera.deck.patch.clock.bpm;
+        let bpm = fixture.chimera.deck.patch.layer(0).program.clock.bpm;
         assert_eq!(fixture.engine.tempo_bpm(), bpm);
     }
 
@@ -807,7 +981,14 @@ mod tests {
         let mut fixture = Fixture::new();
         fixture.tick();
         let before = fixture.chimera.deck.patch.clone();
-        fixture.chimera.deck.patch.resonator.damping = 0.9;
+        fixture
+            .chimera
+            .deck
+            .patch
+            .layer_mut(0)
+            .program
+            .resonator
+            .damping = 0.9;
         let after = fixture.chimera.deck.patch.clone();
         fixture.chimera.close();
         fixture.chimera.save();
@@ -843,7 +1024,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         write(dir.path(), &older);
         let mut fixture = Fixture::open(dir);
-        assert_eq!(fixture.chimera.deck.patch.patch, patch);
+        assert_eq!(fixture.chimera.deck.patch.layer(0).program.patch, patch);
         let loaded = fixture.chimera.deck.store.loaded_name();
         assert_eq!(loaded, "Factory/Bass/Round Bass");
         assert!(fixture.chimera.deck.store.is_modified(&patch.into()));
@@ -852,7 +1033,14 @@ mod tests {
         assert_eq!(host.master_volume, DesktopSettings::default().master_volume);
         assert!(!host.desktop.mcp.enabled && host.desktop.midi.inputs.is_empty());
 
-        fixture.chimera.deck.patch.resonator.damping = 0.1;
+        fixture
+            .chimera
+            .deck
+            .patch
+            .layer_mut(0)
+            .program
+            .resonator
+            .damping = 0.1;
         fixture.chimera.close();
         fixture.chimera.save();
         let mut expected = older;
@@ -879,6 +1067,90 @@ mod tests {
     }
 
     #[test]
+    fn layers_are_set_up_saved_and_come_back() {
+        let mut fixture = Fixture::new();
+        fixture.chimera.start(&fixture.host);
+        fixture.tick();
+        fixture.chimera.change_layers(
+            &[layer_zone(Zone::DEFAULT)],
+            &[],
+            LayerStripResponse {
+                count: Some(2),
+                ..LayerStripResponse::default()
+            },
+        );
+        let low = Zone {
+            high: 47,
+            ..Zone::DEFAULT
+        };
+        let high = Zone {
+            low: 48,
+            level: 0.5,
+            transpose: -12,
+            ..Zone::DEFAULT
+        };
+        let round = "Factory/Bass/Round Bass".to_owned();
+        fixture.chimera.change_layers(
+            &[layer_zone(low), layer_zone(high)],
+            std::slice::from_ref(&round),
+            LayerStripResponse {
+                select: Some(1),
+                load: Some((1, 0)),
+                ..LayerStripResponse::default()
+            },
+        );
+        // A knob of a controller turns the layer that is edited.
+        fixture.hears(&[0xb0, 70, 127]);
+        fixture.tick();
+        fixture.play();
+        let multi = fixture.chimera.deck.patch.clone();
+        assert_eq!(multi.count(), 2);
+        assert_eq!(multi.layer(1).program.exciter.colour, 1.0);
+        assert_ne!(multi.layer(0).program.patch, multi.layer(1).program.patch);
+        assert_eq!(fixture.engine.timbre_count(), 2);
+        for (index, layer) in multi.layers().iter().enumerate() {
+            assert_eq!(fixture.engine.zone(index), layer.zone);
+            assert_eq!(
+                fixture.engine.timbre_patch(index),
+                Some(&layer.program.patch)
+            );
+        }
+
+        fixture.chimera.deck.save();
+        fixture.chimera.close();
+        fixture.chimera.save();
+        fixture.reopen();
+        assert_eq!(fixture.chimera.deck.patch, multi);
+        fixture.chimera.start(&fixture.host);
+        fixture.play();
+        assert_eq!(fixture.engine.timbre_count(), 2);
+        assert_eq!(fixture.engine.zone(1), high);
+    }
+
+    #[test]
+    fn a_layer_hears_its_channel_and_keys_only() {
+        let mut fixture = Fixture::new();
+        let mut multi = Multi::default();
+        multi.set_count(2);
+        multi.layer_mut(0).zone.channel = 1;
+        multi.layer_mut(1).zone.channel = 2;
+        fixture.chimera.set_patch(multi);
+        fixture.play();
+        fixture.hears(&[0x91, 48, 100]);
+        fixture.play();
+        assert_eq!(fixture.engine.active_voice_count(), 1);
+        fixture.hears(&[0x90, 60, 100]);
+        fixture.play();
+        assert_eq!(fixture.engine.active_voice_count(), 2);
+        fixture.hears(&[0x81, 48, 0]);
+        fixture.hears(&[0x80, 60, 0]);
+        for _ in 0..20 {
+            fixture.play();
+        }
+        assert_eq!(fixture.engine.held_note(), None);
+    }
+
+    #[test]
     fn what_a_tool_sets_reaches_the_panel_the_engine_and_the_history() {
         let mut fixture = Fixture::new();
         fixture.chimera.start(&fixture.host);
@@ -886,8 +1158,11 @@ mod tests {
         fixture.set(json!({ "resonator_engine": "modal", "bpm": 90 }));
         fixture.play();
         let patch = fixture.chimera.deck.patch.clone();
-        assert_eq!(patch.resonator.engine, ResonatorEngine::Modal);
-        assert_eq!(fixture.engine.patch(), &patch.patch);
+        assert_eq!(
+            patch.layer(0).program.resonator.engine,
+            ResonatorEngine::Modal
+        );
+        assert_eq!(fixture.engine.patch(), &patch.layer(0).program.patch);
 
         // So many go as one patch, which the queue always has room for.
         let all = ParamId::ALL.into_iter().map(|id| id.spec());
@@ -896,7 +1171,10 @@ mod tests {
         let sent = fixture.audio.commands.slots();
         assert_eq!(sent, 1);
         fixture.play();
-        assert_eq!(fixture.engine.patch(), &fixture.chimera.deck.patch.patch);
+        assert_eq!(
+            fixture.engine.patch(),
+            &fixture.chimera.deck.patch.layer(0).program.patch
+        );
         fixture.chimera.undo(&fixture.host);
         assert_eq!(fixture.chimera.deck.patch, patch);
     }
@@ -912,7 +1190,11 @@ mod tests {
             (json!(1), true),
         ] {
             fixture.set(json!({ "play_legato": value }));
-            assert_eq!(fixture.chimera.deck.patch.play.legato, on, "{value}");
+            assert_eq!(
+                fixture.chimera.deck.patch.layer(0).program.play.legato,
+                on,
+                "{value}"
+            );
         }
         for wrong in [
             json!({ "play_legato": "Modal" }),

@@ -637,6 +637,7 @@ mod tests {
                 control: Control {
                     engine: bridge.control,
                     output,
+                    edit: 0,
                 },
                 audio,
                 engine: test_engine(),

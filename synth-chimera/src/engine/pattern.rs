@@ -114,6 +114,31 @@ where
             .find_map(|timbre| timbre.patterns.take_used())
     }
 
+    /// [`Self::sequencer_running`] for any timbre.
+    pub fn timbre_sequencer_running(&self, timbre: usize) -> bool {
+        self.timbres
+            .get(timbre)
+            .is_some_and(|found| found.pattern.is_started())
+    }
+
+    /// [`Self::pattern_position`] for any timbre.
+    pub fn timbre_pattern_position(&self, timbre: usize) -> Option<PatternPosition> {
+        let pattern = &self.timbres.get(timbre)?.pattern;
+        pattern.is_running().then(|| pattern.position())
+    }
+
+    /// [`Self::pattern_recording`] for any timbre.
+    pub fn timbre_pattern_recording(&self, timbre: usize) -> bool {
+        self.timbres
+            .get(timbre)
+            .is_some_and(|found| found.pattern.is_recording())
+    }
+
+    /// [`Self::pop_recorded_key`] of one timbre.
+    pub fn pop_timbre_recorded_key(&mut self, timbre: usize) -> Option<KeyEvent> {
+        self.timbres.get_mut(timbre)?.recorded_keys.pop_front()
+    }
+
     /// Whether the transport is on, even if the pattern waits for a key.
     pub fn sequencer_running(&self) -> bool {
         self.edited().pattern.is_started()

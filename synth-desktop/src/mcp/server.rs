@@ -36,7 +36,7 @@ use synth_desktop_core::mcp::{
     notes::{note_name, parse_note},
     op::{
         ArpeggiatorInput, BufferFrom, GatedTrackInput, LayerSetupInput, McpOp, McpReply,
-        PatchSource, PolyStepInput, TransportCommand,
+        PatchSource, PolyStepInput, TransportCommand, ZoneInput,
     },
     params::normalize,
     render::{Controllers, RenderNote, RenderRequest},
@@ -342,6 +342,12 @@ pub struct LayerSetupArgs {
     /// the per-layer level is the program_volume parameter.
     #[serde(default)]
     pub master_volume: Option<f32>,
+    /// Chimera only: how many layers play together, 1, 2 or 4.
+    #[serde(default)]
+    pub layers: Option<u8>,
+    /// Chimera only: where each layer is played.
+    #[serde(default)]
+    pub zones: Vec<ZoneInput>,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -739,7 +745,7 @@ impl NoctumTools {
     }
 
     #[tool(
-        description = "Layer topology and app-wide settings. mode: normal (only the selected layer sounds), stack (both layers on every key) or split (A below the split point, B from it up). Also the split point, which layer the app edits, the filter model and master_volume. master_volume is the app's output volume: it is not saved with the patch and render_preview ignores it. The per-layer level saved with the patch is the program_volume parameter (set_params)."
+        description = "Layer topology and app-wide settings. mode: normal (only the selected layer sounds), stack (both layers on every key) or split (A below the split point, B from it up). Also the split point, which layer the app edits, the filter model and master_volume. master_volume is the app's output volume: it is not saved with the patch and render_preview ignores it. The per-layer level saved with the patch is the program_volume parameter (set_params). Chimera has 1, 2 or 4 layers instead of a mode: set layers, and give each in zones its keys (low, high), MIDI channel, level, pan, transpose and, with patch, a saved sound. Its layers are named 1 to 4."
     )]
     async fn set_layer_setup(
         &self,
@@ -751,6 +757,8 @@ impl NoctumTools {
             edit_layer: args.edit_layer,
             filter_model: args.filter_model,
             master_volume: args.master_volume,
+            layers: args.layers,
+            zones: args.zones,
         });
         self.run(for_buffer(args.buffer, op)).await
     }
