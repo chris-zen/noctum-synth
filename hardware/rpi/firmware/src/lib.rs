@@ -2,7 +2,9 @@
 
 pub mod audio_threads;
 pub mod bench;
+pub mod chimera;
 pub mod devices;
+pub mod instrument;
 pub mod output;
 pub mod oversampling;
 pub mod panel;

@@ -77,6 +77,7 @@ fn describe_command(command: AudioCommand) -> String {
         AudioCommand::LayerProgram(layer, patch, _) => {
             format!("layer {layer:?}: {}", describe_layer(&patch))
         }
+        AudioCommand::Changes(changes) => format!("changes {changes:?}"),
     }
 }
 

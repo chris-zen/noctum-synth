@@ -24,7 +24,7 @@ mod midi;
 mod patch_format;
 mod patch_player;
 mod patch_store;
-mod render_threads;
+use synth_desktop_core::render_threads;
 #[cfg(feature = "test-support")]
 mod test_support;
 mod ui;

@@ -4266,6 +4266,7 @@ dependencies = [
  "serde",
  "serde_json",
  "synth-core",
+ "synth-parallel",
  "synth-placement",
 ]
 
@@ -4331,6 +4332,7 @@ dependencies = [
  "synth-chimera",
  "synth-core",
  "synth-desktop-core",
+ "synth-parallel",
  "tempfile",
 ]
 

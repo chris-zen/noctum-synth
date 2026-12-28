@@ -3,7 +3,10 @@
 
 use synth_core::sequencer::BankEdit;
 use synth_desktop_core::patches::{PatchPlayer, deck};
-use synth_prophet::rev2::{LayerId, PatchFile, Program, midi::ProgramTarget};
+use synth_prophet::rev2::{
+    ControlMessage, GlobalParam, LayerId, LayerMode, LayerPatch, LayerTarget, ModMatrixSlot,
+    PatchFile, Program, midi::ProgramTarget,
+};
 
 use crate::{
     engine::{MAX_PATTERN_EDITS, MidiProgram, SynthEngineControl},
@@ -43,12 +46,30 @@ impl PatchPlayer<Program> for Rev2Player<'_> {
         let _ = self.engine.send_midi_program(patch);
     }
 
+    /// A running pattern plays on through this, unless the layers are set up
+    /// anew or the patterns change too much.
     fn restore(&mut self, from: &Program, to: &Program) {
-        match pattern_edits(from, to) {
-            Some(edits) => {
-                for (layer, edit) in edits {
+        match changes(from, to) {
+            Some(Changes {
+                sound: None,
+                patterns,
+            }) => {
+                for (layer, edit) in patterns {
                     self.engine.edit_pattern(layer, edit);
                 }
+            }
+            Some(Changes {
+                sound: Some(mut messages),
+                patterns,
+            }) => {
+                messages.extend(patterns.into_iter().map(|(layer, edit)| {
+                    ControlMessage::EditPattern {
+                        target: LayerTarget::Explicit(layer.into()),
+                        edit,
+                    }
+                }));
+                self.engine
+                    .change_program_in_place(messages, to, *self.edit_layer, self.muted);
             }
             None => self
                 .engine
@@ -105,22 +126,122 @@ pub(crate) fn show_midi_program(
     });
 }
 
-/// The edits that lead from one program to another when only their patterns
-/// differ, and not by much. A running sequence plays on through them, while a
-/// program that is loaded starts it again.
-fn pattern_edits(from: &Program, to: &Program) -> Option<Vec<(LayerId, BankEdit)>> {
-    let mut edits = Vec::new();
-    let mut with_patterns = from.clone();
+/// What leads from one program to another while it plays.
+#[derive(Debug, PartialEq)]
+struct Changes {
+    /// The messages for all but the patterns, `None` if nothing else differs.
+    sound: Option<Vec<ControlMessage>>,
+    patterns: Vec<(LayerId, BankEdit)>,
+}
+
+/// The changes from one program to another, for a running pattern to play on
+/// through. `None` if only loading the program will do, which starts it again:
+///
+/// * the layer mode differs, or the split point while split: the engine sets its
+///   layers up anew for these, which stops their patterns;
+/// * the patterns differ by more than [`MAX_PATTERN_EDITS`] edits.
+fn changes(from: &Program, to: &Program) -> Option<Changes> {
+    if from.patch.mode != to.patch.mode
+        || (to.patch.mode == LayerMode::Split && from.patch.split_point != to.patch.split_point)
+    {
+        return None;
+    }
+
+    let mut patterns = Vec::new();
     for layer in [LayerId::A, LayerId::B] {
-        let target = to.patterns.layer(layer);
         from.patterns
             .layer(layer)
-            .edits_to(target, |edit| edits.push((layer, edit)));
-        with_patterns.patterns.layer_mut(layer).clone_from(target);
+            .edits_to(to.patterns.layer(layer), |edit| {
+                patterns.push((layer, edit))
+            });
     }
+    if patterns.len() > MAX_PATTERN_EDITS {
+        return None;
+    }
+
     let json = |patch: &Program| serde_json::to_string(&PatchFile::from(patch)).ok();
-    let only_patterns = json(&with_patterns)? == json(to)?;
-    (only_patterns && edits.len() <= MAX_PATTERN_EDITS).then_some(edits)
+    let mut reached = from.clone();
+    reached.patterns.clone_from(&to.patterns);
+    if json(&reached)? == json(to)? {
+        return Some(Changes {
+            sound: None,
+            patterns,
+        });
+    }
+
+    let mut messages = Vec::new();
+    if from.patch.split_point != to.patch.split_point {
+        reached.patch.split_point = to.patch.split_point;
+        messages.push(GlobalParam::SplitPoint(to.patch.split_point).into());
+    }
+    for layer in [LayerId::A, LayerId::B] {
+        layer_changes(
+            layer,
+            reached.patch.layer_mut(layer),
+            to.patch.layer(layer),
+            &mut messages,
+        );
+    }
+    // Should a layer hold anything that no message carries, load the program.
+    (json(&reached)? == json(to)?).then_some(Changes {
+        sound: Some(messages),
+        patterns,
+    })
+}
+
+/// Adds the messages that bring the layer from `reached` to `to`, and makes
+/// their changes in `reached`. The name takes no message.
+fn layer_changes(
+    layer: LayerId,
+    reached: &mut LayerPatch,
+    to: &LayerPatch,
+    messages: &mut Vec<ControlMessage>,
+) {
+    let target = LayerTarget::Explicit(layer.into());
+
+    let mut params = Vec::new();
+    reached.for_each_param(|param, value| params.push((param, value)));
+    let mut current = params.into_iter();
+    to.for_each_param(|param, value| {
+        if current.next() != Some((param, value)) {
+            reached.set_param(param, value);
+            messages.push(ControlMessage::SetParam {
+                target,
+                param: param.into(),
+                value,
+            });
+        }
+    });
+
+    let fields = |slot: ModMatrixSlot| (slot.enabled, slot.source, slot.destination, slot.amount);
+    let mut routes = Vec::new();
+    reached.for_each_modulation(|_, slot| routes.push(fields(slot)));
+    let mut current = routes.into_iter();
+    to.for_each_modulation(|route, slot| {
+        if current.next() != Some(fields(slot)) {
+            reached.set_modulation(
+                route,
+                slot.enabled,
+                slot.source,
+                slot.destination,
+                slot.amount,
+            );
+            messages.push(ControlMessage::SetModulation {
+                target,
+                slot: route.slot(),
+                route: slot.into(),
+            });
+        }
+    });
+
+    if reached.unison_chord != to.unison_chord {
+        reached.unison_chord = to.unison_chord;
+        messages.push(ControlMessage::SetUnisonChord {
+            target,
+            chord: to.unison_chord,
+        });
+    }
+    reached.name.clone_from(&to.name);
 }
 
 #[cfg(test)]
@@ -132,12 +253,15 @@ mod tests {
 
     use synth_core::sequencer::{BankEdit, PatternEdit, RowSettings};
     use synth_desktop_core::library::{LibraryPath, ui::BrowserSettings};
-    use synth_prophet::rev2::{LayerId, LayerMode, Patch, Program, midi::ProgramTarget};
+    use synth_prophet::rev2::{
+        ChordMemory, LayerId, LayerMode, ModDestination, ModRoute, ModSource, ParamId, Patch,
+        Program, midi::ProgramTarget,
+    };
 
     use crate::{
         engine::{MidiProgram, SynthEngineBridge, create_synth_engine_bridge},
         patch_format::History,
-        patch_player::{PatchDeck, Rev2Player, pattern_edits, show_midi_program},
+        patch_player::{Changes, PatchDeck, Rev2Player, changes, show_midi_program},
         patch_store,
     };
 
@@ -226,7 +350,7 @@ mod tests {
     }
 
     #[test]
-    fn only_a_change_of_patterns_alone_becomes_edits() {
+    fn a_change_of_sound_or_patterns_is_made_while_playing() {
         let before = Program::default();
         let mut after = before.clone();
         let insert = BankEdit::Pattern {
@@ -238,11 +362,43 @@ mod tests {
         };
         after.patterns.layer_b.apply(insert);
         assert_eq!(
-            pattern_edits(&before, &after),
-            Some(vec![(LayerId::B, insert)])
+            changes(&before, &after),
+            Some(Changes {
+                sound: None,
+                patterns: vec![(LayerId::B, insert)],
+            })
         );
+
         after.layer_a.filter.cutoff = 300.0;
-        assert_eq!(pattern_edits(&before, &after), None);
+        let found = changes(&before, &after).unwrap();
+        assert_eq!(found.sound.map(|messages| messages.len()), Some(1));
+        assert_eq!(found.patterns, [(LayerId::B, insert)]);
+
+        after.patch.mode = LayerMode::Stack;
+        assert_eq!(changes(&before, &after), None);
+    }
+
+    /// Every field that a layer holds has a message.
+    #[test]
+    fn layers_that_differ_throughout_change_while_playing() {
+        let mut before = Program::default();
+        let mut after = Program::default();
+        for id in ParamId::ALL {
+            before.layer_a.set_param(id, id.spec().min);
+            after.layer_a.set_param(id, id.spec().max);
+            after.layer_b.set_param(id, id.spec().min);
+        }
+        after.layer_b.set_modulation(
+            ModRoute::Free(0),
+            true,
+            ModSource::Lfo1,
+            ModDestination::FilterCutoff,
+            0.5,
+        );
+        after.layer_b.unison_chord = ChordMemory::from_notes([60, 64, 67]);
+        after.layer_b.name.push_str("Other").unwrap();
+        assert!(changes(&before, &after).is_some());
+        assert!(changes(&after, &before).is_some());
     }
 
     /// The parts of the app that hold the live program, with the patch

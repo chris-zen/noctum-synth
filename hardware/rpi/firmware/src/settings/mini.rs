@@ -10,18 +10,20 @@ use std::{
 
 use synth_core::dsp::FilterOversampling;
 use synth_prophet::rev2::{MASTER_VOLUME_STEPS, master_volume_step};
-use synth_prophet_rev2_panel::{Panel, ui::settings::SettingChange};
+use synth_prophet_rev2_panel::ui::settings::SettingChange;
 
 use crate::{
+	instrument::{self, InstrumentKind},
 	output::{AudioOutput, audio_output, set_audio_output},
 	oversampling,
+	panel::any::AnyPanel,
 	settings::{
 		midi::{self, Port},
 		network::{self, Address, Code, Credentials},
 		pages::{
-			ADDRESS, AUDIO, AUTOLOAD, CHANNEL, DISCONNECT, FILTER_OVERSAMPLING, MIDI,
-			MULTI_MODE, NETWORK, OUTPUT, OUTPUTS, PATCHES, PORT, REBOOT, REMOTE, REMOTE_CHANNEL, REMOTE_ENABLED,
-			REMOTE_PORT, SETUP_CODE, SWITCH, SYSTEM,
+			ADDRESS, AUDIO, AUTOLOAD, CHANNEL, DISCONNECT, FILTER_OVERSAMPLING, INSTRUMENT, MIDI,
+			MULTI_MODE, NETWORK, OUTPUT, OUTPUTS, PATCHES, PORT, REBOOT, REMOTE, REMOTE_CHANNEL,
+			REMOTE_ENABLED, REMOTE_PORT, SETUP_CODE, SWITCH, SYNTH, SYSTEM,
 		},
 		store::{Store, Stored},
 	},
@@ -88,6 +90,7 @@ pub struct Mini {
 /// would move the player's cursor back.
 #[derive(Default)]
 struct Shown {
+	instrument: Option<InstrumentKind>,
 	ports: Option<Vec<String>>,
 	port: Option<Option<String>>,
 	audio: Option<AudioOutput>,
@@ -128,6 +131,7 @@ impl Mini {
 
 	pub fn with(store: Store, fixed_output: Option<AudioOutput>, sources: Sources) -> Self {
 		let stored = store.load();
+		instrument::select(stored.instrument.unwrap_or_default());
 		oversampling::select(
 			stored
 				.filter_oversampling
@@ -169,6 +173,12 @@ impl Mini {
 		}
 	}
 
+	/// The screen has a new panel: it is told everything again.
+	pub fn panel_changed(&mut self) {
+		self.shown = Shown::default();
+		self.next_refresh = Instant::now();
+	}
+
 	/// The output the player chose last time.
 	pub fn stored_output(&self) -> Option<AudioOutput> {
 		self.stored.audio_output
@@ -205,12 +215,13 @@ impl Mini {
 
 	/// Looks at what the pages show, now and then, and tells the panel what
 	/// changed.
-	pub fn refresh(&mut self, panel: &mut Panel) {
+	pub fn refresh(&mut self, panel: &mut AnyPanel) {
 		let now = Instant::now();
 		if now < self.next_refresh {
 			return;
 		}
 		self.next_refresh = now + REFRESH;
+		self.show_instrument(panel);
 		self.show_ports(panel);
 		self.show_audio(panel);
 		self.show_oversampling(panel);
@@ -225,7 +236,16 @@ impl Mini {
 	/// Does what a page asks for. `false` says it could not.
 	pub fn change(&mut self, change: SettingChange) -> bool {
 		let value = usize::from(change.value);
+		// The Rev2's own are not on Chimera's pages.
+		let rev2_only = matches!(
+			(change.page, change.item),
+			(AUDIO, FILTER_OVERSAMPLING) | (MIDI, MULTI_MODE)
+		);
+		if rev2_only && instrument::selected() != InstrumentKind::Rev2 {
+			return false;
+		}
 		match (change.page, change.item) {
+			(SYNTH, INSTRUMENT) => self.choose_instrument(value),
 			(AUDIO, OUTPUT) => self.choose_output(value),
 			(AUDIO, FILTER_OVERSAMPLING) => self.choose_oversampling(value),
 			(MIDI, PORT) => self.choose_port(value),
@@ -239,6 +259,16 @@ impl Mini {
 			(NETWORK, DISCONNECT) => self.leave_wifi(),
 			_ => false,
 		}
+	}
+
+	fn choose_instrument(&mut self, value: usize) -> bool {
+		let Some(kind) = InstrumentKind::ALL.get(value).copied() else {
+			return false;
+		};
+		instrument::select(kind);
+		eprintln!("noctum: instrument {}", kind.name());
+		self.stored.instrument = Some(kind);
+		self.save()
 	}
 
 	fn choose_output(&mut self, value: usize) -> bool {
@@ -367,7 +397,15 @@ impl Mini {
 		true
 	}
 
-	fn show_ports(&mut self, panel: &mut Panel) {
+	fn show_instrument(&mut self, panel: &mut AnyPanel) {
+		let kind = instrument::selected();
+		if self.shown.instrument != Some(kind) {
+			panel.set_active(usize::from(SYNTH), usize::from(INSTRUMENT), kind.index());
+			self.shown.instrument = Some(kind);
+		}
+	}
+
+	fn show_ports(&mut self, panel: &mut AnyPanel) {
 		self.ports = (self.sources.ports)();
 		let labels: Vec<String> = self.ports.iter().map(|port| port.label.clone()).collect();
 		let chosen = self.stored.midi_port.clone();
@@ -390,7 +428,7 @@ impl Mini {
 
 	/// The remote page: the switch, the input beside the MIDI page's ports, and
 	/// the channel.
-	fn show_remote(&mut self, panel: &mut Panel) {
+	fn show_remote(&mut self, panel: &mut AnyPanel) {
 		let labels: Vec<String> = self.ports.iter().map(|port| port.label.clone()).collect();
 		let chosen = self.stored.remote_port.clone();
 		if self.shown.remote_ports.as_ref() != Some(&labels) {
@@ -426,21 +464,25 @@ impl Mini {
 	}
 
 	/// The first time, lists the bank that was kept; after that, keeps the bank
-	/// the player turned to.
-	fn keep_bank(&mut self, panel: &mut Panel) {
+	/// the player turned to. Each instrument has its own.
+	fn keep_bank(&mut self, panel: &mut AnyPanel) {
+		let stored = match panel.kind() {
+			InstrumentKind::Rev2 => &mut self.stored.bank,
+			InstrumentKind::Chimera => &mut self.stored.chimera_bank,
+		};
 		if !self.shown.bank {
-			panel.set_bank_filter(self.stored.bank.unwrap_or(0));
+			panel.set_bank_filter(stored.unwrap_or(0));
 			self.shown.bank = true;
 			return;
 		}
 		let bank = panel.bank_filter();
-		if bank != self.stored.bank.unwrap_or(0) {
-			self.stored.bank = (bank > 0).then_some(bank);
+		if bank != stored.unwrap_or(0) {
+			*stored = (bank > 0).then_some(bank);
 			self.save();
 		}
 	}
 
-	fn show_autoload(&mut self, panel: &mut Panel) {
+	fn show_autoload(&mut self, panel: &mut AnyPanel) {
 		let on = self.stored.autoload.unwrap_or(false);
 		if self.shown.autoload != Some(on) {
 			panel.set_active(usize::from(PATCHES), usize::from(AUTOLOAD), usize::from(on));
@@ -449,7 +491,7 @@ impl Mini {
 		}
 	}
 
-	fn show_audio(&mut self, panel: &mut Panel) {
+	fn show_audio(&mut self, panel: &mut AnyPanel) {
 		let output = audio_output();
 		if self.shown.audio != Some(output) {
 			let index = OUTPUTS
@@ -468,7 +510,7 @@ impl Mini {
 		}
 	}
 
-	fn show_oversampling(&mut self, panel: &mut Panel) {
+	fn show_oversampling(&mut self, panel: &mut AnyPanel) {
 		let value = oversampling::selected();
 		if self.shown.oversampling != Some(value) {
 			panel.set_active(
@@ -480,7 +522,7 @@ impl Mini {
 		}
 	}
 
-	fn show_channel(&mut self, panel: &mut Panel) {
+	fn show_channel(&mut self, panel: &mut AnyPanel) {
 		let channel = self.stored.midi_channel;
 		if self.shown.channel != Some(channel) {
 			let index = channel.map_or(0, |channel| usize::from(channel) + 1);
@@ -491,7 +533,7 @@ impl Mini {
 		}
 	}
 
-	fn show_multi_mode(&mut self, panel: &mut Panel) {
+	fn show_multi_mode(&mut self, panel: &mut AnyPanel) {
 		let on = self.stored.multi_mode.unwrap_or(false);
 		if self.shown.multi_mode != Some(on) {
 			panel.set_active(usize::from(MIDI), usize::from(MULTI_MODE), usize::from(on));
@@ -501,7 +543,7 @@ impl Mini {
 
 	/// The network page: how to join the setup hotspot while it is up, and the
 	/// addresses of the board otherwise.
-	fn show_network(&mut self, panel: &mut Panel) {
+	fn show_network(&mut self, panel: &mut AnyPanel) {
 		if self.setup.is_none()
 			&& let Some(Some(setup)) = self
 				.setup_reply
@@ -579,7 +621,7 @@ mod tests {
 	};
 
 	use super::*;
-	use crate::settings::{TEST_LOCK, pages::PAGES};
+	use crate::settings::{TEST_LOCK, pages::pages};
 
 	static POWERED: AtomicU8 = AtomicU8::new(0);
 
@@ -675,20 +717,66 @@ mod tests {
 		SettingChange { page, item, value }
 	}
 
-	fn panel() -> Panel {
-		Panel::new(
-			"MINI",
-			Instrument {
-				voices: 8,
-				layers: 2,
-			},
-		)
-		.with_settings(&PAGES)
+	fn panel() -> AnyPanel {
+		panel_of(InstrumentKind::Rev2)
+	}
+
+	fn panel_of(kind: InstrumentKind) -> AnyPanel {
+		let rev2 = Instrument {
+			voices: 8,
+			layers: 2,
+		};
+		AnyPanel::new(kind, "MINI", rev2, pages(kind), false)
+	}
+
+	#[test]
+	fn the_instrument_is_chosen_kept_and_read_at_the_next_start() {
+		let (mut mini, path, _turn) = mini("instrument", None);
+		assert_eq!(instrument::selected(), InstrumentKind::Rev2);
+		assert!(mini.change(change(SYNTH, INSTRUMENT, 1)));
+		assert_eq!(instrument::selected(), InstrumentKind::Chimera);
+		assert!(
+			!mini.change(change(SYNTH, INSTRUMENT, 2)),
+			"no such instrument"
+		);
+		// The Rev2's own settings are not Chimera's.
+		assert!(!mini.change(change(MIDI, MULTI_MODE, 1)));
+		assert!(!mini.change(change(AUDIO, FILTER_OVERSAMPLING, 1)));
+		assert_eq!(Store::at(path.clone()).load().multi_mode, None);
+
+		instrument::select(InstrumentKind::Rev2);
+		Mini::with(Store::at(path.clone()), None, sources());
+		assert_eq!(instrument::selected(), InstrumentKind::Chimera);
+
+		std::fs::write(&path, "instrument=harpsichord\n").unwrap();
+		Mini::with(Store::at(path.clone()), None, sources());
+		assert_eq!(instrument::selected(), InstrumentKind::Rev2);
+		std::fs::remove_file(path).unwrap();
+	}
+
+	#[test]
+	fn each_instrument_keeps_the_bank_it_lists() {
+		let (mut mini, path, _turn) = mini("banks", None);
+		for (kind, bank) in [(InstrumentKind::Rev2, 6), (InstrumentKind::Chimera, 2)] {
+			let mut panel = panel_of(kind);
+			mini.panel_changed();
+			mini.refresh(&mut panel);
+			panel.set_bank_filter(bank);
+			mini.next_refresh = Instant::now();
+			mini.refresh(&mut panel);
+		}
+		let stored = Store::at(path.clone()).load();
+		assert_eq!((stored.bank, stored.chimera_bank), (Some(6), Some(2)));
+		let mut panel = panel_of(InstrumentKind::Rev2);
+		mini.panel_changed();
+		mini.refresh(&mut panel);
+		assert_eq!(panel.bank_filter(), 6);
+		std::fs::remove_file(path).unwrap();
 	}
 
 	/// The first column of the open page of the settings view, opened from the
 	/// menu and turned to `tab`.
-	fn first_choice(panel: &mut Panel, tab: i8) -> (Vec<String>, usize, Option<usize>) {
+	fn first_choice(panel: &mut AnyPanel, tab: i8) -> (Vec<String>, usize, Option<usize>) {
 		struct NoHost;
 		impl synth_prophet_rev2_panel::Host for NoHost {
 			fn control(&mut self, _: synth_prophet::rev2::ControlMessage) -> bool {
@@ -710,6 +798,9 @@ mod tests {
 		] {
 			panel.handle(input, &mut NoHost);
 		}
+		let AnyPanel::Rev2(panel) = panel else {
+			panic!("the Rev2's panel");
+		};
 		let mut buffers = Buffers::default();
 		let frame = panel.frame(&mut buffers).unwrap();
 		let View::Settings(page) = frame.view else {
@@ -736,7 +827,7 @@ mod tests {
 		mini.stored.midi_port = Some("Pads".into());
 		let mut panel = panel();
 		mini.refresh(&mut panel);
-		let (options, selected, active) = first_choice(&mut panel, 1);
+		let (options, selected, active) = first_choice(&mut panel, MIDI as i8);
 		assert_eq!(options, ["Auto", "Keys", "Pads"]);
 		assert_eq!((selected, active), (2, Some(2)));
 	}
@@ -747,7 +838,7 @@ mod tests {
 		let mut panel = panel();
 		set_audio_output(AudioOutput::Usb);
 		mini.refresh(&mut panel);
-		let (options, selected, active) = first_choice(&mut panel, 0);
+		let (options, selected, active) = first_choice(&mut panel, AUDIO as i8);
 		assert_eq!(options, ["Onboard", "USB"]);
 		assert_eq!((selected, active), (1, Some(1)));
 		set_audio_output(AudioOutput::Onboard);
@@ -985,7 +1076,7 @@ mod tests {
 				false
 			}
 		}
-		let (_, selected, _) = first_choice(&mut panel, 1);
+		let (_, selected, _) = first_choice(&mut panel, MIDI as i8);
 		assert_eq!(selected, 0);
 		panel.handle(Input::ValueTurn(0, 2), &mut NoHost);
 		mini.next_refresh = Instant::now();
@@ -999,7 +1090,7 @@ mod tests {
 	}
 
 	/// The words and the QR size of the network page.
-	fn network_page(panel: &mut Panel) -> (String, usize) {
+	fn network_page(panel: &mut AnyPanel) -> (String, usize) {
 		struct NoHost;
 		impl synth_prophet_rev2_panel::Host for NoHost {
 			fn control(&mut self, _: synth_prophet::rev2::ControlMessage) -> bool {
@@ -1021,6 +1112,9 @@ mod tests {
 		] {
 			panel.handle(input, &mut NoHost);
 		}
+		let AnyPanel::Rev2(panel) = panel else {
+			panic!("the Rev2's panel");
+		};
 		let mut buffers = Buffers::default();
 		let frame = panel.frame(&mut buffers).unwrap();
 		let View::Settings(page) = frame.view else {
@@ -1034,7 +1128,7 @@ mod tests {
 	}
 
 	/// Refreshes until the program that makes the setup code has answered.
-	fn refresh_with_the_setup_code(mini: &mut Mini, panel: &mut Panel) {
+	fn refresh_with_the_setup_code(mini: &mut Mini, panel: &mut AnyPanel) {
 		for _ in 0..200 {
 			mini.next_refresh = Instant::now();
 			mini.refresh(panel);
@@ -1090,9 +1184,12 @@ mod tests {
 
 	/// The Disconnect chip of the network page, which is open, and whether it is
 	/// armed.
-	fn disconnect_chip(panel: &mut Panel) -> Option<bool> {
+	fn disconnect_chip(panel: &mut AnyPanel) -> Option<bool> {
 		// Anything the panel is told makes it draw again.
 		panel.set_active(usize::from(AUDIO), usize::from(OUTPUT), 0);
+		let AnyPanel::Rev2(panel) = panel else {
+			panic!("the Rev2's panel");
+		};
 		let mut buffers = Buffers::default();
 		let frame = panel.frame(&mut buffers).unwrap();
 		let View::Settings(page) = frame.view else {
@@ -1135,7 +1232,10 @@ mod tests {
 	}
 
 	/// The words of the network page, which is open.
-	fn network_page_words(panel: &mut Panel) -> String {
+	fn network_page_words(panel: &mut AnyPanel) -> String {
+		let AnyPanel::Rev2(panel) = panel else {
+			panic!("the Rev2's panel");
+		};
 		let mut buffers = Buffers::default();
 		let frame = panel.frame(&mut buffers).unwrap();
 		let View::Settings(page) = frame.view else {
@@ -1148,7 +1248,10 @@ mod tests {
 	}
 
 	/// The same page, without navigating again.
-	fn first_choice_open(panel: &mut Panel) -> (Vec<String>, usize, Option<usize>) {
+	fn first_choice_open(panel: &mut AnyPanel) -> (Vec<String>, usize, Option<usize>) {
+		let AnyPanel::Rev2(panel) = panel else {
+			panic!("the Rev2's panel");
+		};
 		let mut buffers = Buffers::default();
 		let frame = panel.frame(&mut buffers).unwrap();
 		let View::Settings(page) = frame.view else {

@@ -324,6 +324,16 @@ out, and one turned on again starts empty. With the reverb on, the two channels
 differ; `process_interleaved` with one channel gives their mean. The sum of voice
 and effects is rounded off near full scale, so the output stays within ±1.
 
+## Threads
+
+The engine implements `synth_core::jobs::PhasedEngine`, so a host with threads
+can give the voices to a pool
+([`synth-parallel`](../synth-parallel)'s `ParallelEngine`); the desktop app and
+the Noctum Mini do. Each sounding voice is a chain of its own and shares nothing
+with the others. Their outputs are summed in voice order on the calling thread,
+which also runs the effects, so the output is the same, bit for bit, on any
+number of threads (`tests/parallel.rs`).
+
 ## Memory
 
 Nothing allocates. The host gives the engine one buffer,

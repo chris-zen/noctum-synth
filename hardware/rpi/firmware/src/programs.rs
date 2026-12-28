@@ -65,7 +65,10 @@ enum Job {
 		layer: LayerId,
 		patterns: Box<ProgramPatterns>,
 	},
-	Edit { layer: LayerId, edit: BankEdit },
+	Edit {
+		layer: LayerId,
+		edit: BankEdit,
+	},
 	Remember {
 		patch: Box<Patch>,
 		program: Option<(u8, u8)>,
@@ -191,6 +194,11 @@ impl Programs {
 			eprintln!("noctum: programs cannot be stored: {error}");
 		}
 		Self { files, jobs }
+	}
+
+	/// Where the programs are.
+	pub fn dir(&self) -> &Path {
+		&self.files.dir
 	}
 
 	/// The program in a slot, both from 0. An empty slot is the init patch.
@@ -323,7 +331,9 @@ impl Files {
 			));
 		}
 		match self.read_program(&slot(bank, program)) {
-			Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Program::from(Patch::default())),
+			Err(error) if error.kind() == io::ErrorKind::NotFound => {
+				Ok(Program::from(Patch::default()))
+			}
 			other => other,
 		}
 	}
@@ -413,9 +423,7 @@ mod tests {
 	};
 
 	use synth_core::ClockDivision;
-	use synth_prophet::rev2::{
-		PolyLaneStep, PolyNote, PolyVelocity, SequencerType, StoredProgram,
-	};
+	use synth_prophet::rev2::{PolyLaneStep, PolyNote, PolyVelocity, SequencerType, StoredProgram};
 
 	use super::*;
 

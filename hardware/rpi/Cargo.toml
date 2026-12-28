@@ -8,6 +8,8 @@ license = "MIT"
 rust-version = "1.93"
 
 [workspace.dependencies]
+synth-chimera = { path = "../../synth-chimera", default-features = false }
+synth-chimera-panel = { path = "../../synth-chimera-panel", default-features = false }
 synth-core = { path = "../../synth-core", default-features = false }
 synth-parallel = { path = "../../synth-parallel", default-features = false }
 synth-prophet = { path = "../../synth-prophet", default-features = false }

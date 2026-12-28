@@ -1,6 +1,7 @@
 //! The instrument: notes and parameters in, audio out.
 
 mod pattern;
+mod voices;
 
 use core::{borrow::BorrowMut, fmt};
 
@@ -10,6 +11,7 @@ use synth_core::{
     control::{ModulationRoute, TransportCommand},
     dsp::{SOFT_LIMIT_CEILING, parameter_smoother::ParameterSmoother},
     handover::Handover,
+    jobs::{JobRunner, PhasedEngine, SerialJobs},
     midi::clock::{MidiClockFollower, MidiClockMode, MidiRealtimeEvent},
     pressed_keys::PressedKeys,
     sequencer::{KeyEvent, MAX_ROWS, PatternBank, PatternPlayer},
@@ -47,6 +49,13 @@ pub const VOICES: usize = VOICE_COUNT;
 const PACKS: usize = VOICE_PACKS;
 /// Level of the voices in Poly, so that a chord has room: 6 dB down.
 const POLY_GAIN: f32 = 0.5;
+/// Samples the voices render before the threads that render them meet again.
+/// A multiple of [`CONTROL_PERIOD`], which the output does not depend on.
+const SEGMENT: usize = if VOICES > 1 {
+    8 * CONTROL_PERIOD
+} else {
+    CONTROL_PERIOD
+};
 /// How far the pitch wheel bends, either way.
 const BEND_SEMITONES: f32 = 2.0;
 const VOLUME_SMOOTHING_SECONDS: f32 = 0.005;
@@ -475,6 +484,12 @@ where
     /// their mean. Samples after the last whole frame are set to silence.
     #[audio_rate]
     pub fn process_interleaved(&mut self, buffer: &mut [f32], channels: usize) {
+        self.process_with(buffer, channels, &mut SerialJobs);
+    }
+
+    /// [`Self::process_interleaved`] with the voices run by `runner`.
+    #[inline(always)]
+    fn process_with(&mut self, buffer: &mut [f32], channels: usize, runner: &mut impl JobRunner) {
         if channels == 0 {
             buffer.fill(0.0);
             return;
@@ -491,59 +506,92 @@ where
             let samples = self.until_period.min(frames.len() / channels);
             let (due, rest) = frames.split_at_mut(samples * channels);
             self.until_period -= samples;
-            self.render(due, channels);
+            self.render(due, channels, runner);
             frames = rest;
         }
-        self.render(frames, channels);
+        self.render(frames, channels, runner);
     }
 
     /// Fills whole frames, for which no note starts or ends.
-    fn render(&mut self, buffer: &mut [f32], channels: usize) {
-        for frames in buffer.chunks_mut(CONTROL_PERIOD * channels) {
-            let frames = frames.chunks_exact_mut(channels);
+    fn render(&mut self, buffer: &mut [f32], channels: usize, runner: &mut impl JobRunner) {
+        for segment in buffer.chunks_mut(SEGMENT * channels) {
+            let samples = segment.len() / channels;
             let (voice_memory, effect_memory) = self
                 .memory
                 .as_mut()
                 .split_at_mut(VOICES * self.memory_per_voice);
-            let mut sides = [[0.0; CONTROL_PERIOD]; 2];
-            let [left, right] = &mut sides;
-            let (left, right) = (&mut left[..frames.len()], &mut right[..frames.len()]);
-            // What the spread of the voices puts to the left and takes from
-            // the right.
-            let mut side = [0.0; CONTROL_PERIOD];
             let spread = if VOICES > 1 {
                 self.patch.play.voice_spread
             } else {
                 0.0
             };
-            let memories = voice_memory.chunks_exact_mut(VOICES_PER_BLOCK * self.memory_per_voice);
-            for (block, memory) in self.pool.blocks_mut().iter_mut().zip(memories) {
-                if spread > 0.0 {
-                    let side = &mut side[..left.len()];
-                    block.render_spread(left, side, spread, memory, self.memory_per_voice);
-                } else {
-                    block.render(left, memory, self.memory_per_voice);
-                }
-            }
-            // One voice is within the ceiling by itself.
+            // With more voices than one, each renders the segment by itself
+            // first, and they are summed below.
+            let mut voiced = [[0.0; SEGMENT]; VOICES];
+            // Where each voice that is to be heard goes when spread.
+            let mut heard = [None; VOICES];
             if VOICES > 1 {
-                for (mid, side) in left.iter_mut().zip(&mut side) {
-                    let gain = self.voice_gain.render_audio();
-                    *mid = limit(gain * *mid, EFFECTS_CEILING);
-                    *side *= gain;
+                let mut voices = voices::Segment::new();
+                let mut memories = voice_memory.chunks_exact_mut(self.memory_per_voice);
+                let mut outputs = voiced.iter_mut().zip(&mut heard);
+                for block in self.pool.blocks_mut() {
+                    for (voice, position) in block.voices_mut() {
+                        if let (Some(memory), Some((output, heard))) =
+                            (memories.next(), outputs.next())
+                        {
+                            let output = &mut output[..samples];
+                            *heard = voices.add(voice, memory, output).then_some(position);
+                        }
+                    }
                 }
+                voices.render(samples, runner);
             }
-            self.effects
-                .process(left, right, effect_memory, EFFECTS_CEILING);
-            if spread > 0.0 {
-                for ((left, right), side) in left.iter_mut().zip(right.iter_mut()).zip(&side) {
-                    *left = limit(*left + side, EFFECTS_CEILING);
-                    *right = limit(*right - side, EFFECTS_CEILING);
+
+            for (index, frames) in segment.chunks_mut(CONTROL_PERIOD * channels).enumerate() {
+                let start = index * CONTROL_PERIOD;
+                let frames = frames.chunks_exact_mut(channels);
+                let mut sides = [[0.0; CONTROL_PERIOD]; 2];
+                let [left, right] = &mut sides;
+                let (left, right) = (&mut left[..frames.len()], &mut right[..frames.len()]);
+                // What the spread of the voices puts to the left and takes from
+                // the right.
+                let mut side = [0.0; CONTROL_PERIOD];
+                if VOICES > 1 {
+                    for (own, position) in voiced.iter().zip(heard) {
+                        let Some(position) = position else { continue };
+                        let own = &own[start..start + left.len()];
+                        for ((mid, side), own) in left.iter_mut().zip(&mut side).zip(own) {
+                            *mid += *own;
+                            if spread > 0.0 {
+                                *side += spread * position * *own;
+                            }
+                        }
+                    }
+                    // One voice is within the ceiling by itself.
+                    for (mid, side) in left.iter_mut().zip(&mut side) {
+                        let gain = self.voice_gain.render_audio();
+                        *mid = limit(gain * *mid, EFFECTS_CEILING);
+                        *side *= gain;
+                    }
+                } else {
+                    for block in self.pool.blocks_mut() {
+                        for (voice, _) in block.voices_mut().take(1) {
+                            voice.render(left, voice_memory);
+                        }
+                    }
                 }
-            }
-            for (frame, (left, right)) in frames.zip(left.iter().zip(right)) {
-                let gain = OUTPUT_GAIN * self.volume.render_audio();
-                write_stereo(frame, gain * left, gain * *right);
+                self.effects
+                    .process(left, right, effect_memory, EFFECTS_CEILING);
+                if spread > 0.0 {
+                    for ((left, right), side) in left.iter_mut().zip(right.iter_mut()).zip(&side) {
+                        *left = limit(*left + side, EFFECTS_CEILING);
+                        *right = limit(*right - side, EFFECTS_CEILING);
+                    }
+                }
+                for (frame, (left, right)) in frames.zip(left.iter().zip(right)) {
+                    let gain = OUTPUT_GAIN * self.volume.render_audio();
+                    write_stereo(frame, gain * left, gain * *right);
+                }
             }
         }
     }
@@ -790,6 +838,24 @@ fn write_stereo(frame: &mut [f32], left: f32, right: f32) {
             rest.fill(0.5 * (left + right));
         }
         rest => rest.fill(0.5 * (left + right)),
+    }
+}
+
+/// With more than one voice, the voices are what a runner shares out; the rest
+/// of the engine stays on the calling thread. `synth-parallel` runs them on
+/// several.
+impl<Memory, Patterns> PhasedEngine for SynthEngine<Memory, Patterns>
+where
+    Memory: AsMut<[f32]>,
+    Patterns: BorrowMut<PatternBank>,
+{
+    fn process_interleaved_with_jobs(
+        &mut self,
+        buffer: &mut [f32],
+        channels: usize,
+        runner: &mut impl JobRunner,
+    ) {
+        self.process_with(buffer, channels, runner);
     }
 }
 

@@ -126,6 +126,12 @@ impl Render for Renderer {
                     self.engine_audio.feedback.return_patterns(used);
                 }
             }
+            AudioCommand::Changes(changes) => {
+                for &message in &changes {
+                    self.engine.handle_control(message);
+                }
+                self.engine_audio.feedback.return_changes(changes);
+            }
             AudioCommand::Control(message) => match GlobalParam::from_message(&message) {
                 Some(GlobalParam::FilterOversampling(oversampling)) => {
                     pending_oversampling = Some(oversampling);
@@ -214,22 +220,27 @@ mod tests {
 
     use rtrb::RingBuffer;
 
-    use synth_core::dsp::{FilterOversampling, FilterType};
+    use synth_core::{
+        dsp::{FilterOversampling, FilterType},
+        sequencer::{BankEdit, PatternEdit, RowSettings},
+    };
     use synth_desktop_core::{
         allocations::{self, CountingAllocator},
         audio::{AudioBuffers, MAX_AUDIO_BUF, RenderSetup},
         library::LibraryPath,
+        patches::PatchPlayer,
         render::{HostRenderer, Render, RenderBridge},
     };
     use synth_prophet::rev2::{
-        LayerId, Program,
+        LayerId, LayerTarget, Program,
         midi::ProgramTarget,
         stress::{Torture, TortureMode},
     };
 
     use crate::{
         audio_render::{EngineOptions, Renderer},
-        engine::{MidiProgram, create_synth_engine_bridge},
+        engine::{MidiProgram, SynthEngineBridge, create_synth_engine_bridge},
+        patch_player::Rev2Player,
         render_threads::RenderThreads,
     };
 
@@ -265,6 +276,17 @@ mod tests {
                         patch: torture.patch(),
                         ..Program::default()
                     }),
+                    2 => {
+                        let mut to = Program::default();
+                        to.patterns.layer_a.apply(insert_row(0));
+                        to.layer_a.filter.resonance = 0.5;
+                        Rev2Player {
+                            engine: &bridge.control,
+                            edit_layer: &mut LayerId::A.clone(),
+                            muted: false,
+                        }
+                        .restore(&Program::default(), &to);
+                    }
                     4 => bridge.control.load_midi_program(MidiProgram {
                         target: ProgramTarget::Layer(LayerId::B),
                         path: LibraryPath::root(),
@@ -372,6 +394,121 @@ mod tests {
         assert_eq!(patch.layer_a.filter.resonance, 0.3);
         assert_eq!(patch.layer_b.filter.resonance, 0.9);
         assert!(renderer.engine.take_used_patterns().is_none());
+    }
+
+    #[test]
+    fn a_pattern_plays_on_through_undo_and_redo() {
+        for layer in [LayerId::A, LayerId::B] {
+            let mut played = Played::new(layer);
+            let before = sequenced(layer);
+            let mut knob = before.clone();
+            knob.layer_mut(layer).filter.resonance = 0.7;
+            let mut both = knob.clone();
+            both.layer_mut(layer).filter.cutoff = 500.0;
+            both.patterns.layer_mut(layer).apply(insert_row(1));
+            played.start(&before);
+
+            // A knob, then a knob and a pattern edit, then both undone.
+            let steps = [
+                (&before, &knob),
+                (&knob, &both),
+                (&both, &knob),
+                (&knob, &before),
+            ];
+            for (from, to) in steps {
+                let step = played.step(layer);
+                played.restore(layer, from, to);
+                assert!(played.step(layer) >= step, "{layer:?} started again");
+                assert!(played.step(layer) > Some(0));
+                let engine = &played.renderer.engine;
+                assert_eq!(
+                    engine.patch().layer(layer).filter.cutoff,
+                    to.layer(layer).filter.cutoff
+                );
+                assert_eq!(
+                    engine.patch().layer(layer).filter.resonance,
+                    to.layer(layer).filter.resonance
+                );
+                assert_eq!(engine.patterns(), Some(&to.patterns));
+                played.run(6_000);
+            }
+
+            // A load selects layer A.
+            played.bridge.control.load_program_unsent(&before);
+            played.run(64);
+            if layer == LayerId::A {
+                assert_eq!(played.step(layer), Some(0), "a load starts it again");
+            }
+        }
+    }
+
+    /// A renderer with the app's side of its queues.
+    struct Played {
+        renderer: Renderer,
+        bridge: SynthEngineBridge,
+        edit_layer: LayerId,
+    }
+
+    impl Played {
+        fn new(edit_layer: LayerId) -> Self {
+            let (audio, bridge) = create_synth_engine_bridge(16);
+            Self {
+                renderer: Renderer::new(audio, &setup(), &options()).unwrap(),
+                bridge,
+                edit_layer,
+            }
+        }
+
+        fn start(&mut self, program: &Program) {
+            self.bridge
+                .control
+                .reload_program_preserving_edit(program, self.edit_layer, false);
+            // Layer B takes over once the layers are set up for it.
+            self.run(9_000);
+            self.bridge
+                .control
+                .set_sequencer_running(LayerTarget::Explicit(self.edit_layer.into()), true);
+            self.run(9_000);
+        }
+
+        fn restore(&mut self, layer: LayerId, from: &Program, to: &Program) {
+            let mut edit_layer = layer;
+            Rev2Player {
+                engine: &self.bridge.control,
+                edit_layer: &mut edit_layer,
+                muted: false,
+            }
+            .restore(from, to);
+            self.run(64);
+        }
+
+        fn run(&mut self, frames: usize) {
+            for _ in 0..frames.div_ceil(64) {
+                render(&mut self.renderer, &mut [0.0; 128]);
+            }
+            self.bridge.view.drain_feedback();
+        }
+
+        fn step(&self, layer: LayerId) -> Option<usize> {
+            let position = self.renderer.engine.pattern_position(layer)?;
+            position.steps[0].map(usize::from)
+        }
+    }
+
+    fn insert_row(row: u8) -> BankEdit {
+        BankEdit::Pattern {
+            pattern: 0,
+            edit: PatternEdit::InsertRow {
+                row,
+                settings: RowSettings::default(),
+            },
+        }
+    }
+
+    fn sequenced(layer: LayerId) -> Program {
+        let mut program = Program::default();
+        program.patterns.layer_mut(layer).apply(insert_row(0));
+        program
     }
 
     fn setup() -> RenderSetup {

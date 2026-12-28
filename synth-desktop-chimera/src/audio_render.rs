@@ -11,14 +11,29 @@ use synth_core::{
     midi::clock::{MidiClockFollower, MidiClockStatus},
     sequencer::PatternBank,
 };
-use synth_desktop_core::{audio::RenderSetup, render::Render, sequencer::SequencerPlaybackStatus};
+use synth_desktop_core::{
+    audio::{RenderSetup, log_audio},
+    render::Render,
+    render_threads::RenderThreads,
+    sequencer::SequencerPlaybackStatus,
+};
+use synth_parallel::ParallelEngine;
 
 use crate::engine::{EngineAudio, EngineCommand, Feedback};
 
+type Engine = SynthEngine<Box<[f32]>, Box<PatternBank>>;
+
 /// Renders the synth on the audio thread.
+///
+/// The callback's thread belongs to the audio system. It is the conductor of
+/// the engine's workers, which render voices beside it and take over its
+/// real-time constraint.
 pub struct Renderer {
     engine_audio: EngineAudio,
-    engine: SynthEngine<Box<[f32]>, Box<PatternBank>>,
+    engine: ParallelEngine<Engine>,
+    /// Frames of the callback whose constraint the workers have; 0 before the
+    /// first.
+    followed_frames: usize,
     /// Hears the clock that the engine hears, whose own follower tells nothing but
     /// the tempo.
     clock: MidiClockFollower,
@@ -28,15 +43,28 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    /// The engine that reads `engine_audio`, for one audio session.
+    /// The engine that reads `engine_audio`, for one audio session. It renders
+    /// on the threads that the automatic choice gives the machine.
     pub fn new(engine_audio: EngineAudio, setup: &RenderSetup) -> Result<Self, String> {
+        Self::with_threads(engine_audio, setup, RenderThreads::AUTO)
+    }
+
+    fn with_threads(
+        engine_audio: EngineAudio,
+        setup: &RenderSetup,
+        threads: RenderThreads,
+    ) -> Result<Self, String> {
         let sample_rate = setup.sample_rate;
         let memory = vec![0.0; delay_memory_len(sample_rate)].into_boxed_slice();
         let engine =
-            SynthEngine::with_patterns(sample_rate, memory).map_err(|error| error.to_string())?;
+            Engine::with_patterns(sample_rate, memory).map_err(|error| error.to_string())?;
+        let engine =
+            ParallelEngine::with_pool(engine, threads.start_live_pool(setup.workgroup.clone())?);
+        log_audio(format!("Render threads: {}", engine.pool().threads()));
         Ok(Self {
             engine_audio,
             engine,
+            followed_frames: 0,
             clock: MidiClockFollower::new(sample_rate),
             reported_clock: None,
             reported_playback: SequencerPlaybackStatus::default(),
@@ -61,7 +89,13 @@ impl Renderer {
 }
 
 impl Render for Renderer {
-    fn prepare(&mut self, _frames: usize) {
+    fn prepare(&mut self, frames: usize) {
+        // The constraint is sized to the callback, so a new size brings a new
+        // one. Should the system refuse, the workers render as they are.
+        if frames != self.followed_frames {
+            let _ = self.engine.follow_conductor();
+            self.followed_frames = frames;
+        }
         while let Ok(command) = self.engine_audio.commands.pop() {
             match command {
                 EngineCommand::Control(message) => {
@@ -125,6 +159,7 @@ mod tests {
         allocations::{self, CountingAllocator},
         audio::{AudioBuffers, MAX_AUDIO_BUF, RenderSetup},
         render::{HostRenderer, RenderBridge},
+        render_threads::RenderThreads,
     };
 
     use crate::{
@@ -140,7 +175,14 @@ mod tests {
 
     #[test]
     fn a_callback_allocates_and_frees_nothing() {
-        let (mut renderer, bridge, host) = renderer();
+        for threads in [1, 4] {
+            allocates_nothing(threads);
+        }
+    }
+
+    /// With `threads` rendering, the callback's own included.
+    fn allocates_nothing(threads: usize) {
+        let (mut renderer, bridge, host) = renderer_on(RenderThreads::fixed(threads));
         let mut output = vec![0.0_f32; (MAX_AUDIO_BUF + 100) * 2];
         let (mut input, mut captured) = RingBuffer::<f32>::new(8192);
 
@@ -309,12 +351,16 @@ mod tests {
     }
 
     fn renderer() -> (HostRenderer<Renderer>, EngineBridge, RenderBridge) {
+        renderer_on(RenderThreads::AUTO)
+    }
+
+    fn renderer_on(threads: RenderThreads) -> (HostRenderer<Renderer>, EngineBridge, RenderBridge) {
         let (bridge, host) = (EngineBridge::new(), RenderBridge::new());
         let setup = RenderSetup {
             sample_rate: SAMPLE_RATE,
             workgroup: None,
         };
-        let renderer = Renderer::new(bridge.rebind(), &setup).unwrap();
+        let renderer = Renderer::with_threads(bridge.rebind(), &setup, threads).unwrap();
         let renderer = HostRenderer::new(host.rebind(), SAMPLE_RATE, renderer);
         (renderer, bridge, host)
     }

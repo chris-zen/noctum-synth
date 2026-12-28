@@ -1,7 +1,7 @@
 # noctum
 
-Userspace Noctum Mini frontend: `synth-prophet` (on `synth-core`) over ALSA (USB UAC2 gadget playback +
-raw MIDI).
+Userspace Noctum Mini frontend: `synth-prophet` or `synth-chimera` (on `synth-core`) over ALSA
+(USB UAC2 gadget playback + raw MIDI). The player chooses the instrument on the panel.
 
 Built into Buildroot images via `external/package/noctum`. Cross-compilation uses
 Docker rustup 1.93 (see `hardware/rpi/Dockerfile`), not Buildroot’s older
@@ -21,8 +21,8 @@ cd hardware/rpi
 | `NOCTUM_AUDIO_OUTPUT` | Image-specific | Initial output on images with both routes. Use `/etc/init.d/S99noctum audio usb` or `/etc/init.d/S99noctum audio onboard` to switch at runtime |
 | `NOCTUM_AUDIO_DEVICE` | Image-specific PCM or ALSA auto-detection | ALSA PCM used by the `onboard` output (S24_3LE / S32 / S16) |
 | `NOCTUM_MIDI_DEVICE` | the port chosen on the panel, else the first `/dev/snd/midi*` | Raw MIDI device path; a fixed path ignores the panel's MIDI input choice |
-| `NOCTUM_SETTINGS` | `/data/config/noctum-settings` | File that keeps the audio output, MIDI port, MIDI channel and Noctum Remote and filter oversampling choices made on the panel; it wins over `NOCTUM_AUDIO_OUTPUT` |
-| `NOCTUM_PROGRAMS` | `/data/programs` | Directory of the stored programs, one file per bank and program (`src/programs.rs`) |
+| `NOCTUM_SETTINGS` | `/data/config/noctum-settings` | File that keeps the instrument, audio output, MIDI port, MIDI channel and Noctum Remote and filter oversampling choices made on the panel; it wins over `NOCTUM_AUDIO_OUTPUT` |
+| `NOCTUM_PROGRAMS` | `/data/programs` | Directory of the stored programs, one file per bank and program (`src/programs.rs`); Chimera's are in its `chimera/` (`src/chimera/programs.rs`) |
 | `NOCTUM_PANEL_SNAPSHOT` | unset | A file that keeps a picture (PPM) of what the screen shows, written at most twice a second: for looking at a board with nobody at its screen |
 | `NOCTUM_AUDIO_CPU` | `1` | Core the audio thread is pinned to (`off` leaves it free). It also gets `SCHED_FIFO` 80 and `mlockall`; a refusal is logged once and the synth plays on |
 | `NOCTUM_IO_CPU` | `0` | Core of every other thread (screen, encoders, MIDI, Noctum Remote, program files); `off` leaves them free. A core the host does not have is skipped |
@@ -33,15 +33,27 @@ cd hardware/rpi
 
 ## Audio threads
 
-The engine renders a period in phases, and
-[`synth-parallel`](../../../synth-parallel) spreads the voice blocks and layer
-effects over `NOCTUM_AUDIO_THREADS` threads
-([Phased Rendering](../../../docs/src/sdk/phased-rendering.md)). The audio thread
+The engines render a period in phases, and
+[`synth-parallel`](../../../synth-parallel) spreads their work over
+`NOCTUM_AUDIO_THREADS` threads: the Rev2's voice blocks and layer effects
+([Phased Rendering](../../../docs/src/sdk/phased-rendering.md)), Chimera's
+voices. One pool serves both instruments. The audio thread
 is the conductor: it applies the control messages, renders its share and writes
 to ALSA. The workers run at its priority, each on a core of its own. Only the
 Orange Pi Zero 2W build defaults to more than one thread; measured times per
 thread count and oversampling setting are in the
 [Orange Pi README](../../orange-pi/README.md#audio-threads).
+
+## Instruments
+
+`src/instrument.rs` names them and holds the choice. Both engines are built at
+start and live for the whole run, so a change allocates nothing: the audio
+thread fades out, the one left lets go (`src/rack.rs`), and the other fades in.
+The Rev2 cannot cut what sounds, so after it is left it renders unheard until
+silent, for 20 s at the most. MIDI and the panel (`src/panel/any.rs`, an enum
+over the instruments' panels) follow the choice. Chimera's own parts are in
+`src/chimera/`. What the player sees is in the
+[Orange Pi README](../../orange-pi/README.md#instruments).
 
 ## Build features
 
@@ -64,8 +76,9 @@ Buildroot takes the feature set from `BR2_PACKAGE_NOCTUM_FEATURES`, which defaul
 ## Front panel
 
 On the Orange Pi image `noctum` also runs the front panel: `src/panel/` samples
-five encoders and sends the Prophet Rev2 UI of `synth-prophet-rev2-panel`
-(built on `synth-panel`) to the ILI9341 screen, in two threads. The audio loop
+five encoders and sends the UI of the instrument's panel crate
+(`synth-prophet-rev2-panel` or `synth-chimera-panel`, built on `synth-panel`)
+to the ILI9341 screen, in two threads. The audio loop
 (`report_to_panel` in `src/main.rs`) writes the shared `UiStatus` and `PatchMirror`; the screen thread
 turns the panel's requests into `AudioCommand`s. The device code (`src/devices/`:
 GPIO character device, spidev) and the screen (`src/screen/`: ILI9341, canvas)
@@ -139,6 +152,10 @@ workers sleep and wake as they do between periods. Each case prints a `threads`
 line per thread: busy and waiting time per block. Stage profiles are of a
 render on one thread, so they are the work of the engine, not the time of a
 period.
+
+`bench-chimera` takes `--threads N` too. It plays every factory patch of Chimera
+with all voices sounding and prints the mean and worst time of a period, and a
+check sum of the output that no number of threads changes.
 
 Offline (no ALSA) timing of the engine against the ALSA period budget
 (`NOCTUM_PERIOD_FRAMES`, default 512 → ~10.67 ms). Uses the same

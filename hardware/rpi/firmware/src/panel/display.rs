@@ -8,18 +8,19 @@ use std::{
 	time::{Duration, Instant},
 };
 
-use embedded_graphics::prelude::{DrawTargetExt, Point};
+use embedded_graphics::{
+	draw_target::Translated,
+	prelude::{DrawTargetExt, Point},
+};
 
+use synth_chimera_panel::{Buffers as ChimeraBuffers, PatchMirror as ChimeraMirror};
 use synth_prophet_rev2_panel::{
-	Host, Panel, PatchMirror, SCREEN_HEIGHT, SCREEN_WIDTH, UiStatus,
+	Host, PatchMirror, SCREEN_HEIGHT, SCREEN_WIDTH, UiStatus,
 	ui::{
 		nav::{Buffers, Input, Instrument},
 		panel::REFRESH_MILLIS,
 		settings::PageSpec,
-		views::{
-			frame::Frame,
-			status_bar::{STATUS_BAR_HEIGHT, StatusBar},
-		},
+		views::status_bar::{STATUS_BAR_HEIGHT, StatusBar},
 	},
 };
 
@@ -28,7 +29,8 @@ use crate::{
 		gpio::{OutputPair, parse_line},
 		spi::SpiDevice,
 	},
-	panel::Settings,
+	instrument::InstrumentKind,
+	panel::{Settings, any::AnyPanel},
 	screen::{
 		DEFAULT_DC, DEFAULT_RESET,
 		bus::SpiBus,
@@ -46,10 +48,15 @@ const MAX_FAILURES: u32 = 20;
 
 /// What a board adds to the panel's [`Host`]: settings pages of its own.
 pub trait Companion: Host {
-	/// The pages of the settings view, none for a board without settings.
-	fn pages(&self) -> &'static [PageSpec] {
+	/// The pages of the settings view while `kind` plays, none for a board
+	/// without settings.
+	fn pages(&self, _kind: InstrumentKind) -> &'static [PageSpec] {
 		&[]
 	}
+
+	/// The panel is a new one, of `kind`: what it asks from now on is that
+	/// instrument's.
+	fn show(&mut self, _kind: InstrumentKind) {}
 
 	/// Whether programs are stored, which the patches view offers to save and
 	/// start again from the init patch for.
@@ -59,13 +66,16 @@ pub trait Companion: Host {
 
 	/// Tells the panel what the pages hold: called every refresh, so that it
 	/// decides itself how often it looks.
-	fn refresh(&mut self, _panel: &mut Panel) {}
+	fn refresh(&mut self, _panel: &mut AnyPanel) {}
 }
 
 /// What the screen thread follows and acts for.
 pub struct Links {
 	pub status: &'static UiStatus,
 	pub mirror: &'static PatchMirror,
+	pub chimera_mirror: &'static ChimeraMirror,
+	/// Which instrument plays.
+	pub active: fn() -> InstrumentKind,
 }
 
 /// Runs the screen until too many sends fail in a row.
@@ -77,10 +87,7 @@ pub fn run(
 	inputs: Receiver<Input>,
 	mut host: impl Companion,
 ) {
-	let mut panel = Panel::new(title, instrument).with_settings(host.pages());
-	if host.program_actions() {
-		panel = panel.with_program_actions();
-	}
+	let mut panel = build(title, instrument, (links.active)(), &mut host);
 	let mut next = Instant::now();
 	let mut failures = 0;
 	loop {
@@ -90,6 +97,12 @@ pub fn run(
 			Err(RecvTimeoutError::Timeout) => None,
 			Err(RecvTimeoutError::Disconnected) => return,
 		};
+		// Another instrument plays: its own panel, from the start.
+		let kind = (links.active)();
+		if kind != panel.kind() {
+			panel = build(title, instrument, kind, &mut host);
+			next = Instant::now();
+		}
 		let now = Instant::now();
 		let tick = now >= next;
 		if tick {
@@ -97,20 +110,17 @@ pub fn run(
 		}
 
 		let mut sent = Ok(());
-		if tick && let Some(bar) = panel.tick(links.status) {
+		if tick && let Some(bar) = panel.tick(&links) {
 			sent = screen.draw_bar(&bar);
 		}
 		// The synth's state first, so that the inputs act on the latest.
-		panel.sync(links.mirror, links.status);
+		panel.sync(&links);
 		host.refresh(&mut panel);
 		for input in first.into_iter().chain(inputs.try_iter()) {
 			panel.handle(input, &mut host);
 		}
-		let mut buffers = Buffers::default();
-		if sent.is_ok()
-			&& let Some(frame) = panel.frame(&mut buffers)
-		{
-			sent = screen.draw_frame(&frame);
+		if sent.is_ok() {
+			sent = screen.draw_panel(&mut panel);
 		}
 
 		if let Some(snapshot) = &mut screen.snapshot {
@@ -130,6 +140,23 @@ pub fn run(
 			}
 		}
 	}
+}
+
+/// A panel for `kind`, which `host` acts for from now on.
+fn build(
+	title: &'static str,
+	instrument: Instrument,
+	kind: InstrumentKind,
+	host: &mut impl Companion,
+) -> AnyPanel {
+	host.show(kind);
+	AnyPanel::new(
+		kind,
+		title,
+		instrument,
+		host.pages(kind),
+		host.program_actions(),
+	)
 }
 
 /// A picture of the screen in a file, written at most twice a second.
@@ -234,12 +261,36 @@ impl<B: Bus> Screen<B> {
 		self.send(0)
 	}
 
+	/// Draws what changed below the status bar, if the panel says anything did.
+	fn draw_panel(&mut self, panel: &mut AnyPanel) -> io::Result<()> {
+		match panel {
+			AnyPanel::Rev2(panel) => {
+				let mut buffers = Buffers::default();
+				match panel.frame(&mut buffers) {
+					Some(frame) => self.draw_bands(|band| {
+						let Ok(()) = frame.draw(band);
+					}),
+					None => Ok(()),
+				}
+			}
+			AnyPanel::Chimera(panel) => {
+				let mut buffers = ChimeraBuffers::default();
+				match panel.frame(&mut buffers) {
+					Some(frame) => self.draw_bands(|band| {
+						let Ok(()) = frame.draw(band);
+					}),
+					None => Ok(()),
+				}
+			}
+		}
+	}
+
 	/// Draws everything below the status bar, a band at a time, and sends the
 	/// bands that differ from what the screen has.
-	fn draw_frame(&mut self, frame: &Frame<'_>) -> io::Result<()> {
+	fn draw_bands(&mut self, mut draw: impl FnMut(&mut Translated<'_, Canvas>)) -> io::Result<()> {
 		for index in 1..BANDS {
 			let top = index as i32 * BAND_ROWS as i32;
-			let Ok(()) = frame.draw(&mut self.band.translated(Point::new(0, -top)));
+			draw(&mut self.band.translated(Point::new(0, -top)));
 			self.send(index)?;
 		}
 		Ok(())
@@ -282,7 +333,11 @@ fn hash(bytes: &[u8]) -> u64 {
 mod tests {
 	use std::{
 		io,
-		sync::{Arc, Mutex, mpsc},
+		sync::{
+			Arc, Mutex,
+			atomic::{AtomicBool, Ordering},
+			mpsc,
+		},
 		thread,
 		time::{Duration, Instant},
 	};
@@ -293,7 +348,10 @@ mod tests {
 		ui::nav::{Buffers, Input, Instrument},
 	};
 
+	use synth_chimera_panel::PatchMirror as ChimeraMirror;
+
 	use crate::{
+		instrument::InstrumentKind,
 		panel::display::{BANDS, Companion, Links, Screen, hash, run},
 		screen::ili9341::{Bus, Panel as Controller, Rotation},
 	};
@@ -366,14 +424,21 @@ mod tests {
 
 		let mut buffers = Buffers::default();
 		let frame = panel.frame(&mut buffers).unwrap();
-		screen.draw_frame(&frame).unwrap();
+		let mut draw = || {
+			screen
+				.draw_bands(|band| {
+					let Ok(()) = frame.draw(band);
+				})
+				.unwrap();
+		};
+		draw();
 		let first = wire.writes() - blank;
 		assert!(
 			first >= BANDS / 2,
 			"a whole screen of content sent {first} bands"
 		);
 
-		screen.draw_frame(&frame).unwrap();
+		draw();
 		assert_eq!(
 			wire.writes() - blank,
 			first,
@@ -419,6 +484,8 @@ mod tests {
 		let links = Links {
 			status: Box::leak(Box::new(UiStatus::new())),
 			mirror: Box::leak(Box::new(PatchMirror::new())),
+			chimera_mirror: Box::leak(Box::new(ChimeraMirror::new())),
+			active: || InstrumentKind::Rev2,
 		};
 		let controls = Arc::new(Mutex::new(Vec::new()));
 		let (sender, inputs) = mpsc::channel();
@@ -437,6 +504,69 @@ mod tests {
 
 		assert_eq!(controls.lock().unwrap().len(), 1);
 		assert!(wire.writes() > blank, "the screen was not redrawn");
+	}
+
+	#[test]
+	fn the_screen_takes_the_panel_of_the_instrument_that_plays() {
+		static KIND: AtomicBool = AtomicBool::new(false);
+		struct Shown(Arc<Mutex<Vec<InstrumentKind>>>, Arc<Mutex<usize>>);
+
+		impl Companion for Shown {
+			fn show(&mut self, kind: InstrumentKind) {
+				self.0.lock().unwrap().push(kind);
+			}
+		}
+
+		impl Host for Shown {
+			fn control(&mut self, _: ControlMessage) -> bool {
+				*self.1.lock().unwrap() += 1;
+				true
+			}
+
+			fn load_program(&mut self, _: u8, _: u8) -> bool {
+				false
+			}
+		}
+
+		let wire = Wire::default();
+		let screen = screen(&wire);
+		let links = Links {
+			status: Box::leak(Box::new(UiStatus::new())),
+			mirror: Box::leak(Box::new(PatchMirror::new())),
+			chimera_mirror: Box::leak(Box::new(ChimeraMirror::new())),
+			active: || {
+				if KIND.load(Ordering::Relaxed) {
+					InstrumentKind::Chimera
+				} else {
+					InstrumentKind::Rev2
+				}
+			},
+		};
+		let (kinds, controls) = (Arc::default(), Arc::default());
+		let host = Shown(Arc::clone(&kinds), Arc::clone(&controls));
+		let (sender, inputs) = mpsc::channel();
+		let thread = thread::spawn(move || run(screen, "TEST", instrument(), links, inputs, host));
+
+		let wait = |done: &dyn Fn() -> bool| {
+			let deadline = Instant::now() + Duration::from_secs(5);
+			while !done() {
+				assert!(Instant::now() < deadline, "the screen did not follow");
+				thread::sleep(Duration::from_millis(5));
+			}
+		};
+		wait(&|| kinds.lock().unwrap().len() == 1);
+		let before = wire.writes();
+		KIND.store(true, Ordering::Relaxed);
+		wait(&|| kinds.lock().unwrap().len() == 2 && wire.writes() > before);
+		sender.send(Input::ValueTurn(0, 1)).unwrap();
+		wait(&|| *controls.lock().unwrap() == 1);
+		drop(sender);
+		thread.join().unwrap();
+
+		assert_eq!(
+			*kinds.lock().unwrap(),
+			[InstrumentKind::Rev2, InstrumentKind::Chimera]
+		);
 	}
 
 	#[test]
