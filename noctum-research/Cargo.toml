@@ -1,0 +1,23 @@
+[package]
+name = "noctum-research"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Offline oscillator experiments, reference models, and comparison metrics"
+
+[features]
+default = ["wide-4"]
+wide-1 = ["noctum-core/wide-1"]
+wide-4 = ["noctum-core/wide-4"]
+wide-8 = ["noctum-core/wide-8"]
+fast-math = ["noctum-core/fast-math"]
+oscillator-polyblep = ["noctum-core/oscillator-polyblep"]
+profiling = ["noctum-core/profiling"]
+
+[dependencies]
+noctum-core = { path = "../noctum-core", default-features = false, features = ["filter-all", "measured-oscillator", "serde"] }
+libm = "0.2"
+
+[dev-dependencies]
+noctum-hesper = { path = "../noctum-hesper", default-features = false, features = ["engine-all", "filter-all", "serde"] }

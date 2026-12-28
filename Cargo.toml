@@ -1,5 +1,5 @@
 [workspace]
-members = ["synth-analysis", "synth-chimera", "synth-chimera-panel", "synth-core", "synth-panel", "synth-prophet-rev2-panel", "synth-placement", "synth-parallel", "synth-prophet", "synth-research", "synth-desktop", "synth-desktop-chimera", "synth-desktop-core", "synth-desktop-rev2", "synth-tools", "synth-capture"]
+members = ["noctum-analysis", "noctum-selkie", "noctum-selkie-panel", "noctum-core", "noctum-panel", "noctum-hesper-panel", "noctum-placement", "noctum-parallel", "noctum-hesper", "noctum-research", "noctum-desktop", "noctum-desktop-selkie", "noctum-desktop-core", "noctum-desktop-hesper", "noctum-tools", "noctum-capture"]
 resolver = "2"
 
 [workspace.package]
@@ -11,20 +11,20 @@ license = "MIT"
 lto = "thin"
 
 # Spectral analysis is far too slow unoptimised, in tests and in debug apps.
-[profile.dev.package.synth-analysis]
+[profile.dev.package.noctum-analysis]
 opt-level = 3
 
 [profile.dev.package.rustfft]
 opt-level = 3
 
 # The golden tests of the panel draw tens of thousands of screens.
-[profile.dev.package.synth-prophet-rev2-panel]
+[profile.dev.package.noctum-hesper-panel]
 opt-level = 2
 
-[profile.dev.package.synth-chimera-panel]
+[profile.dev.package.noctum-selkie-panel]
 opt-level = 2
 
-[profile.dev.package.synth-panel]
+[profile.dev.package.noctum-panel]
 opt-level = 2
 
 [profile.dev.package.u8g2-fonts]

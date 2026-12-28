@@ -32,10 +32,10 @@ Three things vary independently, and the book follows them:
 
 - **Instruments** are front panels: the parameters, the voice and the modulation
   layout. The [Prophet Rev2](instruments/prophet-rev2/overview.md) is the first;
-  [Chimera](instruments/chimera/overview.md), a mono synth that so far runs on
+  [Selkie](instruments/selkie/overview.md), a mono synth that so far runs on
   the desktop, is the second.
 - **Sound parts** (oscillators, filters, effects) are shared by every
-  instrument. They are in the `synth-core` crate.
+  instrument. They are in the `noctum-core` crate.
 - **Platforms** are what it runs on: the [desktop app](apps/desktop.md), the
   Daisy Seed and the Raspberry Pi.
 

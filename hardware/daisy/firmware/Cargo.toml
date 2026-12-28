@@ -10,46 +10,46 @@ rust-version.workspace = true
 [features]
 # The Micro 6, as `FEATURES_micro-6` in ../Makefile.
 default = ["fast-math", "wide-3", "voice-block-3", "voice-packs-2", "layers-2", "downsampling", "filter-ota-lite", "engine-analog-fast", "reverb-fdn4", "screen"]
-audio-profiling = ["diagnostics", "synth-prophet/profiling"]
+audio-profiling = ["diagnostics", "noctum-hesper/profiling"]
 diagnostics = []
-fast-math = ["synth-prophet/fast-math"]
-wide-4 = ["synth-prophet/wide-4"]
-wide-3 = ["synth-prophet/wide-3"]
-wide-2 = ["synth-prophet/wide-2"]
-wide-1 = ["synth-prophet/wide-1"]
-voice-block-4 = ["synth-prophet/voice-block-4"]
-voice-block-1 = ["synth-prophet/voice-block-1"]
-voice-block-2 = ["synth-prophet/voice-block-2"]
-voice-block-3 = ["synth-prophet/voice-block-3"]
-voice-packs-1 = ["synth-prophet/voice-packs-1"]
-voice-packs-2 = ["synth-prophet/voice-packs-2"]
-voice-packs-3 = ["synth-prophet/voice-packs-3"]
-voice-packs-4 = ["synth-prophet/voice-packs-4"]
-voice-packs-6 = ["synth-prophet/voice-packs-6"]
-voice-packs-8 = ["synth-prophet/voice-packs-8"]
-downsampling = ["synth-prophet/downsampling"]
-downsampling-3-2 = ["synth-prophet/downsampling-3-2"]
-downsampling-4-3 = ["synth-prophet/downsampling-4-3"]
+fast-math = ["noctum-hesper/fast-math"]
+wide-4 = ["noctum-hesper/wide-4"]
+wide-3 = ["noctum-hesper/wide-3"]
+wide-2 = ["noctum-hesper/wide-2"]
+wide-1 = ["noctum-hesper/wide-1"]
+voice-block-4 = ["noctum-hesper/voice-block-4"]
+voice-block-1 = ["noctum-hesper/voice-block-1"]
+voice-block-2 = ["noctum-hesper/voice-block-2"]
+voice-block-3 = ["noctum-hesper/voice-block-3"]
+voice-packs-1 = ["noctum-hesper/voice-packs-1"]
+voice-packs-2 = ["noctum-hesper/voice-packs-2"]
+voice-packs-3 = ["noctum-hesper/voice-packs-3"]
+voice-packs-4 = ["noctum-hesper/voice-packs-4"]
+voice-packs-6 = ["noctum-hesper/voice-packs-6"]
+voice-packs-8 = ["noctum-hesper/voice-packs-8"]
+downsampling = ["noctum-hesper/downsampling"]
+downsampling-3-2 = ["noctum-hesper/downsampling-3-2"]
+downsampling-4-3 = ["noctum-hesper/downsampling-4-3"]
 # The reverb of the Reverb effect: at most one, none is the Schroeder.
-reverb-fdn4 = ["synth-prophet/reverb-fdn4"]
-reverb-fdn8 = ["synth-prophet/reverb-fdn8"]
-reverb-fdn16 = ["synth-prophet/reverb-fdn16"]
-reverb-plate = ["synth-prophet/reverb-plate"]
-reverb-hall = ["synth-prophet/reverb-hall"]
-reverb-spring = ["synth-prophet/reverb-spring"]
-reverb-convolution = ["synth-prophet/reverb-convolution"]
+reverb-fdn4 = ["noctum-hesper/reverb-fdn4"]
+reverb-fdn8 = ["noctum-hesper/reverb-fdn8"]
+reverb-fdn16 = ["noctum-hesper/reverb-fdn16"]
+reverb-plate = ["noctum-hesper/reverb-plate"]
+reverb-hall = ["noctum-hesper/reverb-hall"]
+reverb-spring = ["noctum-hesper/reverb-spring"]
+reverb-convolution = ["noctum-hesper/reverb-convolution"]
 # Compiles every reverb for the benchmarks; it picks none.
-reverb-all = ["synth-prophet/reverb-all"]
-filter-cascaded-svf = ["synth-prophet/filter-cascaded-svf"]
-filter-ota-cascade = ["synth-prophet/filter-ota-cascade"]
-filter-ota-lite = ["synth-prophet/filter-ota-lite"]
-filter-transistor-ladder = ["synth-prophet/filter-transistor-ladder"]
-filter-state-variable = ["synth-prophet/filter-state-variable"]
-filter-pass-through = ["synth-prophet/filter-pass-through"]
+reverb-all = ["noctum-hesper/reverb-all"]
+filter-cascaded-svf = ["noctum-hesper/filter-cascaded-svf"]
+filter-ota-cascade = ["noctum-hesper/filter-ota-cascade"]
+filter-ota-lite = ["noctum-hesper/filter-ota-lite"]
+filter-transistor-ladder = ["noctum-hesper/filter-transistor-ladder"]
+filter-state-variable = ["noctum-hesper/filter-state-variable"]
+filter-pass-through = ["noctum-hesper/filter-pass-through"]
 layers-2 = []
-oscillator-polyblep = ["synth-prophet/oscillator-polyblep"]
-engine-analog-rev2 = ["synth-prophet/engine-analog-rev2"]
-engine-analog-fast = ["synth-prophet/engine-analog-fast"]
+oscillator-polyblep = ["noctum-hesper/oscillator-polyblep"]
+engine-analog = ["noctum-hesper/engine-analog"]
+engine-analog-fast = ["noctum-hesper/engine-analog-fast"]
 # The front panel: the 320x240 screen and its five encoders. It adds about
 # 90 KB to an image that must fit in the 480 KB boot window.
 screen = ["dep:embedded-hal-async", "dep:embedded-hal-bus", "dep:lcd-async"]
@@ -59,31 +59,31 @@ test-pattern = []
 usb-audio-test-tone = []
 usb-audio-raw-test = []
 bench-factory-banks = ["dep:tools-micro"]
-# Times the Chimera engine.
-bench-chimera = ["dep:synth-chimera"]
-# The Chimera firmware (src/bin/chimera-micro.rs and src/chimera). The Rev2
+# Times the Selkie engine.
+bench-selkie = ["dep:noctum-selkie"]
+# The Selkie firmware (src/bin/selkie-micro.rs and src/selkie). Hesper
 # firmware neither needs it nor changes with it.
-chimera = ["dep:synth-chimera", "dep:synth-chimera-panel"]
+selkie = ["dep:noctum-selkie", "dep:noctum-selkie-panel"]
 # Gives the codec silence, and USB audio and the meter what the engine plays: for
 # tests that nobody should have to hear.
-chimera-silent-codec = ["chimera"]
-# Lets the Chimera firmware write user patches to the QSPI flash, in a region of
+selkie-silent-codec = ["selkie"]
+# Lets the Selkie firmware write user patches to the QSPI flash, in a region of
 # its own. Without it the flash is only read.
-chimera-storage-write = ["chimera"]
-# Makes the Chimera firmware play and check itself. It writes to a flash in SDRAM.
-chimera-self-test = ["chimera-silent-codec"]
+selkie-storage-write = ["selkie"]
+# Makes the Selkie firmware play and check itself. It writes to a flash in SDRAM.
+selkie-self-test = ["selkie-silent-codec"]
 
 [dependencies]
 embassy-sync.workspace = true
 embedded-graphics = "0.8"
 heapless = "0.9"
 u8g2-fonts = "0.7"
-synth-chimera = { workspace = true, optional = true }
-synth-chimera-panel = { workspace = true, optional = true }
-synth-core.workspace = true
-synth-panel.workspace = true
-synth-prophet.workspace = true
-synth-prophet-rev2-panel.workspace = true
+noctum-selkie = { workspace = true, optional = true }
+noctum-selkie-panel = { workspace = true, optional = true }
+noctum-core.workspace = true
+noctum-panel.workspace = true
+noctum-hesper.workspace = true
+noctum-hesper-panel.workspace = true
 wmidi.workspace = true
 tools-micro = { path = "tools-micro", optional = true }
 
@@ -129,16 +129,16 @@ test = false
 bench = false
 
 [[bin]]
-name = "chimera-micro"
-path = "src/bin/chimera-micro.rs"
-required-features = ["chimera"]
+name = "selkie-micro"
+path = "src/bin/selkie-micro.rs"
+required-features = ["selkie"]
 test = false
 bench = false
 
 [[bin]]
-name = "bench-chimera"
-path = "src/bin/bench-chimera.rs"
-required-features = ["bench-chimera"]
+name = "bench-selkie"
+path = "src/bin/bench-selkie.rs"
+required-features = ["bench-selkie"]
 test = false
 bench = false
 

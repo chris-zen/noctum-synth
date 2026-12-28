@@ -926,6 +926,41 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8d5439c4ad607c3c23abf66de8c8bf57ba8adcd1f129e699851a6e43935d339d"
 
 [[package]]
+name = "noctum-core"
+version = "0.1.0"
+dependencies = [
+ "heapless",
+ "libm",
+ "micromath",
+ "noctum-placement",
+ "rand_core 0.10.1",
+ "rand_pcg",
+ "wide",
+]
+
+[[package]]
+name = "noctum-hesper"
+version = "0.1.0"
+dependencies = [
+ "heapless",
+ "libm",
+ "noctum-core",
+ "noctum-placement",
+]
+
+[[package]]
+name = "noctum-hesper-panel"
+version = "0.1.0"
+dependencies = [
+ "embedded-graphics",
+ "heapless",
+ "noctum-core",
+ "noctum-hesper",
+ "noctum-panel",
+ "u8g2-fonts",
+]
+
+[[package]]
 name = "noctum-micro"
 version = "0.1.0"
 dependencies = [
@@ -945,17 +980,52 @@ dependencies = [
  "embedded-hal-bus",
  "heapless",
  "lcd-async",
+ "noctum-core",
+ "noctum-hesper",
+ "noctum-hesper-panel",
+ "noctum-panel",
+ "noctum-selkie",
+ "noctum-selkie-panel",
  "panic-probe",
  "static_cell",
- "synth-chimera",
- "synth-chimera-panel",
- "synth-core",
- "synth-panel",
- "synth-prophet",
- "synth-prophet-rev2-panel",
  "tools-micro",
  "u8g2-fonts",
  "wmidi",
+]
+
+[[package]]
+name = "noctum-panel"
+version = "0.1.0"
+dependencies = [
+ "embedded-graphics",
+ "heapless",
+ "noctum-core",
+ "u8g2-fonts",
+]
+
+[[package]]
+name = "noctum-placement"
+version = "0.1.0"
+
+[[package]]
+name = "noctum-selkie"
+version = "0.1.0"
+dependencies = [
+ "heapless",
+ "libm",
+ "noctum-core",
+ "noctum-placement",
+]
+
+[[package]]
+name = "noctum-selkie-panel"
+version = "0.1.0"
+dependencies = [
+ "embedded-graphics",
+ "heapless",
+ "noctum-core",
+ "noctum-panel",
+ "noctum-selkie",
 ]
 
 [[package]]
@@ -1281,76 +1351,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
-]
-
-[[package]]
-name = "synth-chimera"
-version = "0.1.0"
-dependencies = [
- "heapless",
- "libm",
- "synth-core",
- "synth-placement",
-]
-
-[[package]]
-name = "synth-chimera-panel"
-version = "0.1.0"
-dependencies = [
- "embedded-graphics",
- "heapless",
- "synth-chimera",
- "synth-core",
- "synth-panel",
-]
-
-[[package]]
-name = "synth-core"
-version = "0.1.0"
-dependencies = [
- "heapless",
- "libm",
- "micromath",
- "rand_core 0.10.1",
- "rand_pcg",
- "synth-placement",
- "wide",
-]
-
-[[package]]
-name = "synth-panel"
-version = "0.1.0"
-dependencies = [
- "embedded-graphics",
- "heapless",
- "synth-core",
- "u8g2-fonts",
-]
-
-[[package]]
-name = "synth-placement"
-version = "0.1.0"
-
-[[package]]
-name = "synth-prophet"
-version = "0.1.0"
-dependencies = [
- "heapless",
- "libm",
- "synth-core",
- "synth-placement",
-]
-
-[[package]]
-name = "synth-prophet-rev2-panel"
-version = "0.1.0"
-dependencies = [
- "embedded-graphics",
- "heapless",
- "synth-core",
- "synth-panel",
- "synth-prophet",
- "u8g2-fonts",
 ]
 
 [[package]]

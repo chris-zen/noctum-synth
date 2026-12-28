@@ -1,7 +1,7 @@
 //! Pure MIDI-to-engine control translation shared by firmware and host tests.
 
-use synth_core::midi::clock::MidiRealtimeEvent;
-use synth_prophet::rev2::{ControlMessage, GlobalParam, TransportCommand, midi as rev2};
+use noctum_core::midi::clock::MidiRealtimeEvent;
+use noctum_hesper::instrument::{ControlMessage, GlobalParam, TransportCommand, midi as rev2};
 use wmidi::MidiMessage;
 
 pub fn realtime_to_control(
@@ -122,11 +122,11 @@ pub fn message_to_controls(
 
 #[cfg(test)]
 mod tests {
-    use synth_prophet::{
-        rev2::midi as rev2,
-        rev2::{ControlMessage, FilterParam, LayerId, LayerTarget, ParamId},
+    use noctum_hesper::{
+        instrument::midi as rev2,
+        instrument::{ControlMessage, FilterParam, LayerId, LayerTarget, ParamId},
     };
-    use synth_prophet_rev2_panel::UiStatus;
+    use noctum_hesper_panel::UiStatus;
     use wmidi::MidiMessage;
 
     use super::{message_to_control, message_to_controls};

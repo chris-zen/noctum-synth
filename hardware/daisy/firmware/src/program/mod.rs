@@ -8,7 +8,7 @@ pub mod task;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
-use synth_prophet::rev2::{PatchName, StoredProgram};
+use noctum_hesper::instrument::{PatchName, StoredProgram};
 
 pub const STORAGE_QUEUE_CAPACITY: usize = 2;
 
@@ -54,9 +54,9 @@ pub type ProgramStorageQueue =
 #[cfg(target_arch = "arm")]
 use embassy_daisy::qspi::QspiFlash;
 #[cfg(target_arch = "arm")]
-use store::{InitStatus, ProgramStore};
+use noctum_hesper::instrument::ProgramPatterns;
 #[cfg(target_arch = "arm")]
-use synth_prophet::rev2::ProgramPatterns;
+use store::{InitStatus, ProgramStore};
 
 /// Opens the storage, loads the program played last into `engine`, and returns
 /// the store and that program's bank.

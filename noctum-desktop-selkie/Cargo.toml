@@ -1,0 +1,29 @@
+[package]
+name = "noctum-desktop-selkie"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "The Selkie instrument for the desktop app: its engine as the audio renderer, its panel, MIDI and patches"
+
+[features]
+# Lets the tests of the app read the queues (src/test_support.rs). For
+# dev-dependencies.
+test-support = []
+
+[dependencies]
+noctum-analysis = { path = "../noctum-analysis", version = "0.1.0" }
+noctum-selkie = { path = "../noctum-selkie", version = "0.1.0" }
+noctum-core = { path = "../noctum-core", version = "0.1.0" }
+noctum-desktop-core = { path = "../noctum-desktop-core", version = "0.1.0" }
+noctum-parallel = { path = "../noctum-parallel", version = "0.1.0", default-features = false }
+
+eframe = "0.34"
+rtrb = "0.3"
+parking_lot = "0.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+noctum-desktop-core = { path = "../noctum-desktop-core", version = "0.1.0", features = ["test-support"] }
+tempfile = "3.27.0"

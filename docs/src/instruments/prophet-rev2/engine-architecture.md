@@ -4,11 +4,11 @@ This page describes implementation ownership and data flow. It is intentionally
 separate from the Synthesizer guide, where the same signal path is explained in
 musical terms.
 
-The engine described here is the Prophet Rev2 in `synth_prophet::rev2`:
+The engine described here is the Prophet Rev2 in `noctum_hesper::instrument`:
 `SynthEngine`, `LayerEngine`, `VoicePool`, `VoiceBlock`, `VoiceDriver` and the
 shaper types all live there. The voice-block size (`VOICES_PER_BLOCK`,
 `BLOCK_REGISTERS`), the DSP it runs and `RenderContext` are shared parts
-in `synth-core`, outside the instrument crate; see
+in `noctum-core`, outside the instrument crate; see
 [Shared Parts](../../sdk/shared-parts.md).
 
 `SynthEngine` owns the physical `VoicePool`, effects memory, MIDI clock, rate
@@ -78,7 +78,7 @@ flowchart TD
 ## Rendering a period
 
 `process_interleaved` renders a host buffer in one of two ways, chosen at build
-time by the `synth-prophet` feature `render-phases`.
+time by the `noctum-hesper` feature `render-phases`.
 
 **Per sample** (no `render-phases`; the Daisy builds): each frame runs the whole
 graph. Each layer advances its sequencers and applies their notes, renders each
@@ -142,15 +142,15 @@ flowchart TD
 
 The output is bit-identical to the per-sample render, for every period length:
 each sample sees the same state and every sum keeps its order. The golden
-renders in `synth-prophet/tests/render_golden.rs` and the factory corpus in
+renders in `noctum-hesper/tests/render_golden.rs` and the factory corpus in
 `tests/official_sysex_fixtures/render_golden.rs` check it for each build shape.
 
-The engine plans, applies events and finishes; a `synth_core::jobs::JobRunner`
+The engine plans, applies events and finishes; a `noctum_core::jobs::JobRunner`
 runs the chains. `process_interleaved` uses `SerialExecutor`, which takes a
 step of each chain in turn on the calling thread. `process_interleaved_with`
 takes any runner: only who runs the steps changes, not the output. The engine is
-a `synth_core::jobs::PhasedEngine`, so a host crate can run it without naming the
-instrument. [`synth-parallel`](../../../../synth-parallel) is that crate: a
+a `noctum_core::jobs::PhasedEngine`, so a host crate can run it without naming the
+instrument. [`noctum-parallel`](../../../../noctum-parallel) is that crate: a
 worker pool and a `ParallelEngine` that derefs to the engine for control calls
 and renders with the pool. Its output is checked against the same golden
 checksums, on 1 to 4 threads and with slice caps of 16 to 512 frames (the

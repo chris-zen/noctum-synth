@@ -1,0 +1,31 @@
+---
+description: Put host tooling binaries in noctum-tools, not noctum-core examples
+alwaysApply: true
+---
+
+# Host tooling lives in `noctum-tools`
+
+`noctum-core` is a portable `#![no_std]` library. Do **not** add Cargo
+`examples/` under `noctum-core` for perf harnesses, measurements, generators,
+or other host-only utilities.
+
+## Where to put new tools
+
+1. Add a binary at `noctum-tools/src/bin/<name>.rs`.
+2. Depend on `noctum-core` (and any host-only crates) from
+   [`noctum-tools/Cargo.toml`](noctum-tools/Cargo.toml).
+3. Run with:
+
+```bash
+cargo run --release -p noctum-tools --bin <name>
+```
+
+## Document every tool
+
+When adding or renaming a binary, update [`noctum-tools/README.md`](noctum-tools/README.md)
+in the same change: short purpose, run command, and any CLI args.
+
+## Anti-patterns
+
+- `noctum-core/examples/…` for timing, FFT, file generators, or debug dumps
+- `[[bin]]` / `src/bin` inside `noctum-core` (keeps host CLIs out of the library crate)

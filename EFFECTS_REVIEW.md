@@ -1,16 +1,16 @@
 # Effects review
 
-Scope: `synth-core/src/effects.rs` (all 13 algorithms, delay memory, modulation
-smoothing), the output `LookaheadLimiter`, and how `synth-prophet` (`rev2/layer.rs`,
+Scope: `noctum-core/src/effects.rs` (all 13 algorithms, delay memory, modulation
+smoothing), the output `LookaheadLimiter`, and how `noctum-hesper` (`rev2/layer.rs`,
 `rev2/engine.rs`, `rev2/voice/mod.rs`, `rev2/param_spec.rs`) and the hosts
 (desktop `audio_render.rs`, Daisy `main.rs`) size and drive it. Reviewed at
 `d601ac4b`.
 
 Evidence comes from three places:
 
-- **Probes:** ignored tests in `synth-core/src/effects.rs` `mod review_probes`. All seven
+- **Probes:** ignored tests in `noctum-core/src/effects.rs` `mod review_probes`. All seven
   fail today. Run them with
-  `RUST_MIN_STACK=16777216 cargo test -p synth-core --lib review_probes -- --ignored`.
+  `RUST_MIN_STACK=16777216 cargo test -p noctum-core --lib review_probes -- --ignored`.
 - **Host timing:** a throwaway loop of 2 M samples per effect in a release test build, on an
   Apple M1 Max. It is not committed.
 - **Code reading:** where neither of the above was practical; each such finding says so.
@@ -28,7 +28,7 @@ now no longer ignored, or a new test.
   sweep bottom stays at 0.1 ms. The deepest sweep is shallower than before (it was
   5 ms, partly stuck at the minimum). Test: `flanger_sweep_never_reaches_the_minimum_delay`.
 - **M4:** effect modulation is averaged over the layer's sounding lanes only. Test:
-  `fx_modulation_depth_does_not_depend_on_voice_count` in `synth-prophet`. It gives
+  `fx_modulation_depth_does_not_depend_on_voice_count` in `noctum-hesper`. It gives
   0.25 for one voice and 0.5 for all voices on the old code.
 - **L2:** the behaviour is kept and documented: halving keeps a straight, dotted or
   triplet division on the beat grid. See `param_spec.rs` and
@@ -38,7 +38,7 @@ now no longer ignored, or a new test.
 - **L8:** the Daisy firmware sizes effects memory from the internal DSP rate. That
   saves 384 KB of SDRAM on the default Micro 4 build.
 
-- **D1, D2 (structure):** the DSP now lives in `synth-core/src/dsp/effects/` as
+- **D1, D2 (structure):** the DSP now lives in `noctum-core/src/dsp/effects/` as
   generic blocks:
 
   | Block | Used by |
@@ -53,7 +53,7 @@ now no longer ignored, or a new test.
 
   Each block takes samples, milliseconds, hertz and gains. `EffectType`,
   `EffectParams`, the two-knob curves, clock sync and the selector moved to
-  `synth-prophet/src/rev2/effects.rs`. The test `synth-prophet/tests/effects_golden.rs`
+  `noctum-hesper/src/instrument/effects.rs`. The test `noctum-hesper/tests/effects_golden.rs`
   shows the move is bit-for-bit. Its hashes were pinned before the move. Only the
   mono delay's feedback was reordered beforehand (one rounding step), so the blocks
   share one form.
@@ -313,13 +313,13 @@ use the `exp2` path everywhere.
 
 ## Design
 
-**D1. `synth-core` contains the Rev2's effects list.** `EffectType` (`effects.rs:38`) is,
+**D1. `noctum-core` contains the Rev2's effects list.** `EffectType` (`effects.rs:38`) is,
 item for item, the Rev2's effect menu, including names such as "DDL Stereo", "Phaser Mst"
 and "Flanger 1/2". It also holds Rev2-flavoured fixed constants (`PHASER_*_FEEDBACK`,
 `FLANGER_*`). It does not literally name an instrument, but it is an instrument's panel in
 the generic crate. A second instrument (say a Prophet-08, which has no effects, or another
 synth with different effects) cannot pick a subset or re-tune one without forking the enum.
-*Recommendation:* keep generic building blocks in `synth-core::dsp`:
+*Recommendation:* keep generic building blocks in `noctum-core::dsp`:
 
 - `ModulatedDelay` (fractional read, optional feedback, tone)
 - `AllpassChain`
@@ -329,7 +329,7 @@ synth with different effects) cannot pick a subset or re-tune one without forkin
 
 Each takes `fs` and parameters in physical units (Hz, ms, gain). Move `EffectType`, the
 0..1 parameter curves (ms ranges, rate ranges, feedback constants) and the
-`EffectsState` selector into `synth-prophet::rev2::effects`.
+`EffectsState` selector into `noctum-hesper::rev2::effects`.
 
 **D2. `EffectParams` is a lowest-common-denominator.** `param1`/`param2` mean something
 different for every type, and the per-type mapping lives as magic numbers inside each
@@ -457,8 +457,8 @@ in `hardware/daisy/firmware/PERFORMANCE.md`.
 4. **M2 + D3:** move parameter→coefficient mapping to control rate in physical units.
    This fixes the 24 kHz Daisy mismatch and M5.
 5. **M3, M4:** fix the flanger sweep range and the FX-modulation averaging.
-6. **D1/D2:** move `EffectType`, the curves and the selector into `synth-prophet`; keep the
-   generic delay, all-pass, reverb and waveshaper blocks in `synth-core::dsp`.
+6. **D1/D2:** move `EffectType`, the curves and the selector into `noctum-hesper`; keep the
+   generic delay, all-pass, reverb and waveshaper blocks in `noctum-core::dsp`.
 7. Reverb memory layout on the Daisy (10 % of the block budget), then the delay reads.
 8. Low items as they come up. L6 (distortion ADAA) is worth doing during step 4.
 
@@ -467,7 +467,7 @@ regression test.
 
 ## Reverb algorithms
 
-`synth-core::dsp::effects` holds six reverbs. The Rev2's Reverb type runs the
+`noctum-core::dsp::effects` holds six reverbs. The Rev2's Reverb type runs the
 Schroeder by default, unchanged; `ControlMessage::SetReverbAlgorithm` (the desktop
 settings) picks another.
 

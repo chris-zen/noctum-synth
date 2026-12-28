@@ -35,7 +35,7 @@ The tuned dev executable ran on the board and produced stereo USB audio
 at 48 kHz from a six-note USB MIDI chord, with zero synth underruns
 logged during a seven-second capture.
 
-That capture predates the move to `synth-prophet`. Current load, underrun and
+That capture predates the move to `noctum-hesper`. Current load, underrun and
 temperature measurements are in the
 [Orange Pi performance page](../../docs/src/platforms/orange-pi.md#performance).
 
@@ -243,7 +243,7 @@ that already has the device tree, `make deploy PLATFORM=opizero2w-dev`.
 
 A MIDI controller can do what the encoders do, to use the Mini without them or
 from a distance. The protocol is the Mini's own and sits beside the synth's:
-it uses control changes **40 to 51**, which neither the Rev2 nor the
+it uses control changes **40 to 51**, which neither Hesper nor the
 Prophet-08 map uses, on every MIDI channel (the Remote tab can pick one).
 Those control changes never reach the synth when the remote is on, on the
 channels it listens to.
@@ -286,9 +286,9 @@ layer, `A` or `B`, next to the title.
 
 ## Front panel
 
-The Mini is one of two instruments, the Prophet Rev2 or
-[Chimera](#instruments), and `noctum` runs the front panel of the one chosen.
-The Rev2's UI is the one the Micro uses, from [`synth-prophet-rev2-panel`](../../synth-prophet-rev2-panel):
+The Mini is one of two instruments, Hesper or
+[Selkie](#instruments), and `noctum` runs the front panel of the one chosen.
+Hesper's UI is the one the Micro uses, from [`noctum-hesper-panel`](../../noctum-hesper-panel):
 four views (Patches, Layers, Parameters, Sequencer, with the mod matrix), four
 value encoders under the screen's columns and a control encoder. `noctum` is
 the board: it samples the encoders, sends the pixels and reports what the audio
@@ -404,7 +404,7 @@ items above the value encoders, drawn like the parameters.
 
 | Tab | Item | Does |
 | --- | --- | --- |
-| Synth | Instrument | `Rev2` (the default) or `Chimera`, applied with the lit Apply button ([Instruments](#instruments)) |
+| Synth | Instrument | `Hesper` (the default) or `Selkie`, applied with the lit Apply button ([Instruments](#instruments)) |
 | Audio | Output | Onboard DAC or the USB gadget. Not on an image with one output: the change is refused |
 | Audio | Oversampling | Filter oversampling, `Off` (default), `x2` or `x4`, applied with the lit Apply button. Higher settings cost more time per period |
 | MIDI | Input | `Auto` (the first port) or one of the raw MIDI ports, named by the sound card's id. A port that goes away, or another one chosen, is followed without a restart |
@@ -432,7 +432,7 @@ layer B from the next one. With no channel chosen (Omni), they are 1 and 2.
 
 What you choose is kept in `/data/config/noctum-settings` (`NOCTUM_SETTINGS`
 names another file), one `key=value` line each: `audio_output=onboard|usb`,
-`instrument=rev2|chimera`, `midi_port=<card id>`, `midi_channel=0..15`,
+`instrument=rev2|selkie`, `midi_port=<card id>`, `midi_channel=0..15`,
 `multi_mode=on|off`. The file wins over
 `NOCTUM_AUDIO_OUTPUT` and `/etc/noctum-env`; `NOCTUM_MIDI_DEVICE` (a fixed
 device path) wins over the stored port. Delete the file to go back to the
@@ -440,10 +440,10 @@ image's defaults. The MIDI choices apply even when the panel does not start.
 
 ### Instruments
 
-Settings > **Synth** > Instrument chooses the Rev2 or Chimera. It applies at
+Settings > **Synth** > Instrument chooses Hesper or Selkie. It applies at
 once, with no restart, is kept across restarts, and the screen starts that
-instrument's panel afresh: the status bar says `MINI` for the Rev2 and `CHIMERA`
-for Chimera. Without a kept choice, or with one that cannot be read, the Rev2
+instrument's panel afresh: the status bar says `MINI` for Hesper and `SELKIE`
+for Selkie. Without a kept choice, or with one that cannot be read, Hesper
 plays.
 
 - Only the chosen instrument plays and takes MIDI. The one left lets go of every
@@ -452,30 +452,30 @@ plays.
 - Each keeps its own sound, edits and program, also across restarts.
 - Audio output, MIDI input and channel, Master Volume, Noctum Remote, Autoload
   and the network are the board's: both use them. Filter oversampling and Multi
-  Mode are the Rev2's and are not on Chimera's pages.
-- Noctum Remote stands in for the encoders, so it drives Chimera's panel too.
+  Mode are Hesper's and are not on Selkie's pages.
+- Noctum Remote stands in for the encoders, so it drives Selkie's panel too.
   CC 50 (transport) does nothing there.
 
-Chimera's voices render on the same [audio threads](#audio-threads) as the
+Selkie's voices render on the same [audio threads](#audio-threads) as the
 Rev2. Its views are Patches, Parameters, the mod matrix and Settings.
 
-**Chimera's programs** are the factory's (bank 1 in the list and over MIDI Bank
-Select 0, read-only) and 128 user slots (Bank Select 1), in `chimera/` under the
+**Selkie's programs** are the factory's (bank 1 in the list and over MIDI Bank
+Select 0, read-only) and 128 user slots (Bank Select 1), in `selkie/` under the
 programs directory. A user slot is `<slot>.json`, a patch file of the desktop
 app with its `name` beside it; `edit.json` and `last` keep what plays. A save is
 named after the program the sound came from. An empty slot loads nothing. A
 first start plays the first factory patch. Patterns in a patch file are kept
 when it is saved again, but the Mini does not play them and has no view of them.
 
-**Chimera's MIDI** is that of the desktop app: notes, pitch wheel, mod wheel,
+**Selkie's MIDI** is that of the desktop app: notes, pitch wheel, mod wheel,
 aftertouch, sustain, CC 68 (legato), CC 70 to 79 for the knobs, CC 7 (Master
 Volume), CC 120, 121 and 123, Bank Select and Program Change. MIDI clock and
-transport are followed with Parameters > MISC > Clock set to MIDI. The Rev2's
-SysEx dumps are ignored while Chimera plays.
+transport are followed with Parameters > MISC > Clock set to MIDI. Hesper's
+SysEx dumps are ignored while Selkie plays.
 
 ### Programs
 
-The Mini stores the Rev2's 8 banks of 128 programs, one file each, in
+The Mini stores Hesper's 8 banks of 128 programs, one file each, in
 `/data/programs` (`NOCTUM_PROGRAMS` changes it). A slot with no file is the init
 patch. A file is a patch file (JSON) as the desktop app saves, for example
 `0-004.json` for the fifth program of the first bank. Files are written through a

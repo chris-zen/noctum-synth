@@ -66,35 +66,35 @@ jobs:
       # Only the Mini turns the settings pages on, and it is not in this workspace.
       - name: Front panel with settings pages
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p synth-prophet-rev2-panel --features settings
+        run: cargo test --locked -p noctum-hesper-panel --features settings
 
       # As in a build with another panel that turns them on.
       - name: Front panel with the shell's features but not its own
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p synth-prophet-rev2-panel --features synth-panel/settings,synth-panel/models
+        run: cargo test --locked -p noctum-hesper-panel --features noctum-panel/settings,noctum-panel/models
 
       # The workspace tests leave the settings and the models out.
       - name: Front panel shell with all features
         if: ${{ !cancelled() }}
-        run: cargo test --locked -p synth-panel --all-features
+        run: cargo test --locked -p noctum-panel --all-features
 
-      - name: synth-core feature matrix
+      - name: noctum-core feature matrix
         if: ${{ !cancelled() }}
         env:
           RUST_MIN_STACK: "16777216"
-        run: make -C synth-core test-matrix
+        run: make -C noctum-core test-matrix
 
-      - name: synth-prophet feature matrix
+      - name: noctum-hesper feature matrix
         if: ${{ !cancelled() }}
         env:
           RUST_MIN_STACK: "16777216"
-        run: make -C synth-prophet test-matrix
+        run: make -C noctum-hesper test-matrix
 
-      - name: synth-chimera feature matrix
+      - name: noctum-selkie feature matrix
         if: ${{ !cancelled() }}
         env:
           RUST_MIN_STACK: "16777216"
-        run: make -C synth-chimera test-matrix
+        run: make -C noctum-selkie test-matrix
 
   deny:
     runs-on: ubuntu-24.04

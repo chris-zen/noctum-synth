@@ -1,9 +1,9 @@
 //! The pages of the settings view, as the panel draws them.
 //!
-//! Which page and item a [`SettingChange`](synth_prophet_rev2_panel::ui::settings::SettingChange)
+//! Which page and item a [`SettingChange`](noctum_hesper_panel::ui::settings::SettingChange)
 //! names is the position here: the numbers below say which is which.
 
-use synth_prophet_rev2_panel::ui::settings::{Apply, ItemKind, ItemSpec, PageSpec};
+use noctum_hesper_panel::ui::settings::{Apply, ItemKind, ItemSpec, PageSpec};
 
 use crate::instrument::InstrumentKind;
 
@@ -50,249 +50,249 @@ pub const DISCONNECT: u8 = 3;
 pub const REBOOT: u8 = 0;
 
 /// In the order of [`InstrumentKind::ALL`].
-pub const INSTRUMENTS: [&str; 2] = ["Rev2", "Chimera"];
+pub const INSTRUMENTS: [&str; 2] = ["Hesper", "Selkie"];
 pub const OUTPUTS: [&str; 2] = ["Onboard", "USB"];
 pub const CHANNELS: [&str; 17] = [
-	"Omni", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
+    "Omni", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
 ];
 
 pub const SWITCH: [&str; 2] = ["Off", "On"];
 /// In the order of [`oversampling::CHOICES`](crate::oversampling::CHOICES).
 pub const OVERSAMPLING: [&str; 3] = ["Off", "x2", "x4"];
 
-/// What the settings view holds for `kind`. Items that only the Rev2 has are
-/// left out for Chimera: they come last on their pages, so that the others keep
+/// What the settings view holds for `kind`. Items that only Hesper has are
+/// left out for Selkie: they come last on their pages, so that the others keep
 /// their places.
 pub const fn pages(kind: InstrumentKind) -> &'static [PageSpec] {
-	match kind {
-		InstrumentKind::Rev2 => &PAGES,
-		InstrumentKind::Chimera => &CHIMERA_PAGES,
-	}
+    match kind {
+        InstrumentKind::Hesper => &PAGES,
+        InstrumentKind::Selkie => &SELKIE_PAGES,
+    }
 }
 
 const AUDIO_ITEMS: &[ItemSpec] = &[
-	ItemSpec {
-		label: "Output",
-		kind: ItemKind::Choice {
-			options: &OUTPUTS,
-			apply: Apply::OnApply,
-		},
-	},
-	ItemSpec {
-		label: "Oversampling",
-		kind: ItemKind::Choice {
-			options: &OVERSAMPLING,
-			apply: Apply::OnApply,
-		},
-	},
+    ItemSpec {
+        label: "Output",
+        kind: ItemKind::Choice {
+            options: &OUTPUTS,
+            apply: Apply::OnApply,
+        },
+    },
+    ItemSpec {
+        label: "Oversampling",
+        kind: ItemKind::Choice {
+            options: &OVERSAMPLING,
+            apply: Apply::OnApply,
+        },
+    },
 ];
 
 const MIDI_ITEMS: &[ItemSpec] = &[
-	ItemSpec {
-		label: "Input",
-		kind: ItemKind::Choice {
-			options: &["Auto"],
-			apply: Apply::OnApply,
-		},
-	},
-	ItemSpec {
-		label: "Channel",
-		kind: ItemKind::Value {
-			options: &CHANNELS,
-			apply: Apply::Now,
-		},
-	},
-	ItemSpec {
-		label: "Multi Mode",
-		kind: ItemKind::Value {
-			options: &SWITCH,
-			apply: Apply::Now,
-		},
-	},
+    ItemSpec {
+        label: "Input",
+        kind: ItemKind::Choice {
+            options: &["Auto"],
+            apply: Apply::OnApply,
+        },
+    },
+    ItemSpec {
+        label: "Channel",
+        kind: ItemKind::Value {
+            options: &CHANNELS,
+            apply: Apply::Now,
+        },
+    },
+    ItemSpec {
+        label: "Multi Mode",
+        kind: ItemKind::Value {
+            options: &SWITCH,
+            apply: Apply::Now,
+        },
+    },
 ];
 
 pub static PAGES: [PageSpec; 7] = [
-	PageSpec {
-		title: "Synth",
-		items: &[ItemSpec {
-			label: "Instrument",
-			kind: ItemKind::Choice {
-				options: &INSTRUMENTS,
-				apply: Apply::OnApply,
-			},
-		}],
-	},
-	PageSpec {
-		title: "Audio",
-		items: AUDIO_ITEMS,
-	},
-	PageSpec {
-		title: "MIDI",
-		items: MIDI_ITEMS,
-	},
-	PageSpec {
-		title: "Remote",
-		items: &[
-			ItemSpec {
-				label: "Remote",
-				kind: ItemKind::Value {
-					options: &SWITCH,
-					apply: Apply::Now,
-				},
-			},
-			ItemSpec {
-				label: "Input",
-				kind: ItemKind::Choice {
-					options: &["Auto"],
-					apply: Apply::OnApply,
-				},
-			},
-			ItemSpec {
-				label: "Channel",
-				kind: ItemKind::Value {
-					options: &CHANNELS,
-					apply: Apply::Now,
-				},
-			},
-		],
-	},
-	PageSpec {
-		title: "Patches",
-		items: &[ItemSpec {
-			label: "Autoload",
-			kind: ItemKind::Value {
-				options: &SWITCH,
-				apply: Apply::Now,
-			},
-		}],
-	},
-	PageSpec {
-		title: "Network",
-		items: &[
-			ItemSpec {
-				label: "Network",
-				kind: ItemKind::Info { span: 2 },
-			},
-			// Under the words above.
-			ItemSpec {
-				label: "",
-				kind: ItemKind::Info { span: 1 },
-			},
-			ItemSpec {
-				label: "Scan to join",
-				kind: ItemKind::Qr,
-			},
-			ItemSpec {
-				label: "Wi-Fi",
-				kind: ItemKind::Action {
-					button: "Disconnect",
-					confirm: Some("The Mini leaves the Wi-Fi network."),
-				},
-			},
-		],
-	},
-	PageSpec {
-		title: "System",
-		items: &[ItemSpec {
-			label: "Restart",
-			kind: ItemKind::Action {
-				button: "Reboot",
-				confirm: Some("Patch edits that are not saved are lost."),
-			},
-		}],
-	},
+    PageSpec {
+        title: "Synth",
+        items: &[ItemSpec {
+            label: "Instrument",
+            kind: ItemKind::Choice {
+                options: &INSTRUMENTS,
+                apply: Apply::OnApply,
+            },
+        }],
+    },
+    PageSpec {
+        title: "Audio",
+        items: AUDIO_ITEMS,
+    },
+    PageSpec {
+        title: "MIDI",
+        items: MIDI_ITEMS,
+    },
+    PageSpec {
+        title: "Remote",
+        items: &[
+            ItemSpec {
+                label: "Remote",
+                kind: ItemKind::Value {
+                    options: &SWITCH,
+                    apply: Apply::Now,
+                },
+            },
+            ItemSpec {
+                label: "Input",
+                kind: ItemKind::Choice {
+                    options: &["Auto"],
+                    apply: Apply::OnApply,
+                },
+            },
+            ItemSpec {
+                label: "Channel",
+                kind: ItemKind::Value {
+                    options: &CHANNELS,
+                    apply: Apply::Now,
+                },
+            },
+        ],
+    },
+    PageSpec {
+        title: "Patches",
+        items: &[ItemSpec {
+            label: "Autoload",
+            kind: ItemKind::Value {
+                options: &SWITCH,
+                apply: Apply::Now,
+            },
+        }],
+    },
+    PageSpec {
+        title: "Network",
+        items: &[
+            ItemSpec {
+                label: "Network",
+                kind: ItemKind::Info { span: 2 },
+            },
+            // Under the words above.
+            ItemSpec {
+                label: "",
+                kind: ItemKind::Info { span: 1 },
+            },
+            ItemSpec {
+                label: "Scan to join",
+                kind: ItemKind::Qr,
+            },
+            ItemSpec {
+                label: "Wi-Fi",
+                kind: ItemKind::Action {
+                    button: "Disconnect",
+                    confirm: Some("The Mini leaves the Wi-Fi network."),
+                },
+            },
+        ],
+    },
+    PageSpec {
+        title: "System",
+        items: &[ItemSpec {
+            label: "Restart",
+            kind: ItemKind::Action {
+                button: "Reboot",
+                confirm: Some("Patch edits that are not saved are lost."),
+            },
+        }],
+    },
 ];
 
-static CHIMERA_PAGES: [PageSpec; 7] = [
-	PageSpec {
-		title: "Synth",
-		items: &[ItemSpec {
-			label: "Instrument",
-			kind: ItemKind::Choice {
-				options: &INSTRUMENTS,
-				apply: Apply::OnApply,
-			},
-		}],
-	},
-	PageSpec {
-		title: "Audio",
-		// Without the Rev2's filter oversampling.
-		items: AUDIO_ITEMS.split_at(1).0,
-	},
-	PageSpec {
-		title: "MIDI",
-		// Without the Rev2's Multi Mode.
-		items: MIDI_ITEMS.split_at(2).0,
-	},
-	PageSpec {
-		title: "Remote",
-		items: &[
-			ItemSpec {
-				label: "Remote",
-				kind: ItemKind::Value {
-					options: &SWITCH,
-					apply: Apply::Now,
-				},
-			},
-			ItemSpec {
-				label: "Input",
-				kind: ItemKind::Choice {
-					options: &["Auto"],
-					apply: Apply::OnApply,
-				},
-			},
-			ItemSpec {
-				label: "Channel",
-				kind: ItemKind::Value {
-					options: &CHANNELS,
-					apply: Apply::Now,
-				},
-			},
-		],
-	},
-	PageSpec {
-		title: "Patches",
-		items: &[ItemSpec {
-			label: "Autoload",
-			kind: ItemKind::Value {
-				options: &SWITCH,
-				apply: Apply::Now,
-			},
-		}],
-	},
-	PageSpec {
-		title: "Network",
-		items: &[
-			ItemSpec {
-				label: "Network",
-				kind: ItemKind::Info { span: 2 },
-			},
-			// Under the words above.
-			ItemSpec {
-				label: "",
-				kind: ItemKind::Info { span: 1 },
-			},
-			ItemSpec {
-				label: "Scan to join",
-				kind: ItemKind::Qr,
-			},
-			ItemSpec {
-				label: "Wi-Fi",
-				kind: ItemKind::Action {
-					button: "Disconnect",
-					confirm: Some("The Mini leaves the Wi-Fi network."),
-				},
-			},
-		],
-	},
-	PageSpec {
-		title: "System",
-		items: &[ItemSpec {
-			label: "Restart",
-			kind: ItemKind::Action {
-				button: "Reboot",
-				confirm: Some("Patch edits that are not saved are lost."),
-			},
-		}],
-	},
+static SELKIE_PAGES: [PageSpec; 7] = [
+    PageSpec {
+        title: "Synth",
+        items: &[ItemSpec {
+            label: "Instrument",
+            kind: ItemKind::Choice {
+                options: &INSTRUMENTS,
+                apply: Apply::OnApply,
+            },
+        }],
+    },
+    PageSpec {
+        title: "Audio",
+        // Without Hesper's filter oversampling.
+        items: AUDIO_ITEMS.split_at(1).0,
+    },
+    PageSpec {
+        title: "MIDI",
+        // Without Hesper's Multi Mode.
+        items: MIDI_ITEMS.split_at(2).0,
+    },
+    PageSpec {
+        title: "Remote",
+        items: &[
+            ItemSpec {
+                label: "Remote",
+                kind: ItemKind::Value {
+                    options: &SWITCH,
+                    apply: Apply::Now,
+                },
+            },
+            ItemSpec {
+                label: "Input",
+                kind: ItemKind::Choice {
+                    options: &["Auto"],
+                    apply: Apply::OnApply,
+                },
+            },
+            ItemSpec {
+                label: "Channel",
+                kind: ItemKind::Value {
+                    options: &CHANNELS,
+                    apply: Apply::Now,
+                },
+            },
+        ],
+    },
+    PageSpec {
+        title: "Patches",
+        items: &[ItemSpec {
+            label: "Autoload",
+            kind: ItemKind::Value {
+                options: &SWITCH,
+                apply: Apply::Now,
+            },
+        }],
+    },
+    PageSpec {
+        title: "Network",
+        items: &[
+            ItemSpec {
+                label: "Network",
+                kind: ItemKind::Info { span: 2 },
+            },
+            // Under the words above.
+            ItemSpec {
+                label: "",
+                kind: ItemKind::Info { span: 1 },
+            },
+            ItemSpec {
+                label: "Scan to join",
+                kind: ItemKind::Qr,
+            },
+            ItemSpec {
+                label: "Wi-Fi",
+                kind: ItemKind::Action {
+                    button: "Disconnect",
+                    confirm: Some("The Mini leaves the Wi-Fi network."),
+                },
+            },
+        ],
+    },
+    PageSpec {
+        title: "System",
+        items: &[ItemSpec {
+            label: "Restart",
+            kind: ItemKind::Action {
+                button: "Reboot",
+                confirm: Some("Patch edits that are not saved are lost."),
+            },
+        }],
+    },
 ];

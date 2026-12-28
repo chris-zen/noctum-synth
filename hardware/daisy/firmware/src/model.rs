@@ -3,8 +3,8 @@
 //! Filter / voice / rate choices come from Cargo features (see Makefile).
 //! Call sites should read these constants only.
 
-use synth_core::dsp::{FilterOversampling, FilterType};
-use synth_prophet::rev2::ReverbAlgorithm;
+use noctum_core::dsp::{FilterOversampling, FilterType};
+use noctum_hesper::instrument::ReverbAlgorithm;
 
 #[cfg(not(any(
     feature = "filter-cascaded-svf",
@@ -35,7 +35,7 @@ pub const FILTER_TYPE: FilterType = FilterType::PassThrough;
 
 /// Voice blocks in the engine (`SynthEngineWithMemory`'s `PACKS`) and the
 /// polyphony, both set by the `voice-block-*` and `voice-packs-*` features.
-pub use synth_core::{VOICE_COUNT, VOICE_PACKS};
+pub use noctum_core::{VOICE_COUNT, VOICE_PACKS};
 
 /// The instrument this build is, named after its voice count.
 pub const NAME: &str = match VOICE_COUNT {

@@ -4,7 +4,7 @@ use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use heapless::Deque;
 
-use synth_prophet::rev2::{ControlMessage, LayerTarget, is_layer_setup};
+use noctum_hesper::instrument::{ControlMessage, LayerTarget, is_layer_setup};
 
 // Keep this small so the bounded in-place scan spends negligible time in its
 // critical section even under an NRPN flood.
@@ -151,7 +151,7 @@ fn replaceable_same_field(existing: &ControlMessage, incoming: &ControlMessage) 
 
 #[cfg(test)]
 mod tests {
-    use synth_prophet::rev2::{
+    use noctum_hesper::instrument::{
         ControlMessage, FilterParam, GlobalParam, LayerId, LayerMode, LayerTarget, ModDestination,
         ModMatrixSlot, ModRoute, ModSource, ModulationParam, ParamId, TransportCommand,
     };

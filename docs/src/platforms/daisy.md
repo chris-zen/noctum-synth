@@ -60,15 +60,15 @@ Other things you can do with a profile:
 
 `make` on its own lists the profiles and commands.
 
-### Chimera
+### Selkie
 
-`make chimera` builds and runs [Chimera](../instruments/chimera/overview.md)
+`make selkie` builds and runs [Selkie](../instruments/selkie/overview.md)
 instead, with a debug probe. It runs from RAM and only reads the flash: the
 installed firmware and your programs are back after the next power-up. It plays
 from USB MIDI and has pages of its own on the front panel's screen and encoders.
-`make chimera CHIMERA_STORAGE=write` lets it
+`make selkie SELKIE_STORAGE=write` lets it
 store patches in a part of the flash that nothing else uses. More in the
-[firmware README](../../../hardware/daisy/firmware/README.md#chimera).
+[firmware README](../../../hardware/daisy/firmware/README.md#selkie).
 
 ### Upload over USB, without a probe
 
@@ -98,7 +98,7 @@ stops at start-up and says so in the log.
 A profile is one line in `hardware/daisy/Makefile`:
 
 ```make
-FEATURES_micro-4 = fast-math,wide-2,voice-block-2,voice-packs-2,layers-2,downsampling,filter-ota-lite,engine-analog-rev2,reverb-fdn8,screen
+FEATURES_micro-4 = fast-math,wide-2,voice-block-2,voice-packs-2,layers-2,downsampling,filter-ota-lite,engine-analog,reverb-fdn8,screen
 ```
 
 Every `FEATURES_<name>` variable is a profile and gets all the commands above.
@@ -106,7 +106,7 @@ To try your own mix, pass the line on the command line. You do not have to edit
 the file:
 
 ```sh
-make my-synth FEATURES_my-synth=fast-math,wide-4,voice-block-4,voice-packs-1,downsampling,filter-ota-lite,engine-analog-rev2,reverb-fdn8,screen
+make my-synth FEATURES_my-synth=fast-math,wide-4,voice-block-4,voice-packs-1,downsampling,filter-ota-lite,engine-analog,reverb-fdn8,screen
 ```
 
 `my-synth` here is a four-voice synth with one layer. To build it without running
@@ -160,7 +160,7 @@ it, only one layer of such a program plays.
 | Layers | optional | `layers-2` |
 | Sound rate | at most one | `downsampling` (24 kHz), `downsampling-3-2` (32 kHz), `downsampling-4-3` (36 kHz). With none, 48 kHz. The output is always 48 kHz |
 | Filter | exactly one | `filter-ota-lite`, `filter-transistor-ladder`, `filter-ota-cascade`, `filter-state-variable`, `filter-cascaded-svf`, `filter-pass-through` (no filter, for measuring) |
-| Oscillator | exactly one | `engine-analog-rev2`, or `engine-analog-fast` which costs less |
+| Oscillator | exactly one | `engine-analog`, or `engine-analog-fast` which costs less |
 | Reverb | at most one | `reverb-fdn4`, `-fdn8`, `-fdn16`, `-plate`, `-hall`, `-spring`, `-convolution`. With none, a Schroeder reverb |
 | Front panel | optional | `screen` |
 | Debugging | optional | `diagnostics` (logs and overrun warnings), `audio-profiling` (timing of each part of the engine) |
@@ -181,7 +181,7 @@ Only one can be built in, because all of them together are too big. To compare
 another with the one in Micro 4:
 
 ```sh
-make my-reverb FEATURES_my-reverb=fast-math,wide-2,voice-block-2,voice-packs-2,layers-2,downsampling,filter-ota-lite,engine-analog-rev2,reverb-plate,screen
+make my-reverb FEATURES_my-reverb=fast-math,wide-2,voice-block-2,voice-packs-2,layers-2,downsampling,filter-ota-lite,engine-analog,reverb-plate,screen
 ```
 
 `reverb-convolution` is only for listening: its tail is cut to 0.3 s, it needs
@@ -231,7 +231,7 @@ file: it does not count towards those 480 KiB.
 `firmware/memory-bootloader-sram.x` decides it.
 
 - **ITCM:** the functions marked `#[audio_rate]` or `#[control_rate]` in the
-  source, plus a few maths and memory-copy routines from other libraries. Chimera's
+  source, plus a few maths and memory-copy routines from other libraries. Selkie's
   builds add four functions of `libm` (`firmware/build.rs`).
 - **D2 SRAM:** drawing the screen, storing programs, and reading SysEx. These are
   chosen by module name. Nothing the audio code calls may be here.
@@ -244,10 +244,10 @@ stay in AXI SRAM.
 
 ### Marking new code
 
-The attributes come from the `synth-placement` crate:
+The attributes come from the `noctum-placement` crate:
 
 ```rust
-use synth_placement::audio_rate;
+use noctum_placement::audio_rate;
 
 #[audio_rate]
 pub fn next(&mut self, input: f32) -> f32 {
@@ -297,9 +297,9 @@ How much of the stack is used only shows on a board. The last measurement, of an
 earlier build that left 48 to 50 KiB for it on Micro 4 and Micro 6, found less than
 a quarter free at start-up. These builds have not been measured.
 
-Chimera with its screen, which the probe loads into RAM, measured on 2026-12-27:
+Selkie with its screen, which the probe loads into RAM, measured on 2026-12-27:
 
-| | Room | Chimera |
+| | Room | Selkie |
 | --- | --: | --: |
 | Image, without the D2 code | 480 KiB | 355 KiB |
 | Image and D2 code | 512 KiB | 414 KiB |
@@ -317,7 +317,7 @@ Chimera with its screen, which the probe loads into RAM, measured on 2026-12-27:
 | `0x040000` | The firmware image (`noctum-micro.bin`) |
 | `0x0C0000` | Your programs and their index |
 | `0x500000` | The D2 code (`noctum-micro-d2.bin`), 256 KiB |
-| `0x540000` | Chimera patches, 576 KiB |
+| `0x540000` | Selkie patches, 576 KiB |
 | `0x5D0000` | Nothing |
 | `0x6DA000` | The factory bank for benchmarks, to the end |
 
@@ -334,7 +334,7 @@ These are positions inside the flash chip. Add `0x90000000` to get the address
 Add `diagnostics` to a profile's features to get logs through the debug probe:
 
 ```sh
-DEFMT_LOG=debug make my-debug FEATURES_my-debug=fast-math,wide-2,voice-block-2,voice-packs-2,layers-2,downsampling,filter-ota-lite,engine-analog-rev2,reverb-fdn8,screen,diagnostics
+DEFMT_LOG=debug make my-debug FEATURES_my-debug=fast-math,wide-2,voice-block-2,voice-packs-2,layers-2,downsampling,filter-ota-lite,engine-analog,reverb-fdn8,screen,diagnostics
 ```
 
 The firmware then logs parameter changes (`PARAM:`), full queues and audio
@@ -385,7 +385,7 @@ not touch your stored programs.
 To see what the voices cost without a filter:
 
 ```sh
-make bench-factory-banks-raw FEATURES_raw=fast-math,wide-4,voice-block-4,voice-packs-1,downsampling,filter-pass-through,engine-analog-rev2
+make bench-factory-banks-raw FEATURES_raw=fast-math,wide-4,voice-block-4,voice-packs-1,downsampling,filter-pass-through,engine-analog
 ```
 
 ## USB

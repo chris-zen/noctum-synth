@@ -9,24 +9,24 @@ for doing the latter. How the Rev2 engine cuts a period is described in
 
 | Part | Where | Role |
 | --- | --- | --- |
-| `Chain` | `synth_core::jobs` | Steps that must run in order, such as one voice block over successive slices |
-| `ChainPlan` | `synth_core::jobs` | What a chain's next step waits for |
-| `JobRunner` | `synth_core::jobs` | Runs every step of every chain |
-| `SerialJobs` | `synth_core::jobs` | The runner that uses only the calling thread |
-| `PhasedEngine` | `synth_core::jobs` | An engine that renders through a `JobRunner` |
-| `WorkerPool`, `PoolConfig` | `synth_parallel` | A runner with pinned, real-time worker threads |
-| `ParallelEngine` | `synth_parallel` | A `PhasedEngine` together with its pool |
+| `Chain` | `noctum_core::jobs` | Steps that must run in order, such as one voice block over successive slices |
+| `ChainPlan` | `noctum_core::jobs` | What a chain's next step waits for |
+| `JobRunner` | `noctum_core::jobs` | Runs every step of every chain |
+| `SerialJobs` | `noctum_core::jobs` | The runner that uses only the calling thread |
+| `PhasedEngine` | `noctum_core::jobs` | An engine that renders through a `JobRunner` |
+| `WorkerPool`, `PoolConfig` | `noctum_parallel` | A runner with pinned, real-time worker threads |
+| `ParallelEngine` | `noctum_parallel` | A `PhasedEngine` together with its pool |
 
-`synth-core` and the instrument crates stay `no_std` and own no thread.
-`synth-parallel` is `std` only and names no instrument.
+`noctum-core` and the instrument crates stay `no_std` and own no thread.
+`noctum-parallel` is `std` only and names no instrument.
 
 ## Using it from a host
 
-The Rev2 engine is a `PhasedEngine` when `synth-prophet` is built with
+The Rev2 engine is a `PhasedEngine` when `noctum-hesper` is built with
 `render-phases` (a default feature).
 
 ```rust,ignore
-use synth_parallel::{ParallelEngine, PoolConfig};
+use noctum_parallel::{ParallelEngine, PoolConfig};
 
 let config = PoolConfig {
     worker_cpus: vec![2, 3],
@@ -57,7 +57,7 @@ The Mini's choice of cores and priorities is in
 
 The output does not depend on the runner, the thread count or the slice length:
 it is bit-identical to the serial render, sequencer events included. The
-`parallel_*` tests in `synth-prophet/tests` check it against the serial golden
+`parallel_*` tests in `noctum-hesper/tests` check it against the serial golden
 checksums. Run them with `--release`; `NOCTUM_PARALLEL_GATE=full` runs every
 combination of threads and slice lengths.
 

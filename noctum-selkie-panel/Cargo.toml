@@ -1,0 +1,26 @@
+[package]
+name = "noctum-selkie-panel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Selkie's front panel UI: what a 320x240 screen shows and what its encoders change"
+
+[features]
+# noctum-core needs a lane width and a filter to build. A firmware turns this off
+# and picks its own.
+default = ["standalone"]
+standalone = ["noctum-selkie/wide-4", "noctum-selkie/filter-ota-lite"]
+# A settings view, for a board with settings of its own.
+settings = ["noctum-panel/settings"]
+
+[dependencies]
+noctum-selkie = { path = "../noctum-selkie", default-features = false }
+noctum-core = { path = "../noctum-core", default-features = false }
+noctum-panel = { path = "../noctum-panel", default-features = false, features = ["models"] }
+embedded-graphics = "0.8"
+heapless = "0.9"
+
+[dev-dependencies]
+png = "0.18"
+noctum-panel = { path = "../noctum-panel", default-features = false, features = ["models", "testing"] }

@@ -4,12 +4,12 @@ use wmidi::MidiMessage;
 
 use embassy_daisy::usb::midi::DecodeError;
 
-use synth_prophet::{
+use noctum_hesper::{
+    instrument::{ControlMessage, is_layer_setup, midi as rev2},
     prophet_08::midi as p08,
-    rev2::{ControlMessage, is_layer_setup, midi as rev2},
 };
 
-use synth_prophet_rev2_panel::UiStatus;
+use noctum_hesper_panel::UiStatus;
 
 use crate::{
     midi_control::{message_to_controls, realtime_to_control},
@@ -286,7 +286,7 @@ struct CompletedNrpn {
 }
 
 /// Firmware-only observer used solely to collapse the four transport CCs into
-/// one diagnostic event. Synth parameter decoding remains in `synth-prophet`.
+/// one diagnostic event. Synth parameter decoding remains in `noctum-hesper`.
 #[cfg(feature = "diagnostics")]
 struct NrpnMonitor {
     channels: [NrpnMonitorChannel; 16],
@@ -333,10 +333,10 @@ impl NrpnMonitor {
 mod tests {
     use wmidi::MidiMessage;
 
-    use synth_core::midi::clock::{MidiClockMode, MidiRealtimeEvent};
-    use synth_prophet::{
-        rev2::midi as rev2,
-        rev2::{ControlMessage, FilterParam, GlobalParam, LayerId, LayerTarget, ParamId},
+    use noctum_core::midi::clock::{MidiClockMode, MidiRealtimeEvent};
+    use noctum_hesper::{
+        instrument::midi as rev2,
+        instrument::{ControlMessage, FilterParam, GlobalParam, LayerId, LayerTarget, ParamId},
     };
 
     use crate::midi_control::{message_to_control, message_to_controls, realtime_to_control};

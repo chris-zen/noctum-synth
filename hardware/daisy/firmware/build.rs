@@ -13,11 +13,11 @@ fn main() {
 fn linker_script() -> String {
     let mut script = fs::read_to_string("memory-bootloader-sram.x")
         .expect("failed to read firmware memory-bootloader-sram.x");
-    // Chimera works out its rings and corners with these at each control update.
-    let is_chimera = ["CARGO_FEATURE_CHIMERA", "CARGO_FEATURE_BENCH_CHIMERA"]
+    // Selkie works out its rings and corners with these at each control update.
+    let is_selkie = ["CARGO_FEATURE_SELKIE", "CARGO_FEATURE_BENCH_SELKIE"]
         .iter()
         .any(|feature| env::var_os(feature).is_some());
-    if is_chimera {
+    if is_selkie {
         let pattern = "        *(.text.*micromath*)\n";
         assert!(
             script.contains(pattern),

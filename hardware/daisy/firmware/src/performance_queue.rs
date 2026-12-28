@@ -14,7 +14,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::{TryReceiveError, TrySendError};
 use heapless::Deque;
 
-use synth_prophet::rev2::ControlMessage;
+use noctum_hesper::instrument::ControlMessage;
 
 pub const PERFORMANCE_QUEUE_CAPACITY: usize = 32;
 
@@ -213,8 +213,8 @@ fn merges_into(queued: &ControlMessage, incoming: &ControlMessage) -> bool {
 mod tests {
     use std::vec::Vec;
 
-    use synth_core::midi::clock::MidiRealtimeEvent;
-    use synth_prophet::rev2::ControlMessage;
+    use noctum_core::midi::clock::MidiRealtimeEvent;
+    use noctum_hesper::instrument::ControlMessage;
 
     use super::{Admission, PERFORMANCE_QUEUE_CAPACITY, PerformanceQueue};
 

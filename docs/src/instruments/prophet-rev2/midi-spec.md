@@ -485,7 +485,7 @@ Examples:
 - Request bank 0, program 0: `F0 01 2F 05 00 00 F7`
 - Request edit buffer: `F0 01 2F 06 F7`
 
-The host tool `retrieve_rev2_program` in `synth-tools` sends these requests and
+The host tool `retrieve_rev2_program` in `noctum-tools` sends these requests and
 saves the response. Ensure the Rev2 global **MIDI Sysex Cable** setting includes
 the port you use.
 

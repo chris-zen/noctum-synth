@@ -1,8 +1,8 @@
 //! Non-blocking diagnostics boundary between real-time producers and logging.
 
 #[cfg(feature = "audio-profiling")]
-use synth_core::RenderStage;
-use synth_prophet::rev2::{ModRoute, ModulationParam, ParamId};
+use noctum_core::RenderStage;
+use noctum_hesper::instrument::{ModRoute, ModulationParam, ParamId};
 
 #[derive(Clone, Copy)]
 #[cfg_attr(
@@ -162,8 +162,8 @@ mod enabled {
     use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
     use embassy_sync::channel::Channel;
     #[cfg(feature = "audio-profiling")]
-    use synth_core::RenderStage;
-    use synth_prophet::rev2::{ModRoute, ModulationParam};
+    use noctum_core::RenderStage;
+    use noctum_hesper::instrument::{ModRoute, ModulationParam};
 
     use crate::diagnostics::Event;
 
@@ -312,7 +312,7 @@ mod enabled {
                 Event::AudioStarted => {
                     defmt::info!(
                         "running {}-voice synth engine at 48 kHz, control divisor {}",
-                        synth_core::VOICES_PER_BLOCK * crate::model::VOICE_PACKS,
+                        noctum_core::VOICES_PER_BLOCK * crate::model::VOICE_PACKS,
                         crate::model::CONTROL_DIVISOR
                     )
                 }

@@ -127,7 +127,7 @@ impl PatchTransition {
 mod tests {
     use std::boxed::Box;
 
-    use synth_prophet::rev2::{LayerMode, Patch};
+    use noctum_hesper::instrument::{LayerMode, Patch};
 
     use crate::program_queue::NextProgram;
 

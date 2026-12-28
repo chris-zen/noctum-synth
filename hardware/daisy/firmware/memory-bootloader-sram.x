@@ -29,7 +29,7 @@ SECTIONS
 /* The code with an audio deadline runs from ITCM, the fastest memory and not
    subject to cache misses. It is part of the loaded image and `__pre_init`
    (src/start_up.rs) copies it. A function gets here by being marked
-   `#[audio_rate]` or `#[control_rate]` in its source (the `synth-placement`
+   `#[audio_rate]` or `#[control_rate]` in its source (the `noctum-placement`
    crate), so renaming or moving it changes nothing here. The link fails if the
    64 KiB overflow. */
 SECTIONS
@@ -64,25 +64,25 @@ SECTIONS
         __sd2 = .;
         LONG(0x3244324E) /* "N2D2": the section is present */
         *(.d2 .d2.*)
-        /* Screen. `synth_panel` is what the panels of all instruments share. Its
+        /* Screen. `noctum_panel` is what the panels of all instruments share. Its
            `status` and `mirror` are not here, nor are the ones of
-           `synth_prophet_rev2_panel::ui`: the audio task calls them. */
-        *(.text.*synth_panel4draw* .text.*synth_panel..draw..*)
-        *(.text.*synth_panel7widgets* .text.*synth_panel..widgets..*)
-        *(.text.*synth_panel3nav* .text.*synth_panel..nav..*)
-        *(.text.*synth_panel5views* .text.*synth_panel..views..*)
-        *(.text.*synth_prophet_rev2_panel2ui3nav* .text.*synth_prophet_rev2_panel..ui..nav..*)
-        *(.text.*synth_prophet_rev2_panel2ui5views* .text.*synth_prophet_rev2_panel..ui..views..*)
-        *(.text.*synth_chimera_panel8drawings* .text.*synth_chimera_panel..drawings..* .text.*synth_chimera_panel5graph* .text.*synth_chimera_panel..graph..* .text.*synth_chimera_panel5knobs* .text.*synth_chimera_panel..knobs..* .text.*synth_chimera_panel6matrix* .text.*synth_chimera_panel..matrix..* .text.*synth_chimera_panel5pages* .text.*synth_chimera_panel..pages..* .text.*synth_chimera_panel5panel* .text.*synth_chimera_panel..panel..* .text.*synth_chimera_panel8programs* .text.*synth_chimera_panel..programs..* .text.*synth_chimera_panel2ui* .text.*synth_chimera_panel..ui..*)
+           `noctum_hesper_panel::ui`: the audio task calls them. */
+        *(.text.*noctum_panel4draw* .text.*noctum_panel..draw..*)
+        *(.text.*noctum_panel7widgets* .text.*noctum_panel..widgets..*)
+        *(.text.*noctum_panel3nav* .text.*noctum_panel..nav..*)
+        *(.text.*noctum_panel5views* .text.*noctum_panel..views..*)
+        *(.text.*noctum_hesper_panel2ui3nav* .text.*noctum_hesper_panel..ui..nav..*)
+        *(.text.*noctum_hesper_panel2ui5views* .text.*noctum_hesper_panel..ui..views..*)
+        *(.text.*noctum_selkie_panel8drawings* .text.*noctum_selkie_panel..drawings..* .text.*noctum_selkie_panel5graph* .text.*noctum_selkie_panel..graph..* .text.*noctum_selkie_panel5knobs* .text.*noctum_selkie_panel..knobs..* .text.*noctum_selkie_panel6matrix* .text.*noctum_selkie_panel..matrix..* .text.*noctum_selkie_panel5pages* .text.*noctum_selkie_panel..pages..* .text.*noctum_selkie_panel5panel* .text.*noctum_selkie_panel..panel..* .text.*noctum_selkie_panel8programs* .text.*noctum_selkie_panel..programs..* .text.*noctum_selkie_panel2ui* .text.*noctum_selkie_panel..ui..*)
         *(.text.*noctum_micro2ui7display* .text.*noctum_micro..ui..display*)
         *(.text.*u8g2_fonts*)
         *(.text.*embedded_graphics*)
         *(.text.*lcd_async*)
         /* Program storage and SysEx. */
         *(.text.*noctum_micro7program* .text.*noctum_micro..program*)
-        *(.text.*synth_prophet10prophet_084midi*)
-        *(.text.*synth_prophet4rev24midi*)
-        *(.text.*synth_prophet4rev213patch_storage*)
+        *(.text.*noctum_hesper10prophet_084midi*)
+        *(.text.*noctum_hesper10instrument4midi*)
+        *(.text.*noctum_hesper10instrument13patch_storage*)
         . = ALIGN(4);
         __ed2 = .;
     } > D2_CODE AT> FLASH

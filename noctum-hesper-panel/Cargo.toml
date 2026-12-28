@@ -1,0 +1,33 @@
+[package]
+name = "noctum-hesper-panel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Noctum's Hesper front panel UI: what a 320x240 screen shows and what its encoders change"
+
+[features]
+# The instrument needs an engine, a lane width and a filter to build. A firmware
+# turns this off and picks its own.
+default = ["standalone"]
+standalone = [
+	"noctum-hesper/engine-analog",
+	"noctum-hesper/wide-4",
+	"noctum-hesper/filter-ota-lite",
+]
+
+# Pages of settings that a project describes as data: choices, text, buttons
+# and a QR code, drawn like the parameter pages. A firmware that has none leaves
+# it off and carries none of its state.
+settings = ["noctum-panel/settings"]
+
+[dependencies]
+noctum-core = { path = "../noctum-core", default-features = false }
+noctum-panel = { path = "../noctum-panel", default-features = false }
+noctum-hesper = { path = "../noctum-hesper", default-features = false }
+embedded-graphics = "0.8"
+heapless = "0.9"
+u8g2-fonts = "0.7"
+
+[dev-dependencies]
+noctum-panel = { path = "../noctum-panel", default-features = false, features = ["testing"] }

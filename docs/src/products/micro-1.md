@@ -37,5 +37,5 @@ make bench-factory-banks-micro-1
 ```
 
 Feature set:
-`fast-math,wide-1,voice-block-1,voice-packs-1,filter-ota-lite,engine-analog-rev2,reverb-fdn8,screen`.
+`fast-math,wide-1,voice-block-1,voice-packs-1,filter-ota-lite,engine-analog,reverb-fdn8,screen`.
 See the [Daisy Seed](../platforms/daisy.md) guide for the feature flags.

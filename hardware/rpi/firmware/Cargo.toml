@@ -4,7 +4,7 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
-description = "Noctum Mini — ALSA frontend for synth-core on Raspberry Pi"
+description = "Noctum Mini — ALSA frontend for noctum-core on Raspberry Pi"
 
 [lib]
 name = "noctum"
@@ -35,8 +35,8 @@ name = "bench-factory-banks"
 path = "src/bin/bench-factory-banks.rs"
 
 [[bin]]
-name = "bench-chimera"
-path = "src/bin/bench-chimera.rs"
+name = "bench-selkie"
+path = "src/bin/bench-selkie.rs"
 
 [[bin]]
 name = "bench-torture"
@@ -45,41 +45,41 @@ path = "src/bin/bench-torture.rs"
 [features]
 default = ["perf-zero2"]
 perf-zero2 = [
-	"synth-prophet/wide-1",
-	"synth-prophet/filter-ota-lite",
-	"synth-prophet/filter-oversampling",
-	"synth-prophet/profiling",
-	"synth-prophet/fast-math",
-	"synth-prophet/engine-analog-rev2",
+	"noctum-hesper/wide-1",
+	"noctum-hesper/filter-ota-lite",
+	"noctum-hesper/filter-oversampling",
+	"noctum-hesper/profiling",
+	"noctum-hesper/fast-math",
+	"noctum-hesper/engine-analog",
 ]
 perf-rpi3 = [
-	"synth-prophet/wide-1",
-	"synth-prophet/filter-ota-cascade",
-	"synth-prophet/filter-oversampling",
-	"synth-prophet/profiling",
-	"synth-prophet/fast-math",
-	"synth-prophet/engine-analog-rev2",
+	"noctum-hesper/wide-1",
+	"noctum-hesper/filter-ota-cascade",
+	"noctum-hesper/filter-oversampling",
+	"noctum-hesper/profiling",
+	"noctum-hesper/fast-math",
+	"noctum-hesper/engine-analog",
 ]
 perf-opizero2w = [
-	"synth-prophet/wide-4",
+	"noctum-hesper/wide-4",
 	# Four voices per block fill the four lanes once; with eight, a block takes
 	# two passes. About 20% less time per period in the aarch64 container
 	# (bench-torture, bench-factory-banks).
-	"synth-prophet/voice-block-4",
+	"noctum-hesper/voice-block-4",
 	# Render in phases, so that the voice blocks run on several cores.
-	"synth-prophet/render-phases",
+	"noctum-hesper/render-phases",
 	# The desktop's default filter model.
-	"synth-prophet/filter-ota-cascade",
-	"synth-prophet/filter-oversampling",
-	"synth-prophet/profiling",
-	"synth-prophet/engine-analog-rev2",
+	"noctum-hesper/filter-ota-cascade",
+	"noctum-hesper/filter-oversampling",
+	"noctum-hesper/profiling",
+	"noctum-hesper/engine-analog",
 ]
 perf-rpi4 = [
-	"synth-prophet/wide-4",
-	"synth-prophet/filter-all",
-	"synth-prophet/serde",
-	"synth-prophet/profiling",
-	"synth-prophet/engine-analog-rev2",
+	"noctum-hesper/wide-4",
+	"noctum-hesper/filter-all",
+	"noctum-hesper/serde",
+	"noctum-hesper/profiling",
+	"noctum-hesper/engine-analog",
 ]
 
 [dependencies]
@@ -89,12 +89,12 @@ libc = { workspace = true }
 qrcodegen = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-synth-chimera = { workspace = true, features = ["large-patterns", "serde"] }
-synth-chimera-panel = { workspace = true, features = ["settings"] }
-synth-core = { workspace = true }
-synth-parallel = { workspace = true }
+noctum-selkie = { workspace = true, features = ["large-patterns", "serde"] }
+noctum-selkie-panel = { workspace = true, features = ["settings"] }
+noctum-core = { workspace = true }
+noctum-parallel = { workspace = true }
 # The parallel render needs the engine in phases, on every board.
-synth-prophet = { workspace = true, features = ["render-phases", "large-patterns", "serde"] }
-synth-prophet-rev2-panel = { workspace = true, features = ["settings"] }
+noctum-hesper = { workspace = true, features = ["render-phases", "large-patterns", "serde"] }
+noctum-hesper-panel = { workspace = true, features = ["settings"] }
 u8g2-fonts = { workspace = true }
 wmidi = { workspace = true }

@@ -1,15 +1,15 @@
 ---
-description: Raise RUST_MIN_STACK when running synth-prophet integration tests
+description: Raise RUST_MIN_STACK when running noctum-hesper integration tests
 alwaysApply: true
 ---
 
 # Integration test stack size
 
-`synth-prophet` integration tests (especially `engine_regression`) place a large
+`noctum-hesper` integration tests (especially `engine_regression`) place a large
 `SynthEngine` on the stack. The default Rust thread stack is too small and
 aborts with a stack overflow / out-of-memory-for-stack failure.
 
-Whenever you run `cargo test` that includes `synth-prophet` integration tests
+Whenever you run `cargo test` that includes `noctum-hesper` integration tests
 (`--tests`, `--test engine_regression`, or `--workspace`), set:
 
 ```bash
@@ -19,12 +19,12 @@ RUST_MIN_STACK=16777216
 Example:
 
 ```bash
-RUST_MIN_STACK=16777216 cargo test --quiet -p synth-prophet --tests
+RUST_MIN_STACK=16777216 cargo test --quiet -p noctum-hesper --tests
 RUST_MIN_STACK=16777216 cargo test --quiet --workspace
 ```
 
-`synth-core` tests do not need it.
+`noctum-core` tests do not need it.
 
 Do not treat a stack overflow in these tests as a product bug until the run
 has been retried with `RUST_MIN_STACK` set. See the root `README.md`
-Development section and `synth-prophet/README.md`.
+Development section and `noctum-hesper/README.md`.

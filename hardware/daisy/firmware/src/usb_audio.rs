@@ -6,7 +6,7 @@ use embassy_daisy::usb::{
 };
 use embassy_time::{Duration, with_timeout};
 
-use synth_panel::UiStatus;
+use noctum_panel::UiStatus;
 
 use crate::{
     diagnostics,

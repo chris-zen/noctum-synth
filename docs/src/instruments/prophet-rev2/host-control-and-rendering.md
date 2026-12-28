@@ -2,11 +2,11 @@
 
 This page defines the host contract of the Prophet Rev2 engine. `SynthEngine`,
 `ControlMessage`, `GlobalParam`, `ParamId`, `Patch` and the other types named here are in
-`synth_prophet::rev2` unless a module is given.
+`noctum_hesper::instrument` unless a module is given.
 
 Keep ownership of `SynthEngine` and all calls that mutate or render it on one
 audio-processing context. Other threads should pass control events to that
-context through the host's queue or lock-free transport. `synth-desktop-rev2`
+context through the host's queue or lock-free transport. `noctum-desktop-hesper`
 demonstrates that pattern with `rtrb`.
 
 ## Control messages
@@ -16,7 +16,7 @@ the enums below; each turns into the numbers a message carries.
 
 | Type | What for |
 | --- | --- |
-| `ControlMessage` | Parameters, modulation, notes and controllers. It is shared by all instruments (`synth_core::control`), so it names parameters, layers, modulation sources and destinations by number. |
+| `ControlMessage` | Parameters, modulation, notes and controllers. It is shared by all instruments (`noctum_core::control`), so it names parameters, layers, modulation sources and destinations by number. |
 | `GlobalParam` | One parameter of the whole Rev2, not of a layer. It is sent as `ControlMessage::SetGlobalParam`. |
 
 Both are `Copy`, and a `ControlMessage`, which is what a host's queue holds, is at
@@ -47,7 +47,7 @@ most 24 bytes.
 | --- | --- |
 | `LayerMode`, `SplitPoint` | Update the stored layer setup. The other global parameters are not part of the program. |
 | `MasterVolume` | Set the output level. |
-| `MidiClockMode` | Select the Rev2 clock policy. The core receives Slave/Slave No S/S clock; a host such as `synth-desktop-rev2` may implement Master output. Slave Thru remains inactive. |
+| `MidiClockMode` | Select the Rev2 clock policy. The core receives Slave/Slave No S/S clock; a host such as `noctum-desktop-hesper` may implement Master output. Slave Thru remains inactive. |
 | `ReverbAlgorithm` | Select the reverb that the Reverb effect runs. |
 | `FilterType` | Select a filter model and reset its per-voice state. |
 | `TwoPoleSelfOscillation`, `FilterOutputSaturation` | Let the filter behave like a Peak's. |
@@ -142,7 +142,7 @@ so it remains `no_std` and independent of a platform timer.
 
 `ParamId` is a compact host address space. Its metadata lives in the
 `rev2::PARAMS` table so hosts don't have to restate it. The table's types are
-shared by all instruments (`synth_core::param`):
+shared by all instruments (`noctum_core::param`):
 
 - `ParamId::ALL` lists every parameter in declaration order.
 - `ParamId::spec()` returns a `ParamSpec` with:
@@ -187,8 +187,8 @@ so Layer B, mode, and split point are not lost.
 
 ```rust,ignore
 fn render_callback(
-    engine: &mut synth_prophet::rev2::SynthEngine,
-    pending: impl Iterator<Item = synth_prophet::rev2::ControlMessage>,
+    engine: &mut noctum_hesper::instrument::SynthEngine,
+    pending: impl Iterator<Item = noctum_hesper::instrument::ControlMessage>,
     output: &mut [f32],
     channels: usize,
 ) {

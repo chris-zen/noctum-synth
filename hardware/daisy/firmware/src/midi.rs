@@ -7,9 +7,9 @@ use embassy_daisy::usb::{
 use embassy_executor::{InterruptExecutor, SendSpawner};
 use embassy_stm32::interrupt;
 
-use synth_panel::UiStatus;
-use synth_prophet::rev2::midi::PROGRAM_DATA_SYSEX_LEN;
-use synth_prophet_rev2_panel::UiStatus as Rev2Status;
+use noctum_hesper::instrument::midi::PROGRAM_DATA_SYSEX_LEN;
+use noctum_hesper_panel::UiStatus as HesperStatus;
+use noctum_panel::UiStatus;
 
 use crate::{
     audio::{ControlQueue, PerformanceQueue},
@@ -53,9 +53,9 @@ pub(crate) trait UsbIdentity {
     const PRODUCT: &'static str;
 }
 
-struct Rev2Identity;
+struct HesperIdentity;
 
-impl UsbIdentity for Rev2Identity {
+impl UsbIdentity for HesperIdentity {
     const PRODUCT_ID: u16 = DEVELOPMENT_PID;
     const PRODUCT: &'static str = PRODUCT;
 }
@@ -69,7 +69,7 @@ pub fn spawn(
     initial_bank: u8,
     indicator: crate::indicator::Sender<'static>,
     audio_buffer: &'static crate::usb_audio::UsbAudioBuffer,
-    ui: &'static Rev2Status,
+    ui: &'static HesperStatus,
 ) -> Result<SendSpawner, embassy_executor::SpawnError> {
     let spawner = EXECUTOR.start(interrupt::I2C4_ER);
     spawner.spawn(run_task(
@@ -96,7 +96,7 @@ async fn run_task(
     initial_bank: u8,
     indicator: crate::indicator::Sender<'static>,
     audio_buffer: &'static crate::usb_audio::UsbAudioBuffer,
-    ui: &'static Rev2Status,
+    ui: &'static HesperStatus,
 ) -> ! {
     let handler = SynthMidiHandler::new(
         controls,
@@ -113,7 +113,7 @@ async fn run_task(
             && storage.free_capacity() >= 1
             && programs.free_capacity() >= 1
     };
-    run::<Rev2Identity, _>(resources, handler, room, audio_buffer, ui).await
+    run::<HesperIdentity, _>(resources, handler, room, audio_buffer, ui).await
 }
 
 /// Holds the USB OUT endpoint (the host sees NAKs) until every queue has room.
@@ -317,7 +317,7 @@ mod tests {
     use embassy_daisy::usb::midi::{
         DecodeError, Decoder, MessageHandler, MidiEventHandler, MidiEventPacket, dispatch_events,
     };
-    use synth_prophet::rev2::midi::{PROGRAM_EDIT_BUFFER_SYSEX_LEN, encode};
+    use noctum_hesper::instrument::midi::{PROGRAM_EDIT_BUFFER_SYSEX_LEN, encode};
 
     #[derive(Default)]
     struct Collector {
@@ -424,8 +424,11 @@ mod tests {
     #[test]
     fn decoder_reassembles_full_rev2_edit_buffer() {
         let mut message = [0_u8; PROGRAM_EDIT_BUFFER_SYSEX_LEN];
-        encode::program_edit_buffer(&synth_prophet::rev2::StoredProgram::default(), &mut message)
-            .unwrap();
+        encode::program_edit_buffer(
+            &noctum_hesper::instrument::StoredProgram::default(),
+            &mut message,
+        )
+        .unwrap();
         let mut decoder = Decoder::<_, SYSEX_CAPACITY>::new(DecodedCollector::default());
         let complete = message.len() - 1;
         for chunk in message[..complete].chunks_exact(3) {
@@ -440,8 +443,11 @@ mod tests {
     #[test]
     fn decoder_waits_for_detached_f7_after_usb_end_marker() {
         let mut message = [0_u8; PROGRAM_EDIT_BUFFER_SYSEX_LEN];
-        encode::program_edit_buffer(&synth_prophet::rev2::StoredProgram::default(), &mut message)
-            .unwrap();
+        encode::program_edit_buffer(
+            &noctum_hesper::instrument::StoredProgram::default(),
+            &mut message,
+        )
+        .unwrap();
         let mut decoder = Decoder::<_, SYSEX_CAPACITY>::new(DecodedCollector::default());
         let chunks = message[..message.len() - 1].chunks_exact(3);
         let chunk_count = chunks.len();
@@ -463,8 +469,11 @@ mod tests {
     #[test]
     fn decoder_keeps_single_cin_f_data_byte_in_active_sysex() {
         let mut message = [0_u8; PROGRAM_EDIT_BUFFER_SYSEX_LEN];
-        encode::program_edit_buffer(&synth_prophet::rev2::StoredProgram::default(), &mut message)
-            .unwrap();
+        encode::program_edit_buffer(
+            &noctum_hesper::instrument::StoredProgram::default(),
+            &mut message,
+        )
+        .unwrap();
         let mut decoder = Decoder::<_, SYSEX_CAPACITY>::new(DecodedCollector::default());
 
         decoder.handle(MidiEventPacket::new([

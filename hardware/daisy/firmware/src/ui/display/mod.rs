@@ -4,11 +4,11 @@
 //! It goes in a module below this one: the linker script puts what is compiled
 //! here in D2 SRAM.
 
-#[cfg(feature = "chimera")]
-pub mod chimera;
-mod rev2;
+mod hesper;
+#[cfg(feature = "selkie")]
+pub mod selkie;
 
-pub use rev2::{Links, spawn};
+pub use hesper::{Links, spawn};
 
 use core::{
     cell::UnsafeCell,
@@ -38,7 +38,7 @@ use lcd_async::{
     raw_framebuf::RawFrameBuf,
 };
 
-use synth_panel::{
+use noctum_panel::{
     SCREEN_HEIGHT, SCREEN_WIDTH,
     draw::canvas::Paint,
     encoders::PINS,

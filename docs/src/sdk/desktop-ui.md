@@ -1,7 +1,7 @@
 # Desktop UI style guide
 
 How the desktop app and the instruments in it look and behave. Read it before
-adding or changing a panel. The shared parts are in `synth-desktop-core` (see
+adding or changing a panel. The shared parts are in `noctum-desktop-core` (see
 [Workspace Map](workspace.md)):
 [`widgets`, `layout`, `icons` and `theme`](adding-an-instrument.md#hosts). Sizes
 and colours are those of the Rev2. What is marked *planned* is not built yet, and
@@ -13,7 +13,7 @@ instrument is free in *which* modules it has, not in how a module works.
 
 ## The window
 
-One window for every instrument. The shell, `synth-desktop`, draws the top bar,
+One window for every instrument. The shell, `noctum-desktop`, draws the top bar,
 the status bar and the Analysis window; the instrument draws the page of each
 tab. The name at the top left is the selector of the instrument.
 
@@ -133,7 +133,7 @@ do: "Select a MIDI output device in Settings".
 
 ## Colour and type
 
-Colours come by role from `synth_desktop_core::theme`, never as numbers in a
+Colours come by role from `noctum_desktop_core::theme`, never as numbers in a
 panel. An instrument has **no accent colour of its own**: the selector says where
 you are.
 
@@ -162,7 +162,7 @@ cursor, in the same module.
 - egui's own fonts and sizes. Bold for titles only. Fixed-width digits where a
   number changes while you look at it.
 - Icons only where the action is well known (copy, paste, remove) and always with
-  hover text. Draw them with `synth_desktop_core::icons`: the font lacks many.
+  hover text. Draw them with `noctum_desktop_core::icons`: the font lacks many.
 
 ## Behaviour
 
@@ -209,10 +209,10 @@ browser while it is open, then to the pattern editor on its tab.
 
 ## For a new instrument
 
-Ticked for Chimera, the second instrument. Copy the list unticked for the next.
+Ticked for Selkie, the second instrument. Copy the list unticked for the next.
 
 - [x] Every parameter in its table can be reached on the panel, or is `hidden`. Test
-      it over the table: find each control and move it (Chimera's `ui/panel.rs`)
+      it over the table: find each control and move it (Selkie's `ui/panel.rs`)
 - [x] Modules follow the sound's path, none is folded
 - [x] Only core's widgets and theme roles; no colour or knob size of its own
 - [x] Nothing cut off at 900 points, in both themes

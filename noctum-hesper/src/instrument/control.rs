@@ -1,0 +1,288 @@
+//! Host-to-engine control messages.
+//!
+//! They are the shared [`ControlMessage`], whose numbers this module turns into
+//! the Rev2's own enums and back.
+
+use noctum_core::{
+    control::{
+        ControlMessage, LayerIndex, LayerTarget, ModDestinationIndex, ModSourceIndex,
+        ModulationRoute,
+    },
+    param::ParamIndex,
+};
+
+use crate::instrument::{
+    DedicatedModSource, GlobalParam, LayerId, MOD_MATRIX_FREE_SLOT_COUNT, ModDestination,
+    ModMatrixSlot, ModRoute, ModSource, ParamId,
+};
+
+/// Whether the message changes which layers play or which one is edited.
+pub fn is_layer_setup(message: &ControlMessage) -> bool {
+    matches!(message, ControlMessage::SetEditLayer(_))
+        || GlobalParam::from_message(message).is_some_and(|param| {
+            param.is_in_program() || matches!(param, GlobalParam::MultiMode(_))
+        })
+}
+
+/// Whether the message changes something that a program stores.
+pub fn changes_program(message: &ControlMessage) -> bool {
+    match message {
+        ControlMessage::SetParam { .. }
+        | ControlMessage::SetUnisonChord { .. }
+        | ControlMessage::SetModulation { .. }
+        | ControlMessage::SetModulationSource { .. }
+        | ControlMessage::SetModulationDestination { .. }
+        | ControlMessage::SetModulationAmount { .. }
+        | ControlMessage::EditPattern { .. } => true,
+        _ => GlobalParam::from_message(message).is_some_and(GlobalParam::is_in_program),
+    }
+}
+
+/// One independently addressable field of a modulation route.
+///
+/// MIDI NRPN messages update modulation source, amount, and destination as
+/// separate parameters, whereas the UI normally submits a complete route.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ModulationParam {
+    Source(ModSource),
+    Destination(ModDestination),
+    Amount(f32),
+}
+
+impl ModulationParam {
+    /// The message that sets this field of `route`.
+    pub fn message(self, target: LayerTarget, route: ModRoute) -> ControlMessage {
+        let slot = route.slot();
+        match self {
+            Self::Source(source) => ControlMessage::SetModulationSource {
+                target,
+                slot,
+                source: source.into(),
+            },
+            Self::Destination(destination) => ControlMessage::SetModulationDestination {
+                target,
+                slot,
+                destination: destination.into(),
+            },
+            Self::Amount(amount) => ControlMessage::SetModulationAmount {
+                target,
+                slot,
+                amount,
+            },
+        }
+    }
+
+    /// The route and field that `message` sets, if it sets one the Rev2 has.
+    pub fn from_message(message: &ControlMessage) -> Option<(LayerTarget, ModRoute, Self)> {
+        let (target, slot, parameter) = match *message {
+            ControlMessage::SetModulationSource {
+                target,
+                slot,
+                source,
+            } => (target, slot, Self::Source(source.try_into().ok()?)),
+            ControlMessage::SetModulationDestination {
+                target,
+                slot,
+                destination,
+            } => (
+                target,
+                slot,
+                Self::Destination(destination.try_into().ok()?),
+            ),
+            ControlMessage::SetModulationAmount {
+                target,
+                slot,
+                amount,
+            } => (target, slot, Self::Amount(amount)),
+            _ => return None,
+        };
+        Some((target, ModRoute::from_slot(slot)?, parameter))
+    }
+}
+
+/// A number that names nothing the Rev2 has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnknownIndex;
+
+impl From<LayerId> for LayerIndex {
+    fn from(layer: LayerId) -> Self {
+        Self(match layer {
+            LayerId::A => 0,
+            LayerId::B => 1,
+        })
+    }
+}
+
+impl LayerId {
+    /// The layer that `target` names while `edit` is the edited one, or `None`
+    /// if the Rev2 has no such layer.
+    pub fn from_target(target: LayerTarget, edit: Self) -> Option<Self> {
+        match target {
+            LayerTarget::Edit => Some(edit),
+            LayerTarget::Explicit(layer) => layer.try_into().ok(),
+        }
+    }
+}
+
+impl TryFrom<LayerIndex> for LayerId {
+    type Error = UnknownIndex;
+
+    fn try_from(index: LayerIndex) -> Result<Self, UnknownIndex> {
+        match index.0 {
+            0 => Ok(Self::A),
+            1 => Ok(Self::B),
+            _ => Err(UnknownIndex),
+        }
+    }
+}
+
+impl TryFrom<ParamIndex> for ParamId {
+    type Error = UnknownIndex;
+
+    fn try_from(index: ParamIndex) -> Result<Self, UnknownIndex> {
+        Self::from_index(index).ok_or(UnknownIndex)
+    }
+}
+
+impl From<ModSource> for ModSourceIndex {
+    fn from(source: ModSource) -> Self {
+        Self(source.index() as u8)
+    }
+}
+
+impl TryFrom<ModSourceIndex> for ModSource {
+    type Error = UnknownIndex;
+
+    fn try_from(index: ModSourceIndex) -> Result<Self, UnknownIndex> {
+        let source = Self::ALL.get(usize::from(index.0));
+        source.copied().ok_or(UnknownIndex)
+    }
+}
+
+impl From<ModDestination> for ModDestinationIndex {
+    fn from(destination: ModDestination) -> Self {
+        Self(destination.index() as u8)
+    }
+}
+
+impl TryFrom<ModDestinationIndex> for ModDestination {
+    type Error = UnknownIndex;
+
+    fn try_from(index: ModDestinationIndex) -> Result<Self, UnknownIndex> {
+        let destination = Self::ALL.get(usize::from(index.0));
+        destination.copied().ok_or(UnknownIndex)
+    }
+}
+
+impl From<ModMatrixSlot> for ModulationRoute {
+    fn from(slot: ModMatrixSlot) -> Self {
+        Self {
+            enabled: slot.enabled,
+            source: slot.source.into(),
+            destination: slot.destination.into(),
+            amount: slot.amount,
+        }
+    }
+}
+
+impl ModRoute {
+    /// The matrix slot of this route in a [`ControlMessage`]: 0 to 7 for the
+    /// free ones, then those with a fixed source.
+    pub fn slot(self) -> u8 {
+        match self {
+            Self::Free(index) if index < MOD_MATRIX_FREE_SLOT_COUNT => index as u8,
+            // Not a fixed one's number.
+            Self::Free(_) => u8::MAX,
+            Self::Dedicated(source) => (MOD_MATRIX_FREE_SLOT_COUNT + source.index()) as u8,
+        }
+    }
+
+    pub fn from_slot(slot: u8) -> Option<Self> {
+        let slot = usize::from(slot);
+        match slot.checked_sub(MOD_MATRIX_FREE_SLOT_COUNT) {
+            None => Some(Self::Free(slot)),
+            Some(fixed) => DedicatedModSource::ALL
+                .get(fixed)
+                .copied()
+                .map(Self::Dedicated),
+        }
+    }
+
+    /// What `route` puts in this slot, or `None` if it names a source or a
+    /// destination that the Rev2 does not have.
+    pub(crate) fn read(self, route: &ModulationRoute) -> Option<ModMatrixSlot> {
+        Some(ModMatrixSlot {
+            enabled: route.enabled,
+            source: match self {
+                Self::Free(_) => route.source.try_into().ok()?,
+                Self::Dedicated(source) => source.source(),
+            },
+            destination: route.destination.try_into().ok()?,
+            amount: route.amount,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_and_enums_name_the_same_things() {
+        for source in ModSource::ALL {
+            assert_eq!(ModSourceIndex::from(source).try_into(), Ok(source));
+        }
+        for destination in ModDestination::ALL {
+            assert_eq!(
+                ModDestinationIndex::from(destination).try_into(),
+                Ok(destination)
+            );
+        }
+        for layer in [LayerId::A, LayerId::B] {
+            assert_eq!(LayerIndex::from(layer).try_into(), Ok(layer));
+        }
+        assert_eq!(ModSource::try_from(ModSourceIndex(23)), Err(UnknownIndex));
+        assert_eq!(
+            ModDestination::try_from(ModDestinationIndex(u8::MAX)),
+            Err(UnknownIndex)
+        );
+        assert_eq!(LayerId::try_from(LayerIndex(2)), Err(UnknownIndex));
+    }
+
+    #[test]
+    fn every_route_has_a_slot_of_its_own() {
+        let free = (0..MOD_MATRIX_FREE_SLOT_COUNT).map(ModRoute::Free);
+        let fixed = DedicatedModSource::ALL.map(ModRoute::Dedicated);
+        for (slot, route) in free.chain(fixed).enumerate() {
+            assert_eq!(usize::from(route.slot()), slot);
+            assert_eq!(ModRoute::from_slot(slot as u8), Some(route));
+        }
+        assert_eq!(ModRoute::from_slot(13), None);
+        assert_eq!(ModRoute::from_slot(ModRoute::Free(8).slot()), None);
+    }
+
+    #[test]
+    fn a_field_of_a_route_survives_its_message() {
+        let target = LayerTarget::Explicit(LayerId::B.into());
+        for route in [
+            ModRoute::Free(3),
+            ModRoute::Dedicated(DedicatedModSource::Breath),
+        ] {
+            for parameter in [
+                ModulationParam::Source(ModSource::Lfo2),
+                ModulationParam::Destination(ModDestination::Pan),
+                ModulationParam::Amount(-0.5),
+            ] {
+                let message = parameter.message(target, route);
+                assert_eq!(
+                    ModulationParam::from_message(&message),
+                    Some((target, route, parameter))
+                );
+            }
+        }
+        assert_eq!(
+            ModulationParam::from_message(&ControlMessage::AllNotesOff),
+            None
+        );
+    }
+}

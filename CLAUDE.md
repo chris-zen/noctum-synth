@@ -7,4 +7,4 @@
 @.cursor/rules/rust-module-layout.mdc
 @.cursor/rules/rust-test-helpers.mdc
 @.cursor/rules/rust-test-stack.mdc
-@.cursor/rules/synth-tools.mdc
+@.cursor/rules/noctum-tools.mdc

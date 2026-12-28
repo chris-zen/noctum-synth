@@ -1,7 +1,7 @@
 //! The `test-pattern` build: a full-size sequencer pattern on both layers and a
 //! program change every few seconds, to check stack and speed on the board.
 
-use synth_prophet::rev2::{
+use noctum_hesper::instrument::{
     ControlMessage, LayerId, LayerMode, LayerTarget, Patch, TransportCommand,
     stress::{TestSteps, fill_test_patterns},
 };

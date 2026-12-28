@@ -7,9 +7,9 @@ use embassy_sync::channel::Channel;
 use static_cell::StaticCell;
 use {defmt_rtt as _, panic_probe as _};
 
-use synth_core::rate_adapter::RateAdapter;
-use synth_prophet::rev2::ProgramPatterns;
-use synth_prophet_rev2_panel::{PatchMirror, UiStatus};
+use noctum_core::rate_adapter::RateAdapter;
+use noctum_hesper::instrument::ProgramPatterns;
+use noctum_hesper_panel::{PatchMirror, UiStatus};
 
 #[cfg(feature = "test-pattern")]
 use noctum_micro::test_pattern;
@@ -174,7 +174,7 @@ async fn main(spawner: embassy_executor::Spawner) {
             programs: &PROGRAM_REQUESTS,
             names: &PROGRAM_NAMES,
         };
-        let voice_capacity = synth_core::VOICES_PER_BLOCK * VOICE_PACKS;
+        let voice_capacity = noctum_core::VOICES_PER_BLOCK * VOICE_PACKS;
         if ui::spawn(spawner, screen, links, voice_capacity).is_err() {
             defmt::error!("screen task unavailable");
         }

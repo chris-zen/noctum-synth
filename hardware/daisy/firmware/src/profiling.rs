@@ -1,5 +1,5 @@
 use cortex_m::peripheral::DWT;
-use synth_core::{RenderProfiler, RenderStage};
+use noctum_core::{RenderProfiler, RenderStage};
 
 pub const REPORT_INTERVAL_BLOCKS: u32 = 1_500;
 

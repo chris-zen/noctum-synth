@@ -29,27 +29,27 @@ Run the build shapes of the sound parts and of each instrument, as CI does:
 
 ```bash
 make test-core-matrix
-make test-prophet-matrix
-make test-chimera-matrix
+make test-hesper-matrix
+make test-selkie-matrix
 ```
 
 Generate Rust API documentation:
 
 ```bash
-cargo doc --no-deps -p synth-core -p synth-prophet
+cargo doc --no-deps -p noctum-core -p noctum-hesper
 ```
 
 Run the desktop app:
 
 ```bash
-cargo run --release -p synth-desktop
+cargo run --release -p noctum-desktop
 ```
 
 Run performance tools:
 
 ```bash
-cargo run --release -p synth-tools --bin voice_block_perf
-cargo run --release -p synth-tools --bin filter_perf
+cargo run --release -p noctum-tools --bin voice_block_perf
+cargo run --release -p noctum-tools --bin filter_perf
 ```
 
 Serve or build the documentation site:

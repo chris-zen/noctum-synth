@@ -9,7 +9,7 @@ images run the synth service only. Orange Pi boards live in
 | --- | --- | --- | --- | --- | --- |
 | Pi Zero 2 W | `zero2-dev`, `zero2-prod` | — | USB gadget | `perf-zero2` | Dropped as the Mini target (hard to source); [Mini](../../docs/src/products/mini.md) now targets the Orange Pi Zero 2W |
 | Pi 3 (3B / 3B+ / 3A+) | `rpi3-dev`, `rpi3-prod` | — | Ethernet / Wi‑Fi | `perf-rpi3` | No USB OTG gadget; full Analog OTA Cascade |
-| Pi 4 | `rpi4-dev`, `rpi4-prod` | [Pro Digital](../../docs/src/products/roadmap.md#pro-digital) | USB gadget (USB‑C) | `perf-rpi4` | `wide-4`, `filter-all`, `serde`, `engine-analog-rev2` |
+| Pi 4 | `rpi4-dev`, `rpi4-prod` | [Pro Digital](../../docs/src/products/roadmap.md#pro-digital) | USB gadget (USB‑C) | `perf-rpi4` | `wide-4`, `filter-all`, `serde`, `engine-analog` |
 
 The Zero and Zero 2 W images use USB audio. The Pi 3 image uses the onboard
 headphone jack. The Pi 4 image starts on the headphone jack and supports

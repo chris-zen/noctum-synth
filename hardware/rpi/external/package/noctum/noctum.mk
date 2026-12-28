@@ -1,6 +1,6 @@
 ################################################################################
 #
-# synth — Noctum Mini userspace synth (synth-core + ALSA)
+# synth — Noctum Mini userspace synth (noctum-core + ALSA)
 #
 ################################################################################
 
@@ -10,7 +10,7 @@ NOCTUM_SITE_METHOD = local
 NOCTUM_LICENSE = MIT
 NOCTUM_DEPENDENCIES = alsa-lib
 
-# Buildroot's rust-bin is too old for edition 2024 / synth-core. The Docker
+# Buildroot's rust-bin is too old for edition 2024 / noctum-core. The Docker
 # image provides rustup (see hardware/rpi/Dockerfile) with the toolchain pinned
 # by hardware/rpi/rust-toolchain.toml.
 NOCTUM_CARGO = /opt/rust/cargo/bin/cargo

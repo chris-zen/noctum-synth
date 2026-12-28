@@ -70,7 +70,7 @@ period). Filter oversampling is a choice in Settings > Prophet Rev2; the default
 
 ### Torture
 
-The worst-case patch (`synth_prophet::rev2::stress`), 16 voices, 600 periods per
+The worst-case patch (`noctum_hesper::instrument::stress`), 16 voices, 600 periods per
 case. Times are average / worst period. No period was over budget.
 
 | Layer mode | Off | x2 | x4 |

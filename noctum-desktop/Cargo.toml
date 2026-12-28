@@ -1,0 +1,42 @@
+[package]
+name = "noctum-desktop"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Noctum, the desktop app: one window for every instrument, with its audio session, top bar and analysis"
+
+[features]
+default = ["engine-all"]
+engine-analog = ["noctum-desktop-hesper/engine-analog"]
+engine-measured = ["noctum-desktop-hesper/engine-measured"]
+engine-all = ["engine-analog", "engine-measured"]
+
+[dependencies]
+noctum-analysis = { path = "../noctum-analysis", version = "0.1.0" }
+noctum-desktop-selkie = { path = "../noctum-desktop-selkie", version = "0.1.0" }
+noctum-desktop-core = { path = "../noctum-desktop-core", version = "0.1.0" }
+noctum-desktop-hesper = { path = "../noctum-desktop-hesper", version = "0.1.0", default-features = false }
+
+eframe = "0.34"
+parking_lot = "0.12"
+rmcp = { version = "3.12.1", default-features = false, features = [
+    "server",
+    "macros",
+    "transport-streamable-http-server",
+] }
+schemars = "1.2.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+
+[dev-dependencies]
+noctum-selkie = { path = "../noctum-selkie", version = "0.1.0" }
+noctum-core = { path = "../noctum-core", version = "0.1.0" }
+noctum-desktop-selkie = { path = "../noctum-desktop-selkie", version = "0.1.0", features = ["test-support"] }
+noctum-desktop-core = { path = "../noctum-desktop-core", version = "0.1.0", features = ["test-support"] }
+noctum-desktop-hesper = { path = "../noctum-desktop-hesper", version = "0.1.0", default-features = false, features = ["test-support"] }
+noctum-hesper = { path = "../noctum-hesper", version = "0.1.0" }
+
+rtrb = "0.3"
+tempfile = "3.27.0"

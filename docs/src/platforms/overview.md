@@ -15,7 +15,7 @@ each model — voice count, sample rate, physical I/O — are documented in the
 
 ## Shared architecture
 
-Every platform runs the same instrument crate, `synth-prophet` (built on `synth-core`),
+Every platform runs the same instrument crate, `noctum-hesper` (built on `noctum-core`),
 through the same control protocol — `ControlMessage`
 events fed to `SynthEngine` from an audio interrupt or callback. The libraries
 are `#![no_std]` and does not depend on platform timers, USB stacks, or audio

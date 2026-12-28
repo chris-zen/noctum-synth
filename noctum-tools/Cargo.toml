@@ -1,0 +1,39 @@
+[package]
+name = "noctum-tools"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Host-side perf, measurement, and measured-bank tooling for noctum-core and the instruments"
+
+[dependencies]
+noctum-analysis = { path = "../noctum-analysis", version = "0.1.0" }
+noctum-selkie = { path = "../noctum-selkie" }
+noctum-core = { path = "../noctum-core", version = "0.1.0" }
+noctum-hesper = { path = "../noctum-hesper", version = "0.1.0", features = ["engine-all"] }
+noctum-parallel = { path = "../noctum-parallel", default-features = false }
+noctum-research = { path = "../noctum-research" }
+clap = { version = "4.6.4", default-features = false, features = [
+    "std",
+    "derive",
+    "help",
+    "usage",
+    "error-context",
+] }
+directories = "6"
+midir = "0.11.0"
+ndarray = { version = "0.17.2", default-features = false, features = ["std"] }
+ndarray-npy = { version = "0.11.0", default-features = false, features = ["compressed_npz"] }
+num-complex = "0.4.6"
+rustfft = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11.0"
+thiserror = "2.0.18"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[[bin]]
+name = "measured_bank"
+path = "src/bin/measured_bank.rs"

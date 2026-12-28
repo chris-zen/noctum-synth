@@ -6,7 +6,7 @@ config BR2_PACKAGE_NOCTUM
 	select BR2_PACKAGE_ALSA_LIB_PCM
 	select BR2_PACKAGE_ALSA_LIB_RAWMIDI
 	help
-	  Noctum Mini synthesizer (synth-core over ALSA USB gadget).
+	  Noctum Mini synthesizer (noctum-core over ALSA USB gadget).
 
 config BR2_PACKAGE_NOCTUM_FEATURES
 	string "noctum cargo feature set"

@@ -3,7 +3,7 @@
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::{Channel, TrySendError};
 
-use synth_prophet::rev2::{Patch, ProgramPatterns, StoredProgram};
+use noctum_hesper::instrument::{Patch, ProgramPatterns, StoredProgram};
 
 pub const PROGRAM_QUEUE_CAPACITY: usize = 2;
 /// Enough for a full queue, a program that waits for the fade-out, and the two

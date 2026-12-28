@@ -17,21 +17,21 @@ FACTORY_ZLIB := target/factory-bank.zlib
 # The features and how they combine are in docs/src/platforms/daisy.md.
 
 # 1 voice, DSP at 48 kHz.
-FEATURES_micro-1 = fast-math,wide-1,voice-block-1,voice-packs-1,filter-ota-lite,engine-analog-rev2,reverb-fdn8,screen
+FEATURES_micro-1 = fast-math,wide-1,voice-block-1,voice-packs-1,filter-ota-lite,engine-analog,reverb-fdn8,screen
 # 3 voices, DSP at 32 kHz.
 FEATURES_micro-3 = fast-math,wide-3,voice-block-3,voice-packs-1,downsampling-3-2,filter-ota-lite,engine-analog-fast,reverb-fdn8,screen
 # 4 voices, DSP at 24 kHz, two layers of 2 voices.
-FEATURES_micro-4 = fast-math,wide-2,voice-block-2,voice-packs-2,layers-2,downsampling,filter-ota-lite,engine-analog-rev2,reverb-fdn8,screen
+FEATURES_micro-4 = fast-math,wide-2,voice-block-2,voice-packs-2,layers-2,downsampling,filter-ota-lite,engine-analog,reverb-fdn8,screen
 # 6 voices, DSP at 24 kHz, two layers of 3 voices.
 FEATURES_micro-6 = fast-math,wide-3,voice-block-3,voice-packs-2,layers-2,downsampling,filter-ota-lite,engine-analog-fast,reverb-fdn4,screen
 
-# Chimera (firmware/src/chimera), an instrument of its own with its own binary.
-# Its name keeps it out of the profiles, which are Rev2 firmware.
-CHIMERA_FEATURES ?= fast-math,wide-1,voice-block-1,voice-packs-1,filter-ota-lite,engine-analog-rev2,reverb-fdn8,chimera,screen
+# Selkie (firmware/src/selkie), an instrument of its own with its own binary.
+# Its name keeps it out of the profiles, which are Hesper firmware.
+SELKIE_FEATURES ?= fast-math,wide-1,voice-block-1,voice-packs-1,filter-ota-lite,engine-analog,reverb-fdn8,selkie,screen
 
-# `make chimera CHIMERA_STORAGE=write` builds it so that it stores user patches in
+# `make selkie SELKIE_STORAGE=write` builds it so that it stores user patches in
 # the QSPI flash, in a region of its own. Otherwise it only reads them.
-CHIMERA_STORAGE ?= read
+SELKIE_STORAGE ?= read
 
 # Every FEATURES_* variable, including one given on the command line.
 PROFILES := $(sort $(patsubst FEATURES_%,%,$(filter FEATURES_%,$(.VARIABLES))))
@@ -40,7 +40,7 @@ PROFILES := $(sort $(patsubst FEATURES_%,%,$(filter FEATURES_%,$(.VARIABLES))))
 # Do not list pattern-stem targets (build-micro-4, …) in .PHONY: Make 4.4+
 # treats those as empty explicit rules and skips the pattern recipes.
 .PHONY: help factory-banks-flash flash-dump clean
-.PHONY: chimera build-chimera check-chimera run-chimera layout-chimera self-test-chimera test-chimera
+.PHONY: selkie build-selkie check-selkie run-selkie layout-selkie self-test-selkie test-selkie
 
 help:
 	@echo "Profiles: $(PROFILES)"
@@ -51,15 +51,15 @@ help:
 	@echo "  make layout-<profile>               what is in fast memory"
 	@echo "  make bench-dsp-<profile>            time the DSP test cases"
 	@echo "  make bench-dsp-profile-<profile>    the same, timing each DSP stage"
-	@echo "  make bench-chimera-<profile>        time the Chimera engine"
+	@echo "  make bench-selkie-<profile>        time the Selkie engine"
 	@echo "  make bench-factory-banks-<profile>  time the factory programs"
 	@echo "  make flash-dump                     copy the QSPI flash to a new file in flash-dumps/"
-	@echo "Chimera, which runs from RAM and only reads the flash:"
-	@echo "  make chimera                        build, load with a probe and run"
-	@echo "  make chimera CHIMERA_STORAGE=write  the same, and it may store patches in flash"
-	@echo "  make build-chimera, check-chimera, layout-chimera"
-	@echo "  make self-test-chimera              run on the board and check itself, silently"
-	@echo "  make test-chimera                   tests on the computer"
+	@echo "Selkie, which runs from RAM and only reads the flash:"
+	@echo "  make selkie                        build, load with a probe and run"
+	@echo "  make selkie SELKIE_STORAGE=write  the same, and it may store patches in flash"
+	@echo "  make build-selkie, check-selkie, layout-selkie"
+	@echo "  make self-test-selkie              run on the board and check itself, silently"
+	@echo "  make test-selkie                   tests on the computer"
 
 OBJCOPY ?= arm-none-eabi-objcopy
 FIRMWARE_ELF = target/$(TARGET)/release/noctum-micro
@@ -78,7 +78,7 @@ CHECK_LAYOUT = cargo run --quiet --release -p tools-host --target $(HOST_TARGET)
 screen_flag = $(if $(findstring screen,$(FEATURES_$(1))),--screen)
 
 define profile_rules
-.PHONY: $(1) build-$(1) check-$(1) run-$(1) image-$(1) layout-$(1) bench-dsp-$(1) bench-dsp-profile-$(1) bench-chimera-$(1) bench-factory-banks-$(1)
+.PHONY: $(1) build-$(1) check-$(1) run-$(1) image-$(1) layout-$(1) bench-dsp-$(1) bench-dsp-profile-$(1) bench-selkie-$(1) bench-factory-banks-$(1)
 
 $(1): run-$(1)
 
@@ -131,11 +131,11 @@ bench-dsp-profile-$(1):
 		--features "$(FEATURES_$(1)),audio-profiling" \
 		--bin bench-dsp
 
-bench-chimera-$(1):
+bench-selkie-$(1):
 	cargo run --release -p noctum-micro \
 		--no-default-features \
-		--features "$(FEATURES_$(1)),bench-chimera" \
-		--bin bench-chimera
+		--features "$(FEATURES_$(1)),bench-selkie" \
+		--bin bench-selkie
 
 bench-factory-banks-$(1):
 	$(FIRMWARE_CARGO) run --release -p noctum-micro \
@@ -146,50 +146,50 @@ endef
 
 $(foreach p,$(PROFILES),$(eval $(call profile_rules,$(p))))
 
-# ── Chimera ─────────────────────────────────────────
-# There is no image target: the bootloader's place in QSPI flash is the Rev2
+# ── Selkie ─────────────────────────────────────────
+# There is no image target: the bootloader's place in QSPI flash is Hesper
 # firmware's. Every run goes through the layout check, which fails if anything
 # would be loaded outside RAM, or if anything that writes to the flash is linked
-# without CHIMERA_STORAGE=write.
-ifeq ($(CHIMERA_STORAGE),write)
-CHIMERA_ALL_FEATURES = $(CHIMERA_FEATURES),chimera-storage-write
-CHIMERA_WRITES = --writes-flash
-else ifeq ($(CHIMERA_STORAGE),read)
-CHIMERA_ALL_FEATURES = $(CHIMERA_FEATURES)
+# without SELKIE_STORAGE=write.
+ifeq ($(SELKIE_STORAGE),write)
+SELKIE_ALL_FEATURES = $(SELKIE_FEATURES),selkie-storage-write
+SELKIE_WRITES = --writes-flash
+else ifeq ($(SELKIE_STORAGE),read)
+SELKIE_ALL_FEATURES = $(SELKIE_FEATURES)
 else
-$(error CHIMERA_STORAGE is read or write)
+$(error SELKIE_STORAGE is read or write)
 endif
-CHIMERA_ELF = target/$(TARGET)/release/chimera-micro
-CHIMERA_CARGO = --release -p noctum-micro --bin chimera-micro \
+SELKIE_ELF = target/$(TARGET)/release/selkie-micro
+SELKIE_CARGO = --release -p noctum-micro --bin selkie-micro \
 	--no-default-features --target $(TARGET)
-CHIMERA_LAYOUT = cargo run --quiet --release -p tools-host --target $(HOST_TARGET) \
-	--bin check-layout -- $(CHIMERA_ELF) firmware/memory-bootloader-sram.x --standalone \
-	$(if $(findstring screen,$(CHIMERA_FEATURES)),--screen)
+SELKIE_LAYOUT = cargo run --quiet --release -p tools-host --target $(HOST_TARGET) \
+	--bin check-layout -- $(SELKIE_ELF) firmware/memory-bootloader-sram.x --standalone \
+	$(if $(findstring screen,$(SELKIE_FEATURES)),--screen)
 
-chimera: run-chimera
+selkie: run-selkie
 
-build-chimera:
-	$(FIRMWARE_CARGO) build $(CHIMERA_CARGO) --features "$(CHIMERA_ALL_FEATURES)"
-	$(CHIMERA_LAYOUT) $(CHIMERA_WRITES)
+build-selkie:
+	$(FIRMWARE_CARGO) build $(SELKIE_CARGO) --features "$(SELKIE_ALL_FEATURES)"
+	$(SELKIE_LAYOUT) $(SELKIE_WRITES)
 
-check-chimera:
-	$(FIRMWARE_CARGO) check $(CHIMERA_CARGO) --features "$(CHIMERA_ALL_FEATURES)"
+check-selkie:
+	$(FIRMWARE_CARGO) check $(SELKIE_CARGO) --features "$(SELKIE_ALL_FEATURES)"
 
-run-chimera: build-chimera
-	$(FIRMWARE_CARGO) run $(CHIMERA_CARGO) --features "$(CHIMERA_ALL_FEATURES)"
+run-selkie: build-selkie
+	$(FIRMWARE_CARGO) run $(SELKIE_CARGO) --features "$(SELKIE_ALL_FEATURES)"
 
-layout-chimera: build-chimera
-	$(CHIMERA_LAYOUT) $(CHIMERA_WRITES) --calls
+layout-selkie: build-selkie
+	$(SELKIE_LAYOUT) $(SELKIE_WRITES) --calls
 
-# Never writes to the flash, whatever CHIMERA_STORAGE is.
-self-test-chimera:
-	$(FIRMWARE_CARGO) build $(CHIMERA_CARGO) --features "$(CHIMERA_FEATURES),chimera-self-test"
-	$(CHIMERA_LAYOUT)
-	$(FIRMWARE_CARGO) run $(CHIMERA_CARGO) --features "$(CHIMERA_FEATURES),chimera-self-test"
+# Never writes to the flash, whatever SELKIE_STORAGE is.
+self-test-selkie:
+	$(FIRMWARE_CARGO) build $(SELKIE_CARGO) --features "$(SELKIE_FEATURES),selkie-self-test"
+	$(SELKIE_LAYOUT)
+	$(FIRMWARE_CARGO) run $(SELKIE_CARGO) --features "$(SELKIE_FEATURES),selkie-self-test"
 
-test-chimera:
+test-selkie:
 	cargo test -p noctum-micro --lib --target $(HOST_TARGET) \
-		--no-default-features --features "$(CHIMERA_FEATURES)" chimera
+		--no-default-features --features "$(SELKIE_FEATURES)" selkie
 
 $(FACTORY_ZLIB): $(FACTORY_SYX)
 	mkdir -p $(dir $@)

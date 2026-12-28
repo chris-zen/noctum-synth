@@ -1,6 +1,6 @@
 # Mini (In Development)
 
-**Instruments:** [Prophet Rev2](../instruments/prophet-rev2/overview.md) (16 voices) or [Chimera](../apps/chimera.md) (mono) · **Platform:** Orange Pi Zero 2W
+**Instruments:** [Prophet Rev2](../instruments/prophet-rev2/overview.md) (16 voices) or [Selkie](../apps/selkie.md) (mono) · **Platform:** Orange Pi Zero 2W
 
 A small Linux-board model between Micro and Pro, being evaluated on the Orange
 Pi Zero 2W (1 GB). It runs as a Buildroot appliance image with the `noctum`

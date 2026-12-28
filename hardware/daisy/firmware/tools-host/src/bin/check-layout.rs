@@ -12,7 +12,7 @@
 //! - the debug probe would load a part of it anywhere but into AXI SRAM, and so
 //!   write flash.
 //!
-//! `--standalone` is for a firmware that runs from RAM alone, the Chimera's.
+//! `--standalone` is for a firmware that runs from RAM alone, the Selkie's.
 //! Without `--screen` it has no D2 code, so no rule has to match, and it fails if
 //! it does; with it, only screen code may be there. It also fails if anything
 //! that writes to the QSPI flash is linked, unless `--writes-flash` says that the
@@ -39,19 +39,15 @@ const ITCM_SIZE: u32 = 64 * 1024;
 /// Rules for code that a build without the screen does not have.
 const SCREEN_RULES: [&str; 7] = [
     "noctum_micro2ui",
-    "synth_panel",
-    "synth_prophet_rev2_panel",
-    "synth_chimera_panel",
+    "noctum_panel",
+    "noctum_hesper_panel",
+    "noctum_selkie_panel",
     "u8g2",
     "embedded_graphics",
     "lcd_async",
 ];
 /// The crates that are the front panel.
-const PANEL_CRATES: [&str; 3] = [
-    "synth_panel",
-    "synth_prophet_rev2_panel",
-    "synth_chimera_panel",
-];
+const PANEL_CRATES: [&str; 3] = ["noctum_panel", "noctum_hesper_panel", "noctum_selkie_panel"];
 /// Their modules that the audio and encoder tasks call.
 const PANEL_OUTSIDE_D2: [&str; 4] = ["status", "mirror", "pattern", "encoders"];
 /// The one function of the QSPI driver that every change of the flash goes
@@ -62,7 +58,7 @@ const THUNK: &str = "__Thumbv7ABSLongThunk_";
 
 #[derive(Clone, Copy)]
 enum Kind {
-    /// The Rev2 firmware, part of which runs from D2 and comes from flash.
+    /// Hesper firmware, part of which runs from D2 and comes from flash.
     Installed { screen: bool },
     /// Runs from what the probe loads into RAM, alone.
     Standalone { writes_flash: bool, screen: bool },
@@ -151,15 +147,15 @@ fn check(elf: &str, script: &str, kind: Kind, list_calls: bool) -> Result<Vec<St
         }
     }
     let (screen, other_panel) = match kind {
-        Kind::Installed { screen } => (screen, "synth_chimera_panel"),
-        Kind::Standalone { screen, .. } => (screen, "synth_prophet_rev2_panel"),
+        Kind::Installed { screen } => (screen, "noctum_selkie_panel"),
+        Kind::Standalone { screen, .. } => (screen, "noctum_hesper_panel"),
     };
     let rules = d2_rules(&script, |rule| {
         let is_screen = SCREEN_RULES.iter().any(|name| rule.contains(name));
         match kind {
             _ if rule.contains(other_panel) => false,
             Kind::Installed { .. } => screen || !is_screen,
-            // The rest of D2 is the Rev2's.
+            // The rest of D2 is Hesper's.
             Kind::Standalone { .. } => screen && is_screen,
         }
     });
@@ -476,15 +472,15 @@ Program Headers:
         let functions = [
             (
                 0x3000_9000,
-                "_ZN11synth_panel4draw4math5round17h0123456789abcdefE",
+                "_ZN12noctum_panel4draw4math5round17h0123456789abcdefE",
             ),
             (
                 0x2400_1000,
-                "_ZN11synth_panel6status8UiStatus8add_load17h0123456789abcdefE",
+                "_ZN12noctum_panel6status8UiStatus8add_load17h0123456789abcdefE",
             ),
             (
                 0x2400_2000,
-                "_ZN11synth_panel3nav6values6Values3set17h0123456789abcdefE",
+                "_ZN12noctum_panel3nav6values6Values3set17h0123456789abcdefE",
             ),
             (
                 0x2400_3000,
@@ -501,7 +497,7 @@ Program Headers:
         });
         assert_eq!(
             panel_code_outside_d2(&BTreeMap::from(functions)),
-            ["synth_panel::nav::values::Values::set"]
+            ["noctum_panel::nav::values::Values::set"]
         );
     }
 

@@ -54,7 +54,7 @@ make bench-factory-banks-micro-4
 ```
 
 Feature set:
-`fast-math,wide-2,voice-block-2,voice-packs-2,layers-2,downsampling,filter-ota-lite,engine-analog-rev2,reverb-fdn8,screen`.
+`fast-math,wide-2,voice-block-2,voice-packs-2,layers-2,downsampling,filter-ota-lite,engine-analog,reverb-fdn8,screen`.
 See the [Daisy Seed](../platforms/daisy.md) guide for the full flag list.
 
 ## MIDI and program storage
@@ -89,5 +89,5 @@ An onboard user LED indicates MIDI activity (dim pulse) and audio overruns
 ## Compatibility
 
 Complete programs are interchangeable with the desktop application and all
-other Noctum models. The Micro 4 uses the same `synth-prophet` program model and
+other Noctum models. The Micro 4 uses the same `noctum-hesper` program model and
 Rev2/P08 codecs.

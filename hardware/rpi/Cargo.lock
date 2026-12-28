@@ -152,12 +152,12 @@ dependencies = [
  "qrcodegen",
  "serde",
  "serde_json",
- "synth-chimera",
- "synth-chimera-panel",
  "synth-core",
+ "synth-hesper",
+ "synth-hesper-panel",
  "synth-parallel",
- "synth-prophet",
- "synth-prophet-rev2-panel",
+ "synth-selkie",
+ "synth-selkie-panel",
  "u8g2-fonts",
  "wmidi",
 ]
@@ -286,28 +286,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "synth-chimera"
-version = "0.1.0"
-dependencies = [
- "heapless",
- "libm",
- "serde",
- "synth-core",
- "synth-placement",
-]
-
-[[package]]
-name = "synth-chimera-panel"
-version = "0.1.0"
-dependencies = [
- "embedded-graphics",
- "heapless",
- "synth-chimera",
- "synth-core",
- "synth-panel",
-]
-
-[[package]]
 name = "synth-core"
 version = "0.1.0"
 dependencies = [
@@ -319,6 +297,29 @@ dependencies = [
  "serde",
  "synth-placement",
  "wide",
+]
+
+[[package]]
+name = "synth-hesper"
+version = "0.1.0"
+dependencies = [
+ "heapless",
+ "libm",
+ "serde",
+ "synth-core",
+ "synth-placement",
+]
+
+[[package]]
+name = "synth-hesper-panel"
+version = "0.1.0"
+dependencies = [
+ "embedded-graphics",
+ "heapless",
+ "synth-core",
+ "synth-hesper",
+ "synth-panel",
+ "u8g2-fonts",
 ]
 
 [[package]]
@@ -344,7 +345,7 @@ name = "synth-placement"
 version = "0.1.0"
 
 [[package]]
-name = "synth-prophet"
+name = "synth-selkie"
 version = "0.1.0"
 dependencies = [
  "heapless",
@@ -355,15 +356,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "synth-prophet-rev2-panel"
+name = "synth-selkie-panel"
 version = "0.1.0"
 dependencies = [
  "embedded-graphics",
  "heapless",
  "synth-core",
  "synth-panel",
- "synth-prophet",
- "u8g2-fonts",
+ "synth-selkie",
 ]
 
 [[package]]

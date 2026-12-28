@@ -18,33 +18,33 @@ Profiles (`micro-1`, `-3`, `-4`, `-6`): [Makefile](../Makefile). Filter defaults
 | On-target factory-bank layout + flash | [`tools-micro/`](tools-micro) |
 | Host compress and screen pictures | [`tools-host/`](tools-host) |
 | Factory bench | `bench-factory-banks` → `make bench-factory-banks-<profile>` |
-| Chimera | [`src/bin/chimera-micro.rs`](src/bin/chimera-micro.rs), [`src/chimera/`](src/chimera) → `make chimera` |
+| Selkie | [`src/bin/selkie-micro.rs`](src/bin/selkie-micro.rs), [`src/selkie/`](src/selkie) → `make selkie` |
 
-## Chimera
+## Selkie
 
-`chimera-micro` is a firmware of its own for
-[Chimera](../../../synth-chimera): mono, at 48 kHz, from USB MIDI to the codec
+`selkie-micro` is a firmware of its own for
+[Selkie](../../../noctum-selkie): mono, at 48 kHz, from USB MIDI to the codec
 and USB audio, with the [front panel](#front-panel)'s screen and encoders. From
 `hardware/daisy/`:
 
 | Command | Does |
 | --- | --- |
-| `make chimera` | Builds it, loads it with a debug probe and runs it |
-| `make chimera CHIMERA_STORAGE=write` | The same, and it may store user patches in the flash |
-| `make build-chimera`, `make check-chimera` | Builds, or only compiles |
-| `make layout-chimera` | What its code in fast memory calls outside it |
-| `make self-test-chimera` | Runs it on the board and lets it check itself |
-| `make test-chimera` | The tests of `src/chimera` that run on the computer |
+| `make selkie` | Builds it, loads it with a debug probe and runs it |
+| `make selkie SELKIE_STORAGE=write` | The same, and it may store user patches in the flash |
+| `make build-selkie`, `make check-selkie` | Builds, or only compiles |
+| `make layout-selkie` | What its code in fast memory calls outside it |
+| `make self-test-selkie` | Runs it on the board and lets it check itself |
+| `make test-selkie` | The tests of `src/selkie` that run on the computer |
 
 **It leaves the installed firmware alone.** The probe loads it into RAM, so the
-Rev2 firmware and its programs stay, and are back after the next power-up. It
-only reads the QSPI flash, unless built with `CHIMERA_STORAGE=write`. The build fails
+Hesper firmware and its programs stay, and are back after the next power-up. It
+only reads the QSPI flash, unless built with `SELKIE_STORAGE=write`. The build fails
 if anything would be loaded elsewhere, or if code that writes to the flash is linked
 without that (`check-layout --standalone`). There is no image for the bootloader.
 
-**MIDI.** The computer sees `Chimera (development)`, `0xC0DE:0xCAFF`. It listens
+**MIDI.** The computer sees `Selkie (development)`, `0xC0DE:0xCAFF`. It listens
 to all channels and reads messages [as the desktop
-app](../../../synth-desktop-chimera/README.md#midi) with its default
+app](../../../noctum-desktop-selkie/README.md#midi) with its default
 controllers. Program Change picks a program of the bank: 0 is the factory, with
 programs 0 to 32, and 1 the user's, with 128 slots. Bank Select is controller 0 or 32.
 The SysEx message `F0 7D 43 48 01 slot F7` stores the sound in a user slot, under
@@ -53,7 +53,7 @@ from its first tick until half a second passes without one. When the USB bus fal
 silent, since the cable is out or the computer sleeps, all notes are released.
 
 **Sequences.** A factory program comes with its
-[sequence](../../../synth-chimera/README.md#factory-patches). Play in the patches
+[sequence](../../../noctum-selkie/README.md#factory-patches). Play in the patches
 view, or MIDI Start, runs it, and keys transpose it; the rows of an arpeggio run
 while it plays. Play stays on from program to program. MIDI Start and Stop work
 with and without MIDI clock: after a Start with no tick within 100 ms, the
@@ -61,14 +61,14 @@ sequence plays at the patch's tempo. A user patch has no sequence, so neither ha
 a factory sound once it is saved.
 
 **The screen and encoders** are those of the [front panel](#front-panel), wired
-the same way, and show [`synth-chimera-panel`](../../../synth-chimera-panel):
+the same way, and show [`noctum-selkie-panel`](../../../noctum-selkie-panel):
 the pages of parameters, the mod matrix and the patches, factory and user. Without
 a panel connected the firmware runs the same.
 
 - What the encoders change goes into the queue that MIDI uses, and the screen
   shows what MIDI changes.
 - **Save** and **Init** are in the patches view of a build that can write:
-  `CHIMERA_STORAGE=write`, and the self-test. Save puts the sound that plays into
+  `SELKIE_STORAGE=write`, and the self-test. Save puts the sound that plays into
   the user slot under the cursor, which is then the program that plays. A build
   that only reads offers neither.
 - The MIDI channel cannot be chosen: MIDI Ch shows Omni.
@@ -83,8 +83,8 @@ the dearest rendering there is, and a program change starts a block. While the q
 is nearly full the USB reader waits, and the computer with it. If audio stands still for 5 s, messages are lost, and
 then all notes are released at that place, so none hangs.
 
-**User patches** ([`src/chimera/storage/`](src/chimera/storage)) are in `0x540000`
-to `0x5D0000` of the QSPI flash, apart from everything the Rev2 firmware and its
+**User patches** ([`src/selkie/storage/`](src/selkie/storage)) are in `0x540000`
+to `0x5D0000` of the QSPI flash, apart from everything Hesper firmware and its
 tools use; [`src/flash.rs`](src/flash.rs) has the map, and the build fails if two parts
 overlap. At start they are all read into RAM, so a program change does not wait for
 the flash and keeps its place between the notes.
@@ -109,13 +109,13 @@ somewhere outside this folder too; the board needs a USB cable for MIDI:
 
 ```sh
 make flash-dump                              # flash-dumps/flash-<CRC-32>.bin, 8 MiB
-make chimera CHIMERA_STORAGE=write
+make selkie SELKIE_STORAGE=write
 # In another terminal, from the root of the repository:
-cargo run --release -p synth-capture --bin micro-stress -- chimera-save --program 3 --device Chimera
+cargo run --release -p noctum-capture --bin micro-stress -- selkie-save --program 3 --device Selkie
 ```
 
 Save in the patches view does the same without the computer. The log says
-`saved user patch 3`. After `make chimera` again it says `1 user
+`saved user patch 3`. After `make selkie` again it says `1 user
 patches`, and `micro-stress program --bank 1 --program 3` plays it.
 
 `make flash-dump` again shows whether anything else changed. It checks the copy
@@ -142,18 +142,18 @@ note hangs, less than a quarter of the stack stays free or the real flash has
 changed. It needs no USB cable.
 
 With a USB cable,
-[`micro-stress`](../../../synth-capture/src/bin/micro-stress.rs) plays it from the
+[`micro-stress`](../../../noctum-capture/src/bin/micro-stress.rs) plays it from the
 computer and records its USB audio:
 
 ```sh
-make chimera CHIMERA_FEATURES=fast-math,wide-1,voice-block-1,voice-packs-1,filter-ota-lite,engine-analog-rev2,reverb-fdn8,chimera,screen,chimera-silent-codec,diagnostics
-cargo run --release -p synth-capture --bin micro-stress -- release-flood --device Chimera
+make selkie SELKIE_FEATURES=fast-math,wide-1,voice-block-1,voice-packs-1,filter-ota-lite,engine-analog,reverb-fdn8,selkie,screen,selkie-silent-codec,diagnostics
+cargo run --release -p noctum-capture --bin micro-stress -- release-flood --device Selkie
 ```
 
-`chimera-silent-codec` keeps the speakers quiet; `diagnostics` logs load and stack
+`selkie-silent-codec` keeps the speakers quiet; `diagnostics` logs load and stack
 every 10 s. Without `screen` in that list, the firmware has no front panel.
 Measured on 2026-12-27: see
-[the performance guide](PERFORMANCE.md#chimera-firmware).
+[the performance guide](PERFORMANCE.md#selkie-firmware).
 
 ## Front panel
 
@@ -175,11 +175,11 @@ Below it are the patches, the layers, the parameter tabs, the mod matrix and the
 sequencer, showing the program that is playing, with changes from MIDI and
 program loads.
 
-This section is about the Rev2 firmware; [Chimera](#chimera) has pages of its
+This section is about Hesper firmware; [Selkie](#selkie) has pages of its
 own on the same hardware.
 
 Without a panel connected the firmware runs the same. The panel is built with
-the `screen` feature, which all four profiles and `make chimera` turn on. Its code
+the `screen` feature, which all four profiles and `make selkie` turn on. Its code
 runs from D2 SRAM, outside the 480 KiB the bootloader copies; see
 [the memory layout](../../../docs/src/platforms/daisy.md#memory-layout). A plain
 `cargo build` leaves it out.
@@ -211,8 +211,8 @@ the screen.
 
 ### Code
 
-The UI itself is [`synth-prophet-rev2-panel`](../../../synth-prophet-rev2-panel), which needs no hardware.
-What does not depend on the instrument is in [`synth-panel`](../../../synth-panel),
+The UI itself is [`noctum-hesper-panel`](../../../noctum-hesper-panel), which needs no hardware.
+What does not depend on the instrument is in [`noctum-panel`](../../../noctum-panel),
 and shows under the same paths:
 
 | Module | Contents |
@@ -221,7 +221,7 @@ and shows under the same paths:
 | `ui::host` | What the firmware does for the panel |
 | `ui::mirror` | Hands the playing program from the audio task to the screen |
 | `ui::status` | What the audio, MIDI, USB and storage tasks report |
-| `ui::nav` | What the encoders change. The state machine is shared; the page table, special knobs and own views are the Rev2's |
+| `ui::nav` | What the encoders change. The state machine is shared; the page table, special knobs and own views are Hesper's |
 | `ui::views`, `ui::widgets`, `ui::draw` | What the screen looks like |
 | `encoders` | Pin levels to inputs: quadrature, debouncing, spin, long press; apart from `ui` except for its `Input` type |
 
@@ -229,10 +229,10 @@ and shows under the same paths:
 sampling task, and `display` and `bus`, the screen and its SPI bus (ARM,
 `screen` feature). The screen task is the instrument's, with the queues that it
 fills: [`display/rev2.rs`](src/ui/display/rev2.rs) and
-[`display/chimera.rs`](src/ui/display/chimera.rs). A task for another instrument
+[`display/selkie.rs`](src/ui/display/selkie.rs). A task for another instrument
 goes beside them: the linker script puts `ui::display` in D2 SRAM. The compiler
 may move all of a task into the executor's poll function, which no rule matches;
-Chimera's wraps its future to keep it in the module.
+Selkie's wraps its future to keep it in the module.
 
 The screen task runs below audio and USB, on its own DMA stream. The encoders
 are sampled a thousand times a second beside USB, so drawing loses no steps. The
@@ -243,8 +243,8 @@ Decoding, navigation and drawing are tested on the computer (from the repository
 root):
 
 ```bash
-cargo test -p synth-panel --all-features
-cargo test -p synth-prophet-rev2-panel
+cargo test -p noctum-panel --all-features
+cargo test -p noctum-hesper-panel
 ```
 
 ### Test card

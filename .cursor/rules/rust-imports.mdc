@@ -11,7 +11,7 @@ Prefer absolute paths. Avoid `super::` / `self::` imports. Exception: private it
 ## Blocks (blank line between each non-empty group)
 
 1. **External crates** — deps from crates.io / explicit `std`
-2. **Project crates** — other workspace packages (`synth_core`, `synth_desktop_core`, …)
+2. **Project crates** — other workspace packages (`noctum_core`, `noctum_desktop_core`, …)
 3. **This crate** — `crate::…` (including `#[cfg]`-gated `crate::` imports; no blank line within the group)
 4. **Private parent** — optional `super::{…}` only for the exception above
 
@@ -26,8 +26,8 @@ use heapless::Vec;
 use rand_core::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
 
-use synth_core::dsp::MIN_LFO_RATE_HZ;
-use synth_prophet::{
+use noctum_core::dsp::MIN_LFO_RATE_HZ;
+use noctum_hesper::{
     prophet_08::midi::{PROGRAM_DATA_SYSEX_LEN, decode},
     rev2::{
         LayerPatch,

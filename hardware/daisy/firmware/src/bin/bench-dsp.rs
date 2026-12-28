@@ -9,27 +9,26 @@ use embassy_daisy::{Board, audio::BLOCK_LENGTH, sdram::Sdram};
 use {defmt_rtt as _, panic_probe as _};
 
 #[cfg(feature = "audio-profiling")]
-use noctum_micro::profiling::{AudioProfiler, Snapshot};
-use noctum_micro::{
-    audio::{AdaptiveControlBudget, BLOCK_CYCLE_BUDGET, ControlQueue},
-    model::{FILTER_OVERSAMPLING, FILTER_TYPE},
-};
-#[cfg(feature = "audio-profiling")]
-use synth_core::profiling::RenderStage;
-use synth_core::{
+use noctum_core::profiling::RenderStage;
+use noctum_core::{
     control_clock::ControlClock,
     dsp::{FilterOversampling, Waveform},
     profiling::PROFILING_ENABLED,
     rate_adapter::RateAdapter,
 };
-use synth_prophet::rev2::{
+use noctum_hesper::instrument::{
     AmpParam, AuxEnvParam, ControlMessage, DedicatedModSource, EffectModulation, EffectParam,
-    EffectParams, EffectType, EffectsState, EnvId, EnvParam, FilterParam, GlideMode, LayerId,
-    LayerMode, LayerParam, LayerPatch, LayerTarget, LfoParam, LfoSlot, ModDestination,
+    EffectParams, EffectType, EffectsState, EnvId, EnvParam, FilterParam, GlideMode, HesperParam,
+    LayerId, LayerMode, LayerParam, LayerPatch, LayerTarget, LfoParam, LfoSlot, ModDestination,
     ModMatrixSlot, ModRoute, ModSource, ModulationParam, OscParam, OscSlot, ParamId, Patch,
-    ProgramPatterns, Rev2Param, ReverbAlgorithm, SynthEngineWithMemory, TransportCommand,
-    VoiceParam,
+    ProgramPatterns, ReverbAlgorithm, SynthEngineWithMemory, TransportCommand, VoiceParam,
     stress::{TestSteps, fill_test_patterns},
+};
+#[cfg(feature = "audio-profiling")]
+use noctum_micro::profiling::{AudioProfiler, Snapshot};
+use noctum_micro::{
+    audio::{AdaptiveControlBudget, BLOCK_CYCLE_BUDGET, ControlQueue},
+    model::{FILTER_OVERSAMPLING, FILTER_TYPE},
 };
 
 const SAMPLE_RATE_HZ: f32 = 48_000.0;
@@ -62,7 +61,7 @@ fn main() -> ! {
         SAMPLE_RATE_HZ as u32,
         dsp_rate_hz(),
         dsp_rate_hz() / divisor,
-        synth_core::VOICES_PER_BLOCK * noctum_micro::model::VOICE_PACKS,
+        noctum_core::VOICES_PER_BLOCK * noctum_micro::model::VOICE_PACKS,
         BLOCK_LENGTH,
         WARMUP_BLOCKS,
         MEASURED_BLOCKS,
@@ -171,7 +170,7 @@ fn main() -> ! {
     });
     run_scenario(&mut sdram, "four-note-osc1-sawtri", |engine| {
         configure_single_oscillator_waveform(engine, Waveform::SawTri);
-        engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), 0.5);
+        engine.set_param(ParamId::hesper_osc(OscSlot::Osc1, OscParam::Shape), 0.5);
     });
     run_scenario(&mut sdram, "four-note-osc1-pulse-square", |engine| {
         configure_single_oscillator_pulse(engine, 0.0);
@@ -231,8 +230,8 @@ fn main() -> ! {
     });
     run_scenario(&mut sdram, "four-note-hard-sync", |engine| {
         configure_dual_oscillator(engine);
-        engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Pitch), 84.0);
-        engine.set_param(ParamId::rev2(Rev2Param::HardSync), 1.0);
+        engine.set_param(ParamId::hesper_osc(OscSlot::Osc2, OscParam::Pitch), 84.0);
+        engine.set_param(ParamId::hesper(HesperParam::HardSync), 1.0);
     });
     run_scenario(&mut sdram, "four-lane-divergent-mips", |engine| {
         configure_single_oscillator_waveform(engine, Waveform::Saw);
@@ -551,7 +550,7 @@ fn measure_effect_alone(
     // A band-limited-enough test signal from a table, so the input costs a
     // load, not a sine.
     let input: [f32; 64] = core::array::from_fn(|index| (index as f32 / 32.0 - 1.0) * 0.4);
-    let mut ctx = synth_core::create_render_context!();
+    let mut ctx = noctum_core::create_render_context!();
     let mut clock = ControlClock::new(divisor);
     let mut modulation = EffectModulation::default();
     let triangle_step = 2.0 * 0.5 * divisor as f32 / sample_rate;
@@ -852,7 +851,7 @@ fn control_divisor() -> u32 {
             .expect("NOCTUM_BENCH_CONTROL_DIVISOR must be an integer"),
     };
     assert!(
-        (1..=synth_core::MAX_CONTROL_DIVISOR).contains(&divisor),
+        (1..=noctum_core::MAX_CONTROL_DIVISOR).contains(&divisor),
         "NOCTUM_BENCH_CONTROL_DIVISOR is outside 1..=MAX_CONTROL_DIVISOR"
     );
     divisor
@@ -869,7 +868,7 @@ const fn benchmark_mode() -> &'static str {
 /// The output-rate reconstruction alone: what `process_interleaved` spends on
 /// the build's `RateAdapter` per block, with a stand-in for each rendered frame.
 fn measure_rate_adapter() {
-    use synth_core::rate_adapter::RateAdapter;
+    use noctum_core::rate_adapter::RateAdapter;
     let mut adapter = RateAdapter::default();
     let mut output = [0.0_f32; BLOCK_LENGTH * 2];
     let mut total = 0_u64;
@@ -926,31 +925,31 @@ fn configure_four_notes(engine: &mut HardwareSynth) {
 
 fn configure_single_oscillator_waveform(engine: &mut HardwareSynth, waveform: Waveform) {
     configure_four_notes(engine);
-    engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled), 1.0);
+    engine.set_param(ParamId::hesper_osc(OscSlot::Osc1, OscParam::Enabled), 1.0);
     engine.set_param(
-        ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+        ParamId::hesper_osc(OscSlot::Osc1, OscParam::Waveform),
         waveform as u8 as f32,
     );
-    engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), 0.0);
-    engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 0.0);
-    engine.set_param(ParamId::rev2(Rev2Param::Mix), 0.0);
-    engine.set_param(ParamId::rev2(Rev2Param::SubLevel), 0.0);
-    engine.set_param(ParamId::rev2(Rev2Param::NoiseLevel), 0.0);
-    engine.set_param(ParamId::rev2(Rev2Param::HardSync), 0.0);
-    engine.set_param(ParamId::rev2(Rev2Param::Slop), 0.0);
+    engine.set_param(ParamId::hesper_osc(OscSlot::Osc1, OscParam::Shape), 0.0);
+    engine.set_param(ParamId::hesper_osc(OscSlot::Osc2, OscParam::Enabled), 0.0);
+    engine.set_param(ParamId::hesper(HesperParam::Mix), 0.0);
+    engine.set_param(ParamId::hesper(HesperParam::SubLevel), 0.0);
+    engine.set_param(ParamId::hesper(HesperParam::NoiseLevel), 0.0);
+    engine.set_param(ParamId::hesper(HesperParam::HardSync), 0.0);
+    engine.set_param(ParamId::hesper(HesperParam::Slop), 0.0);
 }
 
 fn configure_single_oscillator_pulse(engine: &mut HardwareSynth, shape: f32) {
     configure_single_oscillator_waveform(engine, Waveform::Pulse);
-    engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), shape);
+    engine.set_param(ParamId::hesper_osc(OscSlot::Osc1, OscParam::Shape), shape);
 }
 
 fn configure_self_oscillation(engine: &mut HardwareSynth, oversampling: FilterOversampling) {
     configure_four_notes(engine);
-    engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled), 0.0);
-    engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 0.0);
-    engine.set_param(ParamId::rev2(Rev2Param::SubLevel), 0.0);
-    engine.set_param(ParamId::rev2(Rev2Param::NoiseLevel), 0.0);
+    engine.set_param(ParamId::hesper_osc(OscSlot::Osc1, OscParam::Enabled), 0.0);
+    engine.set_param(ParamId::hesper_osc(OscSlot::Osc2, OscParam::Enabled), 0.0);
+    engine.set_param(ParamId::hesper(HesperParam::SubLevel), 0.0);
+    engine.set_param(ParamId::hesper(HesperParam::NoiseLevel), 0.0);
     engine.set_param(ParamId::Filter(FilterParam::Cutoff), 440.0);
     engine.set_param(ParamId::Filter(FilterParam::Resonance), 1.0);
     engine.set_filter_oversampling(oversampling);
@@ -970,28 +969,28 @@ fn configure_cutoff_lfo(engine: &mut HardwareSynth) {
 
 fn configure_dual_oscillator(engine: &mut HardwareSynth) {
     configure_single_oscillator_waveform(engine, Waveform::Saw);
-    engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 1.0);
+    engine.set_param(ParamId::hesper_osc(OscSlot::Osc2, OscParam::Enabled), 1.0);
     engine.set_param(
-        ParamId::rev2_osc(OscSlot::Osc2, OscParam::Waveform),
+        ParamId::hesper_osc(OscSlot::Osc2, OscParam::Waveform),
         Waveform::Saw as u8 as f32,
     );
-    engine.set_param(ParamId::rev2(Rev2Param::Mix), 0.5);
+    engine.set_param(ParamId::hesper(HesperParam::Mix), 0.5);
 }
 
 fn configure_active_glide(engine: &mut HardwareSynth) {
-    engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled), 1.0);
+    engine.set_param(ParamId::hesper_osc(OscSlot::Osc1, OscParam::Enabled), 1.0);
     engine.set_param(
-        ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+        ParamId::hesper_osc(OscSlot::Osc1, OscParam::Waveform),
         Waveform::Saw as u8 as f32,
     );
-    engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 1.0);
+    engine.set_param(ParamId::hesper_osc(OscSlot::Osc2, OscParam::Enabled), 1.0);
     engine.set_param(
-        ParamId::rev2_osc(OscSlot::Osc2, OscParam::Waveform),
+        ParamId::hesper_osc(OscSlot::Osc2, OscParam::Waveform),
         Waveform::Saw as u8 as f32,
     );
-    engine.set_param(ParamId::rev2(Rev2Param::Mix), 0.5);
-    engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Glide), 1.0);
-    engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Glide), 1.0);
+    engine.set_param(ParamId::hesper(HesperParam::Mix), 0.5);
+    engine.set_param(ParamId::hesper_osc(OscSlot::Osc1, OscParam::Glide), 1.0);
+    engine.set_param(ParamId::hesper_osc(OscSlot::Osc2, OscParam::Glide), 1.0);
     engine.set_param(
         ParamId::Voice(VoiceParam::GlideMode),
         GlideMode::FixedTime.index() as f32,
@@ -1154,7 +1153,7 @@ fn configure_route_saturation(engine: &mut HardwareSynth) {
 fn measure_bursts(sdram: &mut Sdram) {
     // The two bulk parts of a topology commit, on their own.
     let started = DWT::cycle_count();
-    black_box(synth_prophet::rev2::VoicePool::<
+    black_box(noctum_hesper::instrument::VoicePool::<
         { noctum_micro::model::VOICE_PACKS },
     >::new(dsp_rate_hz() as f32));
     let pool_new = DWT::cycle_count().wrapping_sub(started);
@@ -1192,7 +1191,7 @@ fn measure_bursts(sdram: &mut Sdram) {
         engine.apply_patch_owned(patch);
         let apply_in_place = DWT::cycle_count().wrapping_sub(started);
         engine.handle_control(ControlMessage::SetEditLayer(
-            synth_prophet::rev2::LayerId::B.into(),
+            noctum_hesper::instrument::LayerId::B.into(),
         ));
         let mut commit = 0_u32;
         for _ in 0..24 {
@@ -1283,10 +1282,10 @@ fn run_control_burst_scenario(
     let params = [
         ParamId::Filter(FilterParam::Cutoff),
         ParamId::Filter(FilterParam::Resonance),
-        ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape),
+        ParamId::hesper_osc(OscSlot::Osc1, OscParam::Shape),
         ParamId::Effect(EffectParam::Param1),
         ParamId::Effect(EffectParam::Param2),
-        ParamId::rev2(Rev2Param::Mix),
+        ParamId::hesper(HesperParam::Mix),
         ParamId::Amp(AmpParam::PanSpread),
         ParamId::Layer(LayerParam::ProgramVolume),
     ];
@@ -1360,10 +1359,10 @@ fn configure_modulation_heavy(engine: &mut HardwareSynth) {
     engine.set_param(ParamId::Filter(FilterParam::Cutoff), 1_200.0);
     engine.set_param(ParamId::Filter(FilterParam::Resonance), 0.65);
     engine.set_filter_oversampling(FilterOversampling::Off);
-    engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 1.0);
-    engine.set_param(ParamId::rev2(Rev2Param::Mix), 0.5);
-    engine.set_param(ParamId::rev2(Rev2Param::SubLevel), 0.2);
-    engine.set_param(ParamId::rev2(Rev2Param::NoiseLevel), 0.15);
+    engine.set_param(ParamId::hesper_osc(OscSlot::Osc2, OscParam::Enabled), 1.0);
+    engine.set_param(ParamId::hesper(HesperParam::Mix), 0.5);
+    engine.set_param(ParamId::hesper(HesperParam::SubLevel), 0.2);
+    engine.set_param(ParamId::hesper(HesperParam::NoiseLevel), 0.15);
     engine.set_param(ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate), 5.0);
     engine.set_param(ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth), 0.8);
     engine.handle_control(ControlMessage::SetModulation {
@@ -1553,5 +1552,5 @@ fn report_raw_case(name: &str, raw: RawTiming, scope: &str, voices: usize) {
 
 /// The rate the engine renders at for this build's rate feature.
 fn dsp_rate_hz() -> u32 {
-    synth_core::rate_adapter::RateAdapter::internal_sample_rate(SAMPLE_RATE_HZ) as u32
+    noctum_core::rate_adapter::RateAdapter::internal_sample_rate(SAMPLE_RATE_HZ) as u32
 }

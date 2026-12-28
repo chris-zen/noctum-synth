@@ -1,22 +1,22 @@
 # Prophet Rev2: Getting Started
 
-The Rev2 is the `rev2` module of `synth-prophet`, which is built on
-`synth-core` (see the [Workspace Map](../../sdk/workspace.md)). Both are
+The Rev2 is the `rev2` module of `noctum-hesper`, which is built on
+`noctum-core` (see the [Workspace Map](../../sdk/workspace.md)). Both are
 `#![no_std]` and keep DSP, patch state, voice allocation, modulation, and
 rendering independent of desktop UI, device enumeration, file storage, or MIDI
 backends, so a host can be a desktop app, plugin wrapper, embedded runtime, or
 other audio environment. Everything a host needs to play the Rev2 is exported
-from that module. A host depends on `synth-prophet` and chooses the build shape
+from that module. A host depends on `noctum-hesper` and chooses the build shape
 through its features.
 
-The host-facing entry point is `synth_prophet::rev2::SynthEngine`. Construct it at the
+The host-facing entry point is `noctum_hesper::instrument::SynthEngine`. Construct it at the
 audio sample rate, submit control messages, and render into a buffer from the
 audio thread.
 
 ## Minimal host
 
 ```rust,ignore
-use synth_prophet::rev2::{FilterParam, ParamId, SynthEngine};
+use noctum_hesper::instrument::{FilterParam, ParamId, SynthEngine};
 
 let mut engine = SynthEngine::new(48_000.0);
 engine.set_param(ParamId::Filter(FilterParam::Cutoff), 4_000.0);
@@ -33,8 +33,8 @@ whose length is a whole number of frames; any incomplete tail is ignored.
 
 ## Main SDK types
 
-All of these are in `synth_prophet::rev2`, except `FilterOversampling`,
-which is in `synth_core::dsp`.
+All of these are in `noctum_hesper::instrument`, except `FilterOversampling`,
+which is in `noctum_core::dsp`.
 
 | Type | Role |
 | --- | --- |
@@ -55,7 +55,7 @@ which is in `synth_core::dsp`.
 use targeted control messages for live edits:
 
 ```rust,ignore
-use synth_prophet::rev2::{
+use noctum_hesper::instrument::{
     ControlMessage, FilterParam, LayerId, LayerTarget, ParamId, Patch, SynthEngine,
 };
 

@@ -7,7 +7,7 @@ patterns that a Rev2 can play become sequences when a program is sent to one.
 
 ## Patterns
 
-A pattern is a set of rows that loop together (`synth_core::sequencer`): note
+A pattern is a set of rows that loop together (`noctum_core::sequencer`): note
 rows, [parameter rows](#parameter-rows) and at most one [gate row](#gate-row).
 
 - **A row** has a number of steps, a rate (1/1 to 1/64, each straight, triplet or
@@ -169,7 +169,7 @@ A setting of the pattern chooses the row:
 A note that finds no row is not recorded, and the editor says so.
 
 The engine writes nothing itself. With `RecordPattern` it reports each key and where it
-falls in every row, and `synth_core::sequencer::PatternRecorder` in the host turns that
+falls in every row, and `noctum_core::sequencer::PatternRecorder` in the host turns that
 into the same `BankEdit`s as editing by hand, so a recording can be undone. Another
 program, or a change of the layers, ends the recording.
 
@@ -204,7 +204,7 @@ patch files, as the desktop app does.
 
 ## Rev2 sequences
 
-`synth_prophet::rev2::sequencer::convert` turns the two sequences of a layer into
+`noctum_hesper::instrument::sequencer::convert` turns the two sequences of a layer into
 patterns and back. Programs from a Rev2 (SysEx), the factory banks, the Daisy's
 storage and old patch files all go through it.
 

@@ -1,0 +1,36 @@
+[package]
+name = "noctum-desktop-hesper"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Hesper instrument for the desktop app: its engine as the audio renderer, panels, MIDI, patches and answers to MCP clients"
+
+[features]
+default = ["engine-all"]
+engine-analog = ["noctum-hesper/engine-analog"]
+engine-measured = ["noctum-hesper/engine-measured"]
+engine-all = ["engine-analog", "engine-measured"]
+# Lets the tests of the app read the queues (src/test_support.rs). For
+# dev-dependencies.
+test-support = []
+
+[dependencies]
+noctum-analysis = { path = "../noctum-analysis", version = "0.1.0" }
+noctum-core = { path = "../noctum-core", version = "0.1.0" }
+noctum-desktop-core = { path = "../noctum-desktop-core", version = "0.1.0" }
+noctum-parallel = { path = "../noctum-parallel", version = "0.1.0", default-features = false }
+noctum-hesper = { path = "../noctum-hesper", version = "0.1.0" }
+
+eframe = "0.34"
+egui = "0.34"
+rtrb = "0.3"
+parking_lot = "0.12"
+rustfft = "6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wmidi = "4.0.11"
+
+[dev-dependencies]
+noctum-desktop-core = { path = "../noctum-desktop-core", version = "0.1.0", features = ["test-support"] }
+tempfile = "3.27.0"

@@ -13,15 +13,15 @@ use embassy_stm32::interrupt;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 
-use synth_core::midi::clock::MidiClockMode;
+use noctum_core::midi::clock::MidiClockMode;
 #[cfg(feature = "audio-profiling")]
-use synth_core::{RenderProfiler, RenderStage};
-use synth_prophet::rev2::{
+use noctum_core::{RenderProfiler, RenderStage};
+use noctum_hesper::instrument::{
     ControlMessage, LayerId, LayerMode, SynthEngineWithMemory, is_layer_setup,
 };
 #[cfg(feature = "diagnostics")]
-use synth_prophet::rev2::{ModulationParam, ParamId};
-use synth_prophet_rev2_panel::{
+use noctum_hesper::instrument::{ModulationParam, ParamId};
+use noctum_hesper_panel::{
     PatchMirror, UiStatus,
     ui::{mirror::Feed, pattern::Playback},
 };

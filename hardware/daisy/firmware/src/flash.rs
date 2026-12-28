@@ -42,9 +42,9 @@ pub const IMAGE_ADDRESS: u32 = 0x0004_0000;
 /// the program storage and the factory bank.
 pub const D2_IMAGE_ADDRESS: u32 = 0x0050_0000;
 const D2_IMAGE_CAPACITY: u32 = 256 * 1024;
-/// The patches of the Chimera firmware (`crate::chimera::storage`).
-pub const CHIMERA_ADDRESS: u32 = 0x0054_0000;
-pub const CHIMERA_SECTORS: usize = 144;
+/// The patches of the Selkie firmware (`crate::selkie::storage`).
+pub const SELKIE_ADDRESS: u32 = 0x0054_0000;
+pub const SELKIE_SECTORS: usize = 144;
 /// The Rev2 factory programs for the benchmarks, written by
 /// `factory-banks-flash` (`tools-micro`).
 pub const FACTORY_BANK_ADDRESS: u32 = SIZE_BYTES - FACTORY_BANK_SECTORS * SECTOR_SIZE as u32;
@@ -65,9 +65,9 @@ impl Region {
     }
 }
 
-pub const CHIMERA_REGION: Region = Region {
-    start: CHIMERA_ADDRESS,
-    end: CHIMERA_ADDRESS + (CHIMERA_SECTORS * SECTOR_SIZE) as u32,
+pub const SELKIE_REGION: Region = Region {
+    start: SELKIE_ADDRESS,
+    end: SELKIE_ADDRESS + (SELKIE_SECTORS * SECTOR_SIZE) as u32,
 };
 
 /// Every part that is used, in order.
@@ -87,7 +87,7 @@ pub const REGIONS: [(&str, Region); 6] = [
         },
     ),
     (
-        "Rev2 programs",
+        "Hesper programs",
         Region {
             start: store::CATALOG_A_ADDRESS,
             end: store::STORAGE_END,
@@ -100,7 +100,7 @@ pub const REGIONS: [(&str, Region); 6] = [
             end: D2_IMAGE_ADDRESS + D2_IMAGE_CAPACITY,
         },
     ),
-    ("Chimera patches", CHIMERA_REGION),
+    ("Selkie patches", SELKIE_REGION),
     (
         "Rev2 factory bank",
         Region {
@@ -179,17 +179,17 @@ mod tests {
 
     #[test]
     fn a_region_contains_only_what_lies_fully_in_it() {
-        let Region { start, end } = CHIMERA_REGION;
-        assert!(CHIMERA_REGION.contains(start, SECTOR_SIZE));
-        assert!(CHIMERA_REGION.contains(end - 1, 1));
-        assert!(!CHIMERA_REGION.contains(start - 1, 2));
-        assert!(!CHIMERA_REGION.contains(end - 1, 2));
-        assert!(!CHIMERA_REGION.contains(end, 1));
-        assert!(!CHIMERA_REGION.contains(u32::MAX, 1));
-        assert!(!CHIMERA_REGION.contains(start, usize::MAX));
+        let Region { start, end } = SELKIE_REGION;
+        assert!(SELKIE_REGION.contains(start, SECTOR_SIZE));
+        assert!(SELKIE_REGION.contains(end - 1, 1));
+        assert!(!SELKIE_REGION.contains(start - 1, 2));
+        assert!(!SELKIE_REGION.contains(end - 1, 2));
+        assert!(!SELKIE_REGION.contains(end, 1));
+        assert!(!SELKIE_REGION.contains(u32::MAX, 1));
+        assert!(!SELKIE_REGION.contains(start, usize::MAX));
     }
 
-    /// The regions of the Rev2 firmware are those that its tools write to.
+    /// The regions of Hesper firmware are those that its tools write to.
     #[test]
     fn the_map_is_that_of_the_linker_script_and_the_tools() {
         assert_eq!(FACTORY_BANK_ADDRESS, tools_micro::BANK_ADDRESS);

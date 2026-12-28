@@ -1,0 +1,39 @@
+rect [0.0 0.0 1300.0 40.0] fill #1b1b1bff stroke 0.0 #00000000 Inside round [0, 0, 0, 0]
+rect [8.0 9.5 100.0 18.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+path [92.1 15.4 9.8 6.3] n 3 from 92.1 15.4 to 97.0 21.7 mean 97.0 17.4 closed true fill #b4b4b4ff stroke 0.0 #00000000
+text [12.0 11.0 41.3 15.0] #ffffffff@13.0 "Hesper"
+text [124.0 11.0 36.7 15.0] #b4b4b4ff@13.0 "Sound"
+text [176.7 11.0 61.3 15.0] #b4b4b4ff@13.0 "Sequencer"
+rect [250.0 9.5 55.4 18.0] fill #005c80ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [254.0 11.0 47.4 15.0] #c0deffff@13.0 "Settings"
+line [316.4 6.0 0.0 25.0] n 2 from 316.4 6.0 to 316.4 31.0 mean 316.4 18.5 stroke 1.0 #3c3c3cff
+rect [327.4 9.5 54.0 18.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [331.4 11.0 46.0 15.0] #b4b4b4ff@13.0 "Analysis"
+rect [389.4 9.5 52.8 18.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [393.4 11.0 44.8 15.0] #b4b4b4ff@13.0 "Stop All"
+rect [450.2 9.5 34.6 18.0] fill #005c80ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [454.2 11.0 26.6 15.0] #c0deffff@13.0 "Keys"
+rect [485.8 9.5 34.0 18.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [495.2 11.0 15.3 15.0] #b4b4b4ff@13.0 "C3"
+rect [520.8 9.5 56.0 18.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [529.2 11.0 39.4 15.0] #b4b4b4ff@13.0 "Vel 0.8"
+text [1027.0 11.5 37.3 14.0] #8c8c8cff@12.0 "Master"
+circle 1080.8 18.5 r 10.3 fill #1b1b1b26 stroke 0.0 #00000000
+circle 1080.8 18.5 r 11.0 fill #00000000 stroke 1.5 #b4b4b4ff
+line [1077.3 12.3 3.6 6.2] n 2 from 1080.8 18.5 to 1077.3 12.3 mean 1079.1 15.4 stroke 1.8 #005c80ff
+text [1107.1 11.5 36.6 14.0] #8c8c8cff@12.0 "-8.0 dB"
+rect [1157.3 9.5 27.8 18.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [1161.3 11.0 19.8 15.0] #b4b4b4ff@13.0 "Off"
+rect [1186.2 9.5 40.7 18.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [1190.2 11.0 32.7 15.0] #b4b4b4ff@13.0 "Synth"
+rect [1227.9 9.5 26.7 18.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [1231.9 11.0 18.7 15.0] #b4b4b4ff@13.0 "Ext"
+rect [1255.6 9.5 36.2 18.0] fill #005c80ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [1259.6 11.0 28.2 15.0] #c0deffff@13.0 "Both"
+line [0.0 39.5 1300.0 0.0] n 2 from 0.0 39.5 to 1300.0 39.5 mean 650.0 39.5 stroke 1.0 #3c3c3cff clip [0.0 0.0 1300.0 200.0]
+rect [0.0 178.0 1300.0 22.0] fill #1b1b1bff stroke 0.0 #00000000 Inside round [0, 0, 0, 0]
+text [8.0 181.5 70.3 15.0] #8c8c8cff@13.0 "Voices: 3/16"
+line [89.3 180.0 0.0 18.0] n 2 from 89.3 180.0 to 89.3 198.0 mean 89.3 189.0 stroke 1.0 #3c3c3cff
+text [100.3 181.5 410.4 15.0] #8c8c8cff@13.0 "cb 1.25/2.50ms  render 1.00/2.00ms  deadline 5.33ms  over 1/2 of 1000"
+line [0.0 178.5 1300.0 0.0] n 2 from 0.0 178.5 to 1300.0 178.5 mean 650.0 178.5 stroke 1.0 #3c3c3cff clip [0.0 0.0 1300.0 200.0]
+rect [0.0 40.0 1300.0 138.0] fill #1b1b1bff stroke 0.0 #00000000 Inside round [0, 0, 0, 0]

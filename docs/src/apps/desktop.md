@@ -1,7 +1,7 @@
 # Application: Development Harness
 
-Noctum (`synth-desktop`) is the desktop development harness for the synthesizer: one
-window for every instrument: the Prophet Rev2 and [Chimera](chimera.md). It is for
+Noctum (`noctum-desktop`) is the desktop development harness for the synthesizer: one
+window for every instrument: the Prophet Rev2 and [Selkie](selkie.md). It is for
 auditioning patches, testing MIDI behavior, selecting devices, and watching
 real-time analysis while the engine evolves. It is deliberately not positioned
 as the end-user product or a reusable host SDK.
@@ -197,7 +197,7 @@ selected one, and its knobs change nothing.
 | Bank Select and Program Change | With **Patches** | Moved to the output's channel |
 | The same, on a channel the input does not listen to | No | No |
 | The same, in Multi Mode | From the two channels of the layers | Layer A's on the output's channel, layer B's on the next; after 16 comes 1 |
-| SysEx | With **Patches** | Only what the selected instrument's hardware reads: for the Rev2 that of the Rev2 or the Prophet '08, for Chimera its own |
+| SysEx | With **Patches** | Only what the selected instrument's hardware reads: for the Rev2 that of the Rev2 or the Prophet '08, for Selkie its own |
 | Clock, Start, Continue and Stop | From the clock source, as Slave | From the clock source, unless the app is Master |
 | Other system messages | No | As they are |
 | Anything from the synth's own input | As above | No |
@@ -385,12 +385,12 @@ resonances use a sine-probe measurement instead of a small impulse.
 The Rev2 MIDI handling (CC and NRPN input, SysEx program import, output
 synchronisation) is described with the instrument, in
 [MIDI Handling and Preset Import](../instruments/prophet-rev2/midi-handling.md), and
-Chimera's with [its page](chimera.md#midi).
+Selkie's with [its page](selkie.md#midi).
 
 ## Running it
 
 ```bash
-cargo run --release -p synth-desktop
+cargo run --release -p noctum-desktop
 ```
 
 Pick devices in Settings after launch. Positional CLI filters (MIDI port, then
@@ -399,7 +399,7 @@ path. A saved channel pair applies only when the argument is the full device
 name; otherwise channels 1+2 are used.
 
 ```text
-synth-desktop [--config <dir>] [midi-port] [audio-output-device] [audio-input-device]
+noctum-desktop [--config <dir>] [midi-port] [audio-output-device] [audio-input-device]
 ```
 
 ## Where files are kept
@@ -416,7 +416,7 @@ The Rev2's own files are in a `prophet-rev2/` folder inside it: `config.json`
 were left), the autosaved patch
 (`patch.json`), saved patches (`patches/`), the history (`history.json`),
 which patches the AI created (`library.json`), deleted patches (`trash/`)
-and WAV captures from the MCP server (`captures/`). Those of Chimera are in `chimera/`,
+and WAV captures from the MCP server (`captures/`). Those of Selkie are in `selkie/`,
 with the controllers of its knobs in `config.json`.
 
 A settings file that is damaged stops the app with a message that names it, and is
@@ -469,5 +469,5 @@ copies of the app, such as one per git worktree, keep separate settings,
 patches and captures.
 
 ```bash
-cargo run --release -p synth-desktop -- --config /tmp/noctum-feature-a
+cargo run --release -p noctum-desktop -- --config /tmp/noctum-feature-a
 ```

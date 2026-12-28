@@ -1,6 +1,6 @@
 # Shared Parts
 
-The parts of `synth-core`: what any instrument can use today, and what is still
+The parts of `noctum-core`: what any instrument can use today, and what is still
 shaped by the Rev2. This page calls them *shared*; the source and its READMEs
 call them *generic*. For how the crates fit together see the
 [Workspace Map](workspace.md); for how to build on them see
@@ -30,8 +30,8 @@ call them *generic*. For how the crates fit together see the
 public so that instrument crates can use them. Their settings types
 (`ArpMode`, `ArpParams`, `KeyMode`) are also exported from the crate root.
 
-A hardware front panel is shared too, outside `synth-core`:
-[`synth-panel`](../../../synth-panel/README.md) has navigation, the patch
+A hardware front panel is shared too, outside `noctum-core`:
+[`noctum-panel`](../../../noctum-panel/README.md) has navigation, the patch
 browser, pages, drawing, the status bar and encoder decoding for the panel crate
 of any instrument.
 
@@ -39,11 +39,11 @@ of any instrument.
 
 Moving files did not make everything clean. These remain:
 
-- **The layer** lives in `synth-prophet/src/rev2/layer.rs`. What it
+- **The layer** lives in `noctum-hesper/src/instrument/layer.rs`. What it
   plays on its voices is shared: `voice::NotePlayer`. What remains is the
   Rev2's: its patch and parameters, what it does with its patterns, when the arpeggiator
   takes the keys, and its effects.
-- **The engine** in `synth-prophet/src/rev2/engine.rs` has one or two layers,
+- **The engine** in `noctum-hesper/src/instrument/engine.rs` has one or two layers,
   named A and B in the patch and the control messages. The shared voice code
   takes up to 8 layers: each needs a player, a `LayerZone` and at least one
   whole block of the pool. An engine puts `KeyRouter`, `SetupFade`,
@@ -60,7 +60,7 @@ Moving files did not make everything clean. These remain:
 - **The voice wrappers** in `rev2/voice/` (filter, amplifier, envelopes, LFO)
   are shared DSP plus a Rev2 parameter mapping.
 - **`dsp/filter` tests** write the Prophet cutoff and key-tracking conversions
-  as constants, since `synth-core` cannot call them; a test in `synth-prophet`
+  as constants, since `noctum-core` cannot call them; a test in `noctum-hesper`
   keeps those constants equal to `rev2::units`.
 - **`program.rs`** names both Prophets, by design.
 - **Shared code that still carries Rev2 decisions** without depending on the
@@ -72,6 +72,6 @@ Moving files did not make everything clean. These remain:
 ## Build features
 
 The build shape (`wide-*`, `voice-block-*`, `filter-*`, `fast-math`,
-`downsampling`, `oscillator-polyblep`) belongs to `synth-core`. `synth-prophet`
-forwards each of those features, so a host depends on `synth-prophet` alone and
+`downsampling`, `oscillator-polyblep`) belongs to `noctum-core`. `noctum-hesper`
+forwards each of those features, so a host depends on `noctum-hesper` alone and
 chooses them there.

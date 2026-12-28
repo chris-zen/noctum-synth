@@ -26,25 +26,25 @@ counts and form factors, one shared engine.
 
 ## How it fits together
 
-Noctum is a platform with three independent parts: **sound parts** (`synth-core`:
+Noctum is a platform with three independent parts: **sound parts** (`noctum-core`:
 oscillators, filters, effects, arpeggiator), **instruments** built from them
-(`synth-prophet`: the Prophet Rev2; `synth-chimera`: Chimera), and **platforms** that run an
+(`noctum-hesper`: Hesper; `noctum-selkie`: Selkie), and **platforms** that run an
 instrument (the desktop app, Daisy Seed, Raspberry Pi). A model is one
 instrument on one platform with a voice count.
 
 | Path | Role |
 | --- | --- |
-| `synth-core` | Sound parts, `#![no_std]`; names no instrument |
-| `synth-prophet` | The Prophet instruments, `#![no_std]`, built on `synth-core` |
-| `synth-panel` | A hardware front panel's UI for any instrument (navigation, patch browser, pages, drawing, encoder decoding), `#![no_std]`; names no instrument |
-| `synth-prophet-rev2-panel` | The Prophet Rev2 hardware front panel's UI, `#![no_std]`, built on `synth-panel` |
-| `synth-chimera-panel` | Chimera's hardware front panel UI, `#![no_std]`, built on `synth-panel` |
-| `synth-chimera` | Chimera, a mono exciter and resonator synth (working name), `#![no_std]` |
-| `synth-desktop-core` | What every instrument in the desktop app shares |
-| `synth-desktop-rev2` | The Rev2 in the desktop app: panels, MIDI, patches, a library |
-| `synth-desktop-chimera` | Chimera in the desktop app: panel, MIDI, patches, a library |
-| `synth-desktop` | Noctum, the desktop app around the instruments |
-| `synth-tools`, `synth-capture`, `synth-research` | Host-only measurement, capture and oscillator research |
+| `noctum-core` | Sound parts, `#![no_std]`; names no instrument |
+| `noctum-hesper` | The Hesper instrument, `#![no_std]`, built on `noctum-core` |
+| `noctum-panel` | A hardware front panel's UI for any instrument (navigation, patch browser, pages, drawing, encoder decoding), `#![no_std]`; names no instrument |
+| `noctum-hesper-panel` | Hesper hardware front panel's UI, `#![no_std]`, built on `noctum-panel` |
+| `noctum-selkie-panel` | Selkie's hardware front panel UI, `#![no_std]`, built on `noctum-panel` |
+| `noctum-selkie` | Selkie, a mono exciter and resonator synth (working name), `#![no_std]` |
+| `noctum-desktop-core` | What every instrument in the desktop app shares |
+| `noctum-desktop-hesper` | Hesper in the desktop app: panels, MIDI, patches, a library |
+| `noctum-desktop-selkie` | Selkie in the desktop app: panel, MIDI, patches, a library |
+| `noctum-desktop` | Noctum, the desktop app around the instruments |
+| `noctum-tools`, `noctum-capture`, `noctum-research` | Host-only measurement, capture and oscillator research |
 | `hardware/` | Daisy Seed firmware and BSP, Raspberry Pi and Orange Pi images and firmware |
 
 The [workspace map](docs/src/sdk/workspace.md) has the dependency diagram and
@@ -54,7 +54,7 @@ says which crate to change for what.
 
 ```bash
 cargo build --release
-cargo run --release -p synth-desktop
+cargo run --release -p noctum-desktop
 ```
 
 Settings, the autosaved patch and saved patches live in the platform config
@@ -62,11 +62,11 @@ folder (layout: [Desktop Application](docs/src/apps/desktop.md#where-files-are-k
 without them sharing state, give each its own folder:
 
 ```bash
-cargo run --release -p synth-desktop -- --config /tmp/noctum-feature-a
+cargo run --release -p noctum-desktop -- --config /tmp/noctum-feature-a
 ```
 
 `--config` can be combined with the optional MIDI port, audio output and audio
-input arguments: `synth-desktop [--config <dir>] [midi-port] [audio-output] [audio-input]`.
+input arguments: `noctum-desktop [--config <dir>] [midi-port] [audio-output] [audio-input]`.
 
 To design sounds with an AI client, enable **Settings → MCP server** and
 connect, for example, Claude Code:
@@ -99,23 +99,23 @@ mdbook serve docs
 
 ```bash
 RUST_MIN_STACK=16777216 cargo test --workspace
-cargo doc --no-deps --open -p synth-core -p synth-prophet
-cargo run --release -p synth-tools --bin voice_block_perf
-cargo run --release -p synth-tools --bin filter_perf
-make test-chimera-matrix
+cargo doc --no-deps --open -p noctum-core -p noctum-hesper
+cargo run --release -p noctum-tools --bin voice_block_perf
+cargo run --release -p noctum-tools --bin filter_perf
+make test-selkie-matrix
 cargo deny check advisories bans licenses sources
 ```
 
-External synth reference capture (`synth-capture`) docs and CLI:
-[`synth-capture/README.md`](synth-capture/README.md).
+External synth reference capture (`noctum-capture`) docs and CLI:
+[`noctum-capture/README.md`](noctum-capture/README.md).
 End-to-end oscillator characterisation (capture → extract → measured bank):
-[`synth-capture/docs/characterise-a-synth.md`](synth-capture/docs/characterise-a-synth.md).
+[`noctum-capture/docs/characterise-a-synth.md`](noctum-capture/docs/characterise-a-synth.md).
 
-Some `synth-prophet` integration tests build large `SynthEngine` values on the
+Some `noctum-hesper` integration tests build large `SynthEngine` values on the
 stack. Set `RUST_MIN_STACK` to at least **16 MiB** (`16777216`):
 
 ```bash
-RUST_MIN_STACK=16777216 cargo test -p synth-prophet --tests
+RUST_MIN_STACK=16777216 cargo test -p noctum-hesper --tests
 ```
 
 ## License

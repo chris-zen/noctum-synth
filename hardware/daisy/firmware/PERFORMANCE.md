@@ -45,7 +45,7 @@ rendering code → begin/end macro → RenderContext.begin/end
 also carries an optional profiler reference. A context with no profiler skips
 recording, but may retain checks and change generated code. Without the feature,
 the profiling fields and macro calls are compiled out. The public
-`synth_core::profiling::PROFILING_ENABLED` constant reports the actual core build.
+`noctum_core::profiling::PROFILING_ENABLED` constant reports the actual core build.
 
 Stages can nest: oscillator control/waveform/mix are included in oscillator time,
 and other parent/child stages overlap too. **Do not sum all stage numbers.** Parent
@@ -66,8 +66,8 @@ make -C hardware/daisy bench-dsp-micro-4 BENCH_CONTROL_DIVISOR=4
 make -C hardware/daisy bench-dsp-profile-micro-4 BENCH_CONTROL_DIVISOR=2
 ```
 
-`make -C hardware/daisy bench-chimera-micro-1` times the
-[Chimera](../../../synth-chimera) engine, in cycles per sample, with its delay
+`make -C hardware/daisy bench-selkie-micro-1` times the
+[Selkie](../../../noctum-selkie) engine, in cycles per sample, with its delay
 memory in SDRAM: with its delay and reverb off, then on, then with the settings
 of every engine turned up too; and each effect and each setting by itself.
 `NOCTUM_BENCH_ONLY=Saw,Modal,sdram+fx` (compile-time) runs only the cases that
@@ -154,8 +154,8 @@ from the half-rate internal DSP setting.
 Desktop timing is a different scope and platform:
 
 ```sh
-cargo run --release -p synth-tools --bin voice_block_perf -- 2 analog-rev2
-cargo run --release -p synth-tools --bin voice_block_perf -- 2 measured-rev2
+cargo run --release -p noctum-tools --bin voice_block_perf -- 2 analog
+cargo run --release -p noctum-tools --bin voice_block_perf -- 2 measured
 ```
 
 It reports its build/scope and warmup configuration. It does not measure the full
@@ -190,19 +190,19 @@ control/render comparison; its profiling and production runs are distinguished.
 - [`audio.rs`](src/audio.rs): live work timer, adaptive scheduling, profiler lifetime.
 - [`diagnostics.rs`](src/diagnostics.rs): `PerfMonitor`, threshold, histogram, log queue.
 - [`profiling.rs`](src/profiling.rs): DWT-backed `AudioProfiler`, snapshots and arrays.
-- [`synth-core/src/profiling.rs`](../../../synth-core/src/profiling.rs): stage enum,
+- [`noctum-core/src/profiling.rs`](../../../noctum-core/src/profiling.rs): stage enum,
   `RenderProfiler`, `RenderContext`, compile-time macro behavior.
 - [`bench-dsp.rs`](src/bin/bench-dsp.rs): scenarios, raw timers, optional stage pass.
 - [`Makefile`](../Makefile) and [`Cargo.toml`](Cargo.toml): model/feature selection.
-- [`voice_block_perf.rs`](../../../synth-tools/src/bin/voice_block_perf.rs): host scope.
+- [`voice_block_perf.rs`](../../../noctum-tools/src/bin/voice_block_perf.rs): host scope.
 
 When changing timing boundaries, feature gates, reporting intervals, or benchmark
 commands, update this guide and keep the discovery links in root `AGENTS.md`, the
 firmware README, and the Daisy hardware guide intact.
 
-## Chimera firmware
+## Selkie firmware
 
-`make -C hardware/daisy self-test-chimera`, 2026-12-27, Daisy Seed 1.1, with the
+`make -C hardware/daisy self-test-selkie`, 2026-12-27, Daisy Seed 1.1, with the
 screen drawing. Whole block of the audio task: queue, engine with effects, copy to
 the codec, USB audio and screen, with interrupts above it. The budget is 320,000 cycles, of
 which the task is to take 256,000 at most (`MOST_CYCLES`): 8,000 a sample. Before
@@ -223,8 +223,8 @@ No block was late, before or after. The slowest of all took 218,299 cycles, or 6
 sample, in four runs; before it was 303,650. The self-test fails when one takes more than
 `MOST_CYCLES`.
 
-What rendering alone takes, by `bench-chimera-micro-1`
-([all cases](../../../synth-chimera/README.md#cost-on-the-daisy)):
+What rendering alone takes, by `bench-selkie-micro-1`
+([all cases](../../../noctum-selkie/README.md#cost-on-the-daisy)):
 
 | Cycles a sample, slowest block | Before | After |
 | --- | --- | --- |
@@ -248,10 +248,10 @@ period, up to 0.7 ms early, and cost no more than any other note.
 
 A block takes events for 11,000 cycles at most and one more, and a program change only as
 its first; events that do not fit wait for the next block. The rest of the 256,000,
-`WORST_RENDER_CYCLES` in [`chimera/audio.rs`](src/chimera/audio.rs), is for the
+`WORST_RENDER_CYCLES` in [`selkie/audio.rs`](src/selkie/audio.rs), is for the
 dearest rendering and the copies. Set it anew by the bench and the self-test when an
 engine becomes dearer. A
-budget from what recent blocks took, as the Rev2 firmware has it, let the bursts run
+budget from what recent blocks took, as Hesper firmware has it, let the bursts run
 to 113%: after a light program it does not see that this very block will be dearer.
 
 **With a USB cable**, playing `micro-stress` into it while it streams its audio: 57%
@@ -271,9 +271,9 @@ What made it faster, with the same output to the last bit:
   stand still, and raises one base to many powers with one logarithm.
 - The reverb reads and writes the pieces of its lines without a test per sample of
   where the ring ends.
-- `expf`, `expm1f`, `atanf` and `atan2f` of `libm` run from ITCM in Chimera's
+- `expf`, `expm1f`, `atanf` and `atan2f` of `libm` run from ITCM in Selkie's
   builds ([`build.rs`](build.rs)), and so do the modulation and the mallet's macros.
-  `make layout-chimera` now lists only panics outside.
+  `make layout-selkie` now lists only panics outside.
 
 Tried without a gain: the state of two samples of the additive exciter side by side,
 and no buffer for the fading note's drive. The effects' block functions in ITCM do not fit: 4.5 kB too
@@ -285,7 +285,7 @@ block at worst. The bursts are not. To "Mallet/Temple Bell" and the two programs
 it they take up to 268,515 cycles (8,391 a sample), over the 256,000, with no block
 late. The commit before the sequences (75c2b643) already failed the same check, at
 262,800; the sequences add some 4,000 to 9,000 cycles to a burst. The dearest case of
-`bench-chimera`, with a full pattern, takes 236,224 cycles, so `WORST_RENDER_CYCLES`
+`bench-selkie`, with a full pattern, takes 236,224 cycles, so `WORST_RENDER_CYCLES`
 is 245,000 and a block takes events for 11,000.
 
 The image is now about 472 KiB with its ITCM and D2 code, of the 512 KiB that the
@@ -308,13 +308,13 @@ changed by 3% at most either way and the slowest blocks not at all, so it stays 
 
 ### Bit errors in SDRAM
 
-Found on 2026-12-27 by the hashes of `bench-chimera`: in two runs of the same binary one
+Found on 2026-12-27 by the hashes of `bench-selkie`: in two runs of the same binary one
 case of 145 had another hash, not the same case each time. A test with no synth in it,
 which writes and reads rings in SDRAM as fast as it can, found a wrong word twice in 22
 minutes, with bit 22 or bits 22 and 23 wrong, and still wrong when read again. So this
 board does it without the engine.
 
-A test that repeats 6 s of Chimera had a sample that differed in five of its repeats in
+A test that repeats 6 s of Selkie had a sample that differed in five of its repeats in
 27 minutes, by 0.00024 or less where each began. The code from before step H3 had none in
 27 minutes. That the SDRAM is the cause there too is likely but not shown, and the
 present code, which writes in runs, seems to meet it more often. On the host the same code

@@ -7,18 +7,18 @@ use cortex_m::peripheral::DWT;
 use {defmt_rtt as _, panic_probe as _};
 
 use embassy_daisy::{Board, audio::BLOCK_LENGTH, qspi::QspiFlash};
+use noctum_core::profiling::RenderStage;
+use noctum_hesper::instrument::{
+    ControlMessage, EffectParam, FilterParam, GlobalParam, LayerId, LayerMode, ModDestination,
+    OscParam, OscSlot, ParamId, Patch, ProgramPatterns, StoredProgram, SynthEngineWithMemory,
+    midi::{PROGRAM_DATA_SYSEX_LEN, ProgramData, decode},
+};
 use noctum_micro::{
     audio::{AdaptiveControlBudget, BLOCK_CYCLE_BUDGET, ControlQueue},
     model::{FILTER_OVERSAMPLING, FILTER_TYPE},
     patch_transition::PatchTransition,
     profiling::{AudioProfiler, Snapshot},
     program_queue::{NextProgram, ProgramQueue},
-};
-use synth_core::profiling::RenderStage;
-use synth_prophet::rev2::{
-    ControlMessage, EffectParam, FilterParam, GlobalParam, LayerId, LayerMode, ModDestination,
-    OscParam, OscSlot, ParamId, Patch, ProgramPatterns, StoredProgram, SynthEngineWithMemory,
-    midi::{PROGRAM_DATA_SYSEX_LEN, ProgramData, decode},
 };
 use tools_micro::{self as factory_banks, Crc32};
 
@@ -564,7 +564,7 @@ fn measure_transition(
 
 fn measure_control_stress(
     engine: &mut HardwareSynth<'_>,
-    patch: &synth_prophet::rev2::LayerPatch,
+    patch: &noctum_hesper::instrument::LayerPatch,
     output: &mut [f32; BLOCK_LENGTH * 2],
     dma_output: &mut [(f32, f32); BLOCK_LENGTH],
     controls: &ControlQueue,
@@ -585,7 +585,7 @@ fn measure_control_stress(
                 patch.filter.resonance + direction * 0.001,
             ),
             (
-                ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape),
+                ParamId::hesper_osc(OscSlot::Osc1, OscParam::Shape),
                 patch.osc1.shape_mod + direction * 0.001,
             ),
             (
@@ -725,7 +725,7 @@ impl AdaptiveBudgetSummary {
 
     fn measure(
         &mut self,
-        patch: &synth_prophet::rev2::LayerPatch,
+        patch: &noctum_hesper::instrument::LayerPatch,
         effects_memory: &mut [f32],
         bank: u8,
         program: u8,
@@ -761,7 +761,7 @@ impl AdaptiveBudgetSummary {
                 patch.filter.resonance,
             ),
             (
-                ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape),
+                ParamId::hesper_osc(OscSlot::Osc1, OscParam::Shape),
                 patch.osc1.shape_mod,
             ),
             (ParamId::Effect(EffectParam::Param1), patch.effects.param1),
@@ -1101,7 +1101,7 @@ impl Summary {
         };
     }
 
-    fn observe_features(&mut self, patch: &synth_prophet::rev2::LayerPatch, raw: RawTiming) {
+    fn observe_features(&mut self, patch: &noctum_hesper::instrument::LayerPatch, raw: RawTiming) {
         self.waveform_groups[usize::from(patch.osc1.waveform.min(3))].observe(raw);
         self.dual_oscillator_groups[usize::from(patch.osc2.enabled)].observe(raw);
         self.pole_groups[usize::from(patch.filter.poles > 2)].observe(raw);
