@@ -121,6 +121,7 @@ impl Synth {
 			status,
 			self.engine.patch(),
 			self.engine.midi_clock_mode(),
+			self.engine.sequencer_running(),
 		);
 	}
 
