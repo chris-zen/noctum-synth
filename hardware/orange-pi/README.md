@@ -456,8 +456,8 @@ plays.
 - Noctum Remote stands in for the encoders, so it drives Chimera's panel too.
   CC 50 (transport) does nothing there.
 
-Chimera is mono and renders on the audio thread alone. Its views are Patches,
-Parameters, the mod matrix and Settings.
+Chimera's voices render on the same [audio threads](#audio-threads) as the
+Rev2. Its views are Patches, Parameters, the mod matrix and Settings.
 
 **Chimera's programs** are the factory's (bank 1 in the list and over MIDI Bank
 Select 0, read-only) and 128 user slots (Bank Select 1), in `chimera/` under the

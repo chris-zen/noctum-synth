@@ -16,6 +16,7 @@ synth-analysis = { path = "../synth-analysis", version = "0.1.0" }
 synth-chimera = { path = "../synth-chimera", version = "0.1.0" }
 synth-core = { path = "../synth-core", version = "0.1.0" }
 synth-desktop-core = { path = "../synth-desktop-core", version = "0.1.0" }
+synth-parallel = { path = "../synth-parallel", version = "0.1.0", default-features = false }
 
 eframe = "0.34"
 rtrb = "0.3"

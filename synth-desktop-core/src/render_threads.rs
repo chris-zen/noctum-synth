@@ -5,13 +5,14 @@ use std::{num::NonZero, thread::available_parallelism};
 use serde::{Deserialize, Serialize};
 
 use synth_core::VOICE_PACKS;
-use synth_desktop_core::audio::log_audio;
 use synth_parallel::{PoolConfig, Setup, WorkerPool, Workgroup};
+
+use crate::audio::log_audio;
 
 /// Cores the automatic choice leaves to the UI and the system.
 const RESERVED_CORES: usize = 2;
-/// Most threads the setting offers: a chain for each voice block and for each
-/// layer's effects.
+/// Most threads the setting offers: one for each voice block and each of two
+/// layers' effects.
 const MAX_THREADS: usize = VOICE_PACKS + 2;
 
 /// The user's choice of rendering threads, the audio callback's included.
@@ -97,7 +98,7 @@ fn start_pool(threads: usize, workgroup: Option<Workgroup>) -> Result<WorkerPool
         .map_err(|error| format!("Could not start the render pool: {error}"))
 }
 
-/// A thread for each voice block and one for the effects beside them.
+/// A thread for each voice block and one more, for effects beside them.
 fn automatic(cores: usize) -> usize {
     cores
         .saturating_sub(RESERVED_CORES)

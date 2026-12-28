@@ -33,6 +33,7 @@ pub mod note_name;
 pub mod patches;
 pub mod queue;
 pub mod render;
+pub mod render_threads;
 pub mod sequencer;
 pub mod settings;
 pub mod theme;

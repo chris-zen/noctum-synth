@@ -3,7 +3,11 @@
 
 use synth_chimera::{GlobalParam, SynthEngine, delay_memory_len, midi::RESET};
 use synth_chimera_panel::{Feed, PatchMirror, UiStatus};
-use synth_core::{ControlMessage, sequencer::PatternBank};
+use synth_core::{
+	ControlMessage,
+	jobs::{JobRunner, PhasedEngine},
+	sequencer::PatternBank,
+};
 
 use crate::chimera::{Command, Programs, programs::Loaded, programs::USER_BANK};
 
@@ -101,8 +105,10 @@ impl Synth {
 		}
 	}
 
-	pub fn render(&mut self, output: &mut [f32], channels: usize) {
-		self.engine.process_interleaved(output, channels);
+	/// Renders the voices on `runner`.
+	pub fn render(&mut self, output: &mut [f32], channels: usize, runner: &mut impl JobRunner) {
+		self.engine
+			.process_interleaved_with_jobs(output, channels, runner);
 	}
 
 	/// Tells the front panel what the engine just did.
@@ -132,7 +138,7 @@ impl Synth {
 #[cfg(test)]
 mod tests {
 	use synth_chimera::FACTORY_PATCHES;
-	use synth_core::ControlMessage;
+	use synth_core::{ControlMessage, jobs::SerialJobs};
 
 	use super::*;
 	use crate::chimera::programs::tests::{directory, wait_for_change};
@@ -200,7 +206,7 @@ mod tests {
 	fn peak(synth: &mut Synth, blocks: usize) -> f32 {
 		let mut output = [0.0; 1024];
 		(0..blocks).fold(0.0, |peak, _| {
-			synth.render(&mut output, 2);
+			synth.render(&mut output, 2, &mut SerialJobs);
 			output
 				.iter()
 				.fold(peak, |peak: f32, sample| peak.max(sample.abs()))

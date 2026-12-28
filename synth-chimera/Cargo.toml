@@ -37,3 +37,4 @@ serde = { version = "1", features = ["derive"], optional = true, default-feature
 
 [dev-dependencies]
 serde_json = "1"
+synth-parallel = { path = "../synth-parallel", default-features = false }

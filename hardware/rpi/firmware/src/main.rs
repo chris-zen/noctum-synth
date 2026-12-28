@@ -27,8 +27,12 @@ use noctum::{
 	},
 };
 use synth_chimera_panel::PatchMirror as ChimeraMirror;
-use synth_core::{VOICE_PACKS, VOICES_PER_BLOCK, midi::MidiChannel};
-use synth_parallel::{ParallelEngine, PoolConfig};
+use synth_core::{
+	VOICE_PACKS, VOICES_PER_BLOCK,
+	jobs::PhasedEngine,
+	midi::MidiChannel,
+};
+use synth_parallel::{PoolConfig, WorkerPool};
 use synth_prophet::rev2::{
 	ControlMessage, GlobalParam, LayerId, LayerMode, LayerTarget, Patch, Program, ProgramPatterns,
 	SynthEngineWithMemory, master_volume_from_step,
@@ -565,11 +569,11 @@ fn run_audio_loop(
 ) -> Result<(), String> {
 	let rate = SAMPLE_RATE;
 	let effects_memory = vec![0.0f32; rate as usize * 4].into_boxed_slice();
-	let engine = Engine::new_with_effects_memory(rate as f32, effects_memory)
+	let mut engine = Engine::new_with_effects_memory(rate as f32, effects_memory)
 		.map_err(|err| format!("engine init: {err:?}"))?;
-	let mut engine =
-		ParallelEngine::new(engine, pool).map_err(|err| format!("audio threads: {err}"))?;
-	audio_threads::report(engine.pool());
+	// The instrument that plays renders on it.
+	let mut pool = WorkerPool::new(pool).map_err(|err| format!("audio threads: {err}"))?;
+	audio_threads::report(&pool);
 	let mut oversampled = None;
 
 	let samples_per_period = period_frames as usize * CHANNELS as usize;
@@ -746,14 +750,14 @@ fn run_audio_loop(
 		}
 		match rack.active() {
 			InstrumentKind::Rev2 => {
-				engine.process_interleaved(&mut float_buf, CHANNELS as usize);
+				engine.process_interleaved_with_jobs(&mut float_buf, CHANNELS as usize, &mut pool);
 				report_to_panel(&engine, &mut feed, &float_buf, &mut meter);
 			}
 			InstrumentKind::Chimera => {
-				rack.chimera.render(&mut float_buf, CHANNELS as usize);
+				rack.chimera.render(&mut float_buf, CHANNELS as usize, &mut pool);
 				rack.chimera.report(&CHIMERA_MIRROR, &UI);
 				meter_output(&float_buf, &mut meter);
-				rack.render_tail(&mut engine, &mut tail_buf, CHANNELS as usize);
+				rack.render_tail(&mut engine, &mut tail_buf, CHANNELS as usize, &mut pool);
 			}
 		}
 		discard_used(&mut engine, &programs);
@@ -1089,6 +1093,7 @@ fn install_signal_handlers(can_switch_output: bool) {
 
 #[cfg(test)]
 mod tests {
+	use synth_core::jobs::SerialJobs;
 	use synth_core::sequencer::BankEdit;
 
 	use super::*;
@@ -1262,7 +1267,12 @@ mod tests {
 				// What is left of the Rev2 dies away unheard and then rests.
 				let mut periods = 0;
 				while rack.has_tail() {
-					rack.render_tail(&mut engine, &mut output, CHANNELS as usize);
+					rack.render_tail(
+						&mut engine,
+						&mut output,
+						CHANNELS as usize,
+						&mut SerialJobs,
+					);
 					periods += 1;
 					assert!(periods < 4000, "it never fell silent");
 				}
@@ -1274,7 +1284,7 @@ mod tests {
 					}),
 					&status,
 				);
-				rack.chimera.render(&mut output, CHANNELS as usize);
+				rack.chimera.render(&mut output, CHANNELS as usize, &mut SerialJobs);
 
 				rack.switch(InstrumentKind::Rev2, &mut engine, &mut feed, &status);
 				assert_eq!(rack.chimera.engine().held_note(), None);

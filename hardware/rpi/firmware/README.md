@@ -33,10 +33,11 @@ cd hardware/rpi
 
 ## Audio threads
 
-The engine renders a period in phases, and
-[`synth-parallel`](../../../synth-parallel) spreads the voice blocks and layer
-effects over `NOCTUM_AUDIO_THREADS` threads
-([Phased Rendering](../../../docs/src/sdk/phased-rendering.md)). The audio thread
+The engines render a period in phases, and
+[`synth-parallel`](../../../synth-parallel) spreads their work over
+`NOCTUM_AUDIO_THREADS` threads: the Rev2's voice blocks and layer effects
+([Phased Rendering](../../../docs/src/sdk/phased-rendering.md)), Chimera's
+voices. One pool serves both instruments. The audio thread
 is the conductor: it applies the control messages, renders its share and writes
 to ALSA. The workers run at its priority, each on a core of its own. Only the
 Orange Pi Zero 2W build defaults to more than one thread; measured times per
@@ -151,6 +152,10 @@ workers sleep and wake as they do between periods. Each case prints a `threads`
 line per thread: busy and waiting time per block. Stage profiles are of a
 render on one thread, so they are the work of the engine, not the time of a
 period.
+
+`bench-chimera` takes `--threads N` too. It plays every factory patch of Chimera
+with all voices sounding and prints the mean and worst time of a period, and a
+check sum of the output that no number of threads changes.
 
 Offline (no ALSA) timing of the engine against the ALSA period budget
 (`NOCTUM_PERIOD_FRAMES`, default 512 → ~10.67 ms). Uses the same

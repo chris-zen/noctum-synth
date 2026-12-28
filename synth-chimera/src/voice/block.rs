@@ -9,9 +9,8 @@ use synth_core::{
         NoteStart, PoolBlock, UnisonLanes, VoiceLanes, VoicesArrayOf, block_layout::voice_index,
     },
 };
-use synth_placement::audio_rate;
 
-use crate::{CONTROL_PERIOD, patch::Patch, voice::Voice};
+use crate::{patch::Patch, voice::Voice};
 
 /// One scalar voice per lane.
 pub(crate) struct VoiceBlock {
@@ -65,47 +64,9 @@ impl VoiceBlock {
         }
     }
 
-    /// Renders the first voices, as many as `memory` has room for, and adds them
-    /// to `output`.
-    #[audio_rate]
-    pub(crate) fn render(
-        &mut self,
-        output: &mut [f32],
-        memory: &mut [f32],
-        memory_per_voice: usize,
-    ) {
-        let memories = memory.chunks_exact_mut(memory_per_voice);
-        for (voice, memory) in self.voices.iter_mut().zip(memories) {
-            voice.render(output, memory);
-        }
-    }
-
-    /// As [`Self::render`], and adds to `side` what of each voice goes to the
-    /// left and not to the right, for a `spread` from 0 to 1. At most
-    /// [`CONTROL_PERIOD`] samples.
-    pub(crate) fn render_spread(
-        &mut self,
-        mid: &mut [f32],
-        side: &mut [f32],
-        spread: f32,
-        memory: &mut [f32],
-        memory_per_voice: usize,
-    ) {
-        let memories = memory.chunks_exact_mut(memory_per_voice);
-        let voices = self.voices.iter_mut().zip(self.pan_positions);
-        for ((voice, position), memory) in voices.zip(memories) {
-            if voice.is_silent() {
-                voice.render(mid, memory);
-                continue;
-            }
-            let mut own = [0.0; CONTROL_PERIOD];
-            let own = &mut own[..mid.len()];
-            voice.render(own, memory);
-            for ((mid, side), own) in mid.iter_mut().zip(side.iter_mut()).zip(own) {
-                *mid += *own;
-                *side += spread * position * *own;
-            }
-        }
+    /// The voices in order, each with where it goes when they are spread.
+    pub(crate) fn voices_mut(&mut self) -> impl Iterator<Item = (&mut Voice, f32)> {
+        self.voices.iter_mut().zip(self.pan_positions)
     }
 }
 

@@ -6,6 +6,7 @@
 //! allocates and frees nothing. It happens while the output is silent.
 
 use noctum::{chimera, instrument::InstrumentKind};
+use synth_core::jobs::{JobRunner, PhasedEngine};
 use synth_prophet::rev2::{ControlMessage, GlobalParam, LayerId, LayerTarget, TransportCommand};
 use synth_prophet_rev2_panel::{UiStatus, ui::mirror::Feed};
 
@@ -134,11 +135,17 @@ impl Rack {
 	}
 
 	/// Renders what is left of the Rev2 into `scratch`, which nothing hears.
-	pub fn render_tail(&mut self, engine: &mut Engine, scratch: &mut [f32], channels: usize) {
+	pub fn render_tail(
+		&mut self,
+		engine: &mut Engine,
+		scratch: &mut [f32],
+		channels: usize,
+		runner: &mut impl JobRunner,
+	) {
 		let Some(tail) = self.tail.as_mut() else {
 			return;
 		};
-		engine.process_interleaved(scratch, channels);
+		engine.process_interleaved_with_jobs(scratch, channels, runner);
 		let frames = (scratch.len() / channels) as u32;
 		let quiet =
 			engine.active_voice_count() == 0 && scratch.iter().all(|sample| sample.abs() < SILENCE);

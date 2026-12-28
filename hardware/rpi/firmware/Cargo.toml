@@ -35,6 +35,10 @@ name = "bench-factory-banks"
 path = "src/bin/bench-factory-banks.rs"
 
 [[bin]]
+name = "bench-chimera"
+path = "src/bin/bench-chimera.rs"
+
+[[bin]]
 name = "bench-torture"
 path = "src/bin/bench-torture.rs"
 
