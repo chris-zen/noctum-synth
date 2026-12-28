@@ -11,6 +11,8 @@ description = "Chimera's front panel UI: what a 320x240 screen shows and what it
 # and picks its own.
 default = ["standalone"]
 standalone = ["synth-chimera/wide-4", "synth-chimera/filter-ota-lite"]
+# A settings view, for a board with settings of its own.
+settings = ["synth-panel/settings"]
 
 [dependencies]
 synth-chimera = { path = "../synth-chimera", default-features = false }

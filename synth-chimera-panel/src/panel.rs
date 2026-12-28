@@ -71,6 +71,44 @@ impl Panel {
         self.0.forget_name(bank, program);
     }
 
+    /// Adds a settings view to the menu, with these pages.
+    #[cfg(feature = "settings")]
+    pub fn with_settings(self, pages: &'static [synth_panel::settings::PageSpec]) -> Self {
+        Self(self.0.with_settings(pages))
+    }
+
+    /// The options of a choice, as the project has them now.
+    #[cfg(feature = "settings")]
+    pub fn set_choices(&mut self, page: usize, item: usize, names: &[&str]) {
+        self.0.set_choices(page, item, names);
+    }
+
+    /// The option of a choice that is in use. Also puts the cursor there.
+    #[cfg(feature = "settings")]
+    pub fn set_active(&mut self, page: usize, item: usize, index: usize) {
+        self.0.set_active(page, item, index);
+    }
+
+    /// Shows or takes away an item of the settings: a hidden one draws nothing
+    /// and its encoder does nothing.
+    #[cfg(feature = "settings")]
+    pub fn set_visible(&mut self, page: usize, item: usize, visible: bool) {
+        self.0.set_visible(page, item, visible);
+    }
+
+    /// The words of an info item.
+    #[cfg(feature = "settings")]
+    pub fn set_text(&mut self, page: usize, item: usize, text: &str) {
+        self.0.set_text(page, item, text);
+    }
+
+    /// A QR code of `size` modules a side for a QR item, with `modules` row by
+    /// row, most significant bit first.
+    #[cfg(feature = "settings")]
+    pub fn set_qr(&mut self, page: usize, item: usize, size: usize, modules: &[u8]) {
+        self.0.set_qr(page, item, size, modules);
+    }
+
     /// One refresh period has passed. Gives the status bar if it changed.
     pub fn tick(&mut self, status: &UiStatus) -> Option<StatusBar> {
         self.0.tick(status)

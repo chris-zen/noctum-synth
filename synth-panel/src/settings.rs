@@ -8,7 +8,7 @@
 //! tell the panel, with its `set_` methods.
 
 /// Pages a project can have.
-pub const MAX_PAGES: usize = 6;
+pub const MAX_PAGES: usize = 7;
 /// Options of one choice.
 pub const MAX_CHOICES: usize = 20;
 /// Longest option the panel keeps; more is cut off.
