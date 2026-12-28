@@ -13,7 +13,9 @@ out what it asks through `Host`, and draws the frames it gives.
   shows how far the routes of the mod matrix move it.
 - **Mod Matrix**: eight routes; the first three encoders change source,
   destination and amount, the fourth push clears the route.
-- **Patches**: the factory patches, read-only, and 128 slots of the user's.
+- **Patches**: the factory patches, read-only, and 128 slots of the user's. Its
+  fourth key starts and stops the sequencer, and the status bar shows whether it
+  runs.
 
 Every parameter of the engine can be reached; a test checks it.
 

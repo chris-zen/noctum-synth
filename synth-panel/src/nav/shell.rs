@@ -351,6 +351,11 @@ impl<I: InstrumentUi> Nav<I> {
         (&mut self.ui, edit)
     }
 
+    /// Whether the patches view has a Play button.
+    fn offers_play(&self) -> bool {
+        self.patches.actions() || I::PLAYS_WITHOUT_ACTIONS
+    }
+
     fn toggle_transport(&mut self) -> bool {
         let (ui, mut edit) = self.edit();
         ui.toggle_transport(&mut edit)
@@ -583,16 +588,15 @@ impl<I: InstrumentUi> Nav<I> {
             return false;
         }
         let acted = match self.view {
-            ViewId::Patches if self.patches.actions() => match column {
-                1 => self.patches.ask_to_save(),
-                2 => {
+            ViewId::Patches => match column {
+                1 if self.patches.actions() => self.patches.ask_to_save(),
+                2 if self.patches.actions() => {
                     self.actions.push(Action::Init);
                     true
                 }
-                3 => self.toggle_transport(),
+                3 if self.offers_play() => self.toggle_transport(),
                 _ => false,
             },
-            ViewId::Patches => false,
             ViewId::Parameters => {
                 // Only its own key acts while a list is open.
                 #[cfg(feature = "models")]
@@ -781,7 +785,10 @@ impl<I: InstrumentUi> Nav<I> {
             picks,
         } = buffers;
         let view = match self.view {
-            ViewId::Patches => View::Patches(self.patches.view(rows, self.ui.is_playing())),
+            ViewId::Patches => {
+                let playing = self.ui.is_playing().filter(|_| self.offers_play());
+                View::Patches(self.patches.view(rows, playing))
+            }
             ViewId::Parameters => View::Parameters(self.parameters(cells)),
             #[cfg(feature = "settings")]
             ViewId::Settings => View::Settings(self.settings.view(choices)),

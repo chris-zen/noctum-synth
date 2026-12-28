@@ -85,6 +85,27 @@ fn every_sequence_has_every_row_that_is_written() {
 }
 
 #[test]
+fn the_rows_of_an_arpeggio_run_while_it_plays() {
+    let arpeggios = FACTORY_PATCHES.iter().filter(|it| it.patch.arp.enabled);
+    for factory in arpeggios {
+        let path = factory.path;
+        let mut engine = engine(factory);
+        let mut samples = vec![0.0; 2 * RATE as usize];
+        engine.note_on(48, 0.9);
+        engine.process_interleaved(&mut samples, 2);
+        let early = engine.pattern_position().expect(path);
+        engine.process_interleaved(&mut samples, 2);
+        // It goes on, and does not start over with each step of the arpeggio.
+        let late = engine.pattern_position().expect(path);
+        assert_ne!(early, late, "{path}");
+
+        engine.note_off(48);
+        engine.process_interleaved(&mut samples, 2);
+        assert!(engine.pattern_position().is_none(), "{path}");
+    }
+}
+
+#[test]
 fn every_sequence_plays_without_clipping_and_ends() {
     for factory in &FACTORY_PATCHES {
         let path = factory.path;

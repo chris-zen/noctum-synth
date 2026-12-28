@@ -2,7 +2,11 @@
 
 use synth_chimera::{DelaySync, GlobalParam, ParamId, Patch};
 use synth_chimera_panel::{Buffers, Feed, Host, Input, Panel, PatchMirror, UiStatus};
-use synth_core::{ControlMessage, control::LayerTarget, midi::clock::MidiClockMode};
+use synth_core::{
+    ControlMessage,
+    control::{LayerTarget, TransportCommand},
+    midi::clock::MidiClockMode,
+};
 
 const PLAY: i8 = 2;
 const ENV: i8 = 3;
@@ -232,6 +236,28 @@ fn a_click_in_the_patches_view_loads_the_program() {
 }
 
 #[test]
+fn the_patches_view_starts_and_stops_the_sequence() {
+    let transport = |command| ControlMessage::RunSequencer {
+        target: LayerTarget::Edit,
+        command,
+    };
+    // Also without the actions of a host that stores programs.
+    let mut stage = Stage::new(Patch::DEFAULT);
+    stage.input(Input::Shift(true));
+    stage.input(Input::ValuePress(0));
+    stage.input(Input::Shift(false));
+    stage.push(3);
+    assert_eq!(stage.sent(), [transport(TransportCommand::Start)]);
+    stage.push(3);
+    assert_eq!(stage.sent(), [transport(TransportCommand::Stop)]);
+    // What the synth says counts, as after a MIDI Start.
+    stage.running = true;
+    stage.show();
+    stage.input(Input::Transport);
+    assert_eq!(stage.sent(), [transport(TransportCommand::Stop)]);
+}
+
+#[test]
 fn a_frame_is_given_only_when_something_changed() {
     let mut stage = Stage::new(Patch::DEFAULT);
     let changed = |panel: &mut Panel| panel.frame(&mut Buffers::default()).is_some();
@@ -247,6 +273,8 @@ struct Stage {
     mirror: PatchMirror,
     feed: Feed,
     patch: Patch,
+    /// Whether the synth's transport is on.
+    running: bool,
     host: Taken,
 }
 
@@ -258,6 +286,7 @@ impl Stage {
             mirror: PatchMirror::new(),
             feed: Feed::default(),
             patch,
+            running: false,
             host: Taken::default(),
         };
         stage.show();
@@ -266,8 +295,13 @@ impl Stage {
 
     fn show(&mut self) {
         self.feed.program_changed();
-        self.feed
-            .publish(&self.mirror, &self.status, &self.patch, MidiClockMode::Off);
+        self.feed.publish(
+            &self.mirror,
+            &self.status,
+            &self.patch,
+            MidiClockMode::Off,
+            self.running,
+        );
         self.panel.sync(&self.mirror, &self.status);
     }
 

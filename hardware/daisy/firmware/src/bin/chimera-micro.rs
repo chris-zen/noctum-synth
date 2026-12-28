@@ -25,6 +25,7 @@ use noctum_micro::{
         midi,
         program::{Program, Programs},
         queue::EventQueue,
+        sequences,
         storage::{self, PatchStore, SLOTS, hardware::StoreFlash},
     },
     fatal, indicator, stack, usb_audio,
@@ -94,7 +95,13 @@ async fn main(spawner: embassy_executor::Spawner) {
     let Some(slot) = PLAYER.try_uninit() else {
         fatal("player already initialized");
     };
-    let player = audio::init_player(slot, delay_memory, programs, program);
+    let banks = core::array::from_fn(|number| {
+        let Ok(bank) = sdram.allocate() else {
+            fatal("SDRAM pattern allocation failed");
+        };
+        Some(sequences::build(bank, number))
+    });
+    let player = audio::init_player(slot, delay_memory, programs, banks, program);
     STATUS.set_program(program.bank(), program.number());
 
     let pwm_channels = PwmChannels::new(parts.tim3, PwmFrequency::khz(1));

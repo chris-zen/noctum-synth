@@ -36,7 +36,7 @@ pub static EXAMPLES: [Example; 19] = [
             total: 1024,
             save: false,
             actions: false,
-            playing: Some(false),
+            playing: None,
             confirm: None,
         }),
     ),

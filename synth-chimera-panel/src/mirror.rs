@@ -11,6 +11,8 @@ pub struct Snapshot {
     pub patch: Patch,
     /// Whether the tempo comes from MIDI clock.
     pub clock: MidiClockMode,
+    /// Whether the sequencer's transport is on.
+    pub running: bool,
 }
 
 /// The slot with what the screen shows. A [`Feed`] is the audio task's side of
@@ -23,6 +25,8 @@ pub struct Feed {
     dirty: bool,
     /// The clock mode of the last copy. A firmware may change it by itself.
     clock: MidiClockMode,
+    /// The transport of the last copy, which MIDI may start and stop.
+    running: bool,
 }
 
 impl Default for Feed {
@@ -30,6 +34,7 @@ impl Default for Feed {
         Self {
             dirty: true,
             clock: MidiClockMode::Off,
+            running: false,
         }
     }
 }
@@ -70,17 +75,19 @@ impl Feed {
         status: &UiStatus,
         patch: &Patch,
         clock: MidiClockMode,
+        running: bool,
     ) {
-        if !self.dirty && clock == self.clock {
+        if !self.dirty && clock == self.clock && running == self.running {
             return;
         }
-        // The icon of the status bar: the arpeggiator is what runs here.
-        status.set_running(patch.arp.enabled);
+        status.set_running(running);
         self.clock = clock;
+        self.running = running;
         self.dirty = !mirror.write(|slot| {
             *slot = Some(Snapshot {
                 patch: *patch,
                 clock,
+                running,
             });
         });
     }
@@ -99,7 +106,7 @@ mod tests {
         let (mirror, mut feed, status) = (PatchMirror::new(), Feed::default(), UiStatus::new());
         let mut patch = Patch::DEFAULT;
         let publish = |feed: &mut Feed, patch: &Patch, clock| {
-            feed.publish(&mirror, &status, patch, clock);
+            feed.publish(&mirror, &status, patch, clock, false);
         };
         let read = || {
             let mut read = None;
@@ -129,6 +136,9 @@ mod tests {
         publish(&mut feed, &patch, off);
         assert_eq!(read(), None);
         publish(&mut feed, &patch, MidiClockMode::Slave);
+        assert_eq!(read(), Some((true, MidiClockMode::Slave)));
+        // So does the transport, which MIDI starts and stops by itself.
+        feed.publish(&mirror, &status, &patch, MidiClockMode::Slave, true);
         assert_eq!(read(), Some((true, MidiClockMode::Slave)));
     }
 }

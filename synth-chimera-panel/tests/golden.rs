@@ -65,6 +65,7 @@ struct Stage {
     feed: Feed,
     patch: Patch,
     clock: MidiClockMode,
+    running: bool,
 }
 
 impl Stage {
@@ -76,6 +77,7 @@ impl Stage {
             feed: Feed::default(),
             patch,
             clock: MidiClockMode::Off,
+            running: false,
         };
         stage.status.set_audio_streaming(true);
         stage.status.set_midi_connected(true);
@@ -88,8 +90,13 @@ impl Stage {
     /// The synth plays `patch` now.
     fn show(&mut self) {
         self.feed.program_changed();
-        self.feed
-            .publish(&self.mirror, &self.status, &self.patch, self.clock);
+        self.feed.publish(
+            &self.mirror,
+            &self.status,
+            &self.patch,
+            self.clock,
+            self.running,
+        );
         self.panel.sync(&self.mirror, &self.status);
     }
 
@@ -365,6 +372,11 @@ fn patches(shots: &mut Shots) {
     stage.jump(0);
     stage.answer_names();
     take(shots, &mut stage, "patches-factory-loaded");
+    stage.running = true;
+    stage.show();
+    take(shots, &mut stage, "patches-sequence-running");
+    stage.running = false;
+    stage.show();
     stage.input(Input::Turn(21));
     stage.input(Input::Turn(2));
     take(shots, &mut stage, "patches-across-banks");

@@ -2,6 +2,8 @@
 
 use synth_chimera::{PARAMS, ParamId, Patch};
 use synth_core::{
+    ControlMessage,
+    control::{LayerTarget, TransportCommand},
     midi::clock::MidiClockMode,
     param::{ParamIndex, ParamSpec},
 };
@@ -43,6 +45,8 @@ pub enum OwnView {
 pub struct ChimeraUi {
     knobs: SpecialKnobs,
     matrix: Matrix,
+    /// Whether the sequencer's transport is on.
+    running: bool,
 }
 
 impl ChimeraUi {
@@ -96,6 +100,7 @@ impl InstrumentUi for ChimeraUi {
 
     fn sync(&mut self, snapshot: &Snapshot, values: &mut Values) {
         load_patch(values, &snapshot.patch);
+        self.running = snapshot.running;
         self.knobs.sync(snapshot.clock, values);
     }
 
@@ -162,6 +167,26 @@ impl InstrumentUi for ChimeraUi {
 
     fn push_value(&mut self, _view: OwnView, column: usize, edit: &mut Edit<'_>) -> bool {
         self.matrix.push(column, edit.values)
+    }
+
+    const PLAYS_WITHOUT_ACTIONS: bool = true;
+
+    fn is_playing(&self) -> Option<bool> {
+        Some(self.running)
+    }
+
+    fn toggle_transport(&mut self, edit: &mut Edit<'_>) -> bool {
+        let command = if self.running {
+            TransportCommand::Stop
+        } else {
+            TransportCommand::Start
+        };
+        self.running = !self.running;
+        edit.actions.control(ControlMessage::RunSequencer {
+            target: LayerTarget::Edit,
+            command,
+        });
+        true
     }
 
     fn quiet_volume(gain: f32) -> Option<f32> {

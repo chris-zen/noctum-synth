@@ -246,7 +246,7 @@ within a block. While engines and knobs changed, that took rendering to 8,498 cy
 sample on the board, over the 8,000. So steps now fall on the start of a control
 period, up to 0.7 ms early, and cost no more than any other note.
 
-A block takes events for 26,000 cycles at most and one more, and a program change only as
+A block takes events for 11,000 cycles at most and one more, and a program change only as
 its first; events that do not fit wait for the next block. The rest of the 256,000,
 `WORST_RENDER_CYCLES` in [`chimera/audio.rs`](src/chimera/audio.rs), is for the
 dearest rendering and the copies. Set it anew by the bench and the self-test when an
@@ -278,6 +278,16 @@ What made it faster, with the same output to the last bit:
 Tried without a gain: the state of two samples of the additive exciter side by side,
 and no buffer for the fading note's drive. The effects' block functions in ITCM do not fit: 4.5 kB too
 much.
+
+**With the factory sequences** (2026-12-28) the self-test also plays each of them and
+changes programs while they run. Not yet run on the board. The dearest case of
+`bench-chimera`, with a full pattern, takes 236,224 cycles, so `WORST_RENDER_CYCLES`
+is 245,000 and a block takes events for 11,000.
+
+The image is now about 472 KiB with its ITCM and D2 code, of the 512 KiB that the
+probe loads, and the self-test's leaves about 1 KB.
+
+The table below is from 2026-12-27:
 
 | Memory | Used |
 | --- | --- |

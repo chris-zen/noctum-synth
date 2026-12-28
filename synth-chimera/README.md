@@ -279,7 +279,9 @@ that starts sounds, and after it a held key sounds again.
   pattern stops the sound is the patch's again.
 - **With the arpeggiator on**, a pattern that runs free makes it wait and has the keys
   sound as they are. With a pattern that keys run, the arpeggiator keeps the keys, and
-  its notes step a pattern that plays a step for each key.
+  its notes step a pattern that plays a step for each key. One that a key starts and
+  that only has parameter rows, as those of the factory's arpeggios, runs while the
+  arpeggiator plays.
 - Steps fall on the start of a control period, as the arpeggiator's do.
 
 In a patch file the patterns are under `patterns`, only if there are any. Such a file
@@ -515,7 +517,7 @@ Each comes with a [`Sequence`](src/factory/sequence.rs): notes and rows that mov
 parameters, in steps of their own length so that they drift against each other.
 `FactoryPatch::program` gives the patch with it as a pattern. Most run free: Play
 starts them, keys transpose them, and while stopped the keys play the sound. The
-arpeggiated ones have rows that keys start.
+arpeggiated ones have rows that run while the arpeggiator plays.
 
 `tests/factory.rs` checks that each one stays finite and under 0.9 of full
 scale (held keys too, for 10 s at the keys where pads build up), falls silent
@@ -586,7 +588,7 @@ resonator fades out alone.
 
 ## Not there yet
 
-The Daisy firmware and its panel have no patterns to play yet. The modulation reaches no
+The modulation reaches no
 setting of the arpeggiator, the effects or of a single engine.
 
 ## Tests
