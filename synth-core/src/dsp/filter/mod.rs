@@ -122,7 +122,16 @@ impl Default for FilterType {
         {
             Self::OtaCascade
         }
-        #[cfg(all(not(feature = "filter-all"), feature = "filter-ota-lite"))]
+        #[cfg(all(
+            not(feature = "filter-all"),
+            feature = "filter-ota-lite",
+            not(any(
+                feature = "filter-cascaded-svf",
+                feature = "filter-ota-cascade",
+                feature = "filter-transistor-ladder",
+                feature = "filter-state-variable",
+            )),
+        ))]
         {
             Self::OtaLite
         }
@@ -177,7 +186,19 @@ impl FilterType {
             Self::PassThrough => cfg!(feature = "filter-pass-through"),
             Self::CascadedTptSvf => cfg!(feature = "filter-cascaded-svf"),
             Self::OtaCascade => cfg!(feature = "filter-ota-cascade"),
-            Self::OtaLite => cfg!(feature = "filter-ota-lite"),
+            // See `BankAlgorithmState`.
+            Self::OtaLite => cfg!(any(
+                feature = "filter-all",
+                all(
+                    feature = "filter-ota-lite",
+                    not(any(
+                        feature = "filter-cascaded-svf",
+                        feature = "filter-ota-cascade",
+                        feature = "filter-transistor-ladder",
+                        feature = "filter-state-variable",
+                    )),
+                ),
+            )),
             Self::TransistorLadder => cfg!(feature = "filter-transistor-ladder"),
             Self::StateVariable => cfg!(feature = "filter-state-variable"),
         }
@@ -462,7 +483,19 @@ impl<const N: usize> BankAlgorithmState<N> {
 struct BankAlgorithmState<const N: usize>(CascadedTptSvf<N>);
 #[cfg(all(not(feature = "filter-all"), feature = "filter-ota-cascade"))]
 struct BankAlgorithmState<const N: usize>(OtaCascade<N>);
-#[cfg(all(not(feature = "filter-all"), feature = "filter-ota-lite"))]
+// OTA Lite is also what `FilterResonator` is built of, so an instrument with that
+// resonator turns the feature on beside the voice filter model of another one in
+// the same program. It is the voice filter only when it is the only model.
+#[cfg(all(
+    not(feature = "filter-all"),
+    feature = "filter-ota-lite",
+    not(any(
+        feature = "filter-cascaded-svf",
+        feature = "filter-ota-cascade",
+        feature = "filter-transistor-ladder",
+        feature = "filter-state-variable",
+    )),
+))]
 struct BankAlgorithmState<const N: usize>(OtaLite<N>);
 #[cfg(all(not(feature = "filter-all"), feature = "filter-transistor-ladder"))]
 struct BankAlgorithmState<const N: usize>(TransistorLadder<N>);
@@ -487,7 +520,15 @@ impl<const N: usize> BankAlgorithmState<N> {
             FilterType::CascadedTptSvf => Self(Default::default()),
             #[cfg(feature = "filter-ota-cascade")]
             FilterType::OtaCascade => Self(Default::default()),
-            #[cfg(feature = "filter-ota-lite")]
+            #[cfg(all(
+                feature = "filter-ota-lite",
+                not(any(
+                    feature = "filter-cascaded-svf",
+                    feature = "filter-ota-cascade",
+                    feature = "filter-transistor-ladder",
+                    feature = "filter-state-variable",
+                )),
+            ))]
             FilterType::OtaLite => Self(Default::default()),
             #[cfg(feature = "filter-transistor-ladder")]
             FilterType::TransistorLadder => Self(Default::default()),
@@ -2949,5 +2990,22 @@ mod bank_tests {
             let audio = terms.has_audio_rate_terms();
             assert_eq!(terms.revision, (!audio).then_some(7), "register {register}");
         }
+    }
+}
+
+#[cfg(all(
+    test,
+    not(feature = "filter-all"),
+    feature = "filter-ota-cascade",
+    feature = "filter-ota-lite",
+))]
+mod voice_filter_beside_the_resonator_tests {
+    use super::{Filter, FilterType};
+
+    #[test]
+    fn the_other_model_stays_the_voice_filter() {
+        assert_eq!(FilterType::default(), FilterType::OtaCascade);
+        assert_eq!(Filter::default().filter_type(), FilterType::OtaCascade);
+        assert!(!FilterType::OtaLite.is_compiled());
     }
 }

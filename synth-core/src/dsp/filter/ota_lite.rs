@@ -551,7 +551,19 @@ fn commit_tpt_output<const N: usize>(z: &mut V<N>, y: V<N>) {
     *z = y + (y - *z);
 }
 
-#[cfg(test)]
+// The tests play the model as a voice filter, which it is not beside another one.
+#[cfg(all(
+    test,
+    any(
+        feature = "filter-all",
+        not(any(
+            feature = "filter-cascaded-svf",
+            feature = "filter-ota-cascade",
+            feature = "filter-transistor-ladder",
+            feature = "filter-state-variable",
+        )),
+    ),
+))]
 mod tests {
     extern crate std;
 

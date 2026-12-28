@@ -14,10 +14,12 @@ FEATURES_wide8-fast = wide-8,filter-all,serde,fast-math
 FEATURES_micro-1 = fast-math,wide-1,voice-block-1,filter-ota-lite
 FEATURES_micro-4 = fast-math,wide-2,voice-block-2,downsampling,filter-ota-lite
 FEATURES_micro-6 = fast-math,wide-3,voice-block-3,downsampling,filter-ota-lite
+# One voice filter model in a program that also has the OTA Lite filter resonator.
+FEATURES_two-filters = wide-4,filter-ota-cascade,filter-ota-lite,filter-oversampling,serde
 FEATURES_polyblep = wide-4,filter-all,serde,oscillator-polyblep
 FEATURES_measured-oscillator = wide-4,filter-all,serde,measured-oscillator
 
-MATRIX = wide4 wide4-fast wide1 wide1-fast wide8 wide8-fast micro-1 micro-4 micro-6 polyblep measured-oscillator
+MATRIX = wide4 wide4-fast wide1 wide1-fast wide8 wide8-fast micro-1 micro-4 micro-6 two-filters polyblep measured-oscillator
 
 .PHONY: test test-matrix $(MATRIX)
 
