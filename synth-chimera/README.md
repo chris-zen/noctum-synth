@@ -279,6 +279,20 @@ again. The voices are summed 6 dB softer in Poly, and by one over the root of th
 size, so that a stack is about as loud as one voice. A sum near full scale is rounded off.
 The spread is added after the effects, which take the middle of the voices.
 
+## Timbres
+
+The engine plays 1, 2 or 4 sounds at once ([`SynthEngine::set_timbre_count`]), each on an
+equal share of the 16 voices, which are whole blocks of four. A timbre has its own patch,
+patterns, arpeggiator, delay and reverb, and a [`Zone`]: a key range, a MIDI channel or all
+of them, a level, a pan and a transpose. Stack, split and a channel each are zones. Tempo,
+MIDI clock, pitch bend, modulation wheel, pressure and the pedal are shared.
+
+A new count fades the sound out, then every note and pattern stops. The layer of a
+`ControlMessage` is a timbre; the calls without a number of a timbre reach the edited one.
+The Daisy has one voice and so one timbre.
+
+A patch file holds one sound so far, so timbres are set up by the host.
+
 ## Sequencer
 
 The patterns are `synth_core::sequencer`'s, the Rev2's: rows of notes, a gate row for

@@ -1,42 +1,34 @@
 //! The instrument: notes and parameters in, audio out.
 
 mod pattern;
+mod timbre;
 mod voices;
 
 use core::{borrow::BorrowMut, fmt};
 
 use synth_core::{
-    ControlMessage, KeyMode, VOICE_COUNT, VOICE_PACKS, VOICES_PER_BLOCK,
-    arp::{ArpEngine, ArpEvent, ArpParams},
-    control::{ModulationRoute, TransportCommand},
+    ControlMessage, VOICE_COUNT, VOICE_PACKS,
+    control::{LayerIndex, LayerTarget, TransportCommand},
     dsp::{SOFT_LIMIT_CEILING, parameter_smoother::ParameterSmoother},
-    handover::Handover,
     jobs::{JobRunner, PhasedEngine, SerialJobs},
-    midi::clock::{MidiClockFollower, MidiClockMode, MidiRealtimeEvent},
-    pressed_keys::PressedKeys,
-    sequencer::{KeyEvent, MAX_ROWS, PatternBank, PatternPlayer},
-    tempo::ClockDivision,
-    voice::{
-        KeyGlide, KeyStack, NotePlayer, PlayerSettings, PoolBlock, UnisonSettings, UnisonVoicing,
-        VoiceLanes, VoicePool, block_layout::voice_index, voice_pan_position,
+    midi::{
+        MidiChannel,
+        clock::{MidiClockFollower, MidiClockMode, MidiRealtimeEvent},
     },
+    sequencer::PatternBank,
+    voice::{SetupFade, VoicePool, VoiceRegion},
 };
 use synth_placement::audio_rate;
 
 use crate::{
-    effects::{self, Effects, limit},
-    engine::pattern::{PatternRoutes, RECORDED_KEYS},
+    effects::{self, limit},
+    engine::timbre::{Pool, Timbre},
     global_param::GlobalParam,
-    macros::{
-        DELAY_SECONDS, delay_feedback, delay_time_seconds, delay_tone_hz, glide_seconds,
-        reverb_decay_seconds, reverb_tone_hz, unison_width_cents,
-    },
     midi::ALL_SOUND_OFF,
     param::{MOD_SLOT_PARAMS, ParamId},
-    patch::{
-        DelayPatch, ModDestination, ModSlot, ModSource, Patch, PlayMode, PlayPatch, ReverbPatch,
-    },
-    voice::{Voice, VoiceBlock},
+    patch::{ModDestination, ModSource, Patch},
+    voice::Voice,
+    zone::Zone,
 };
 
 /// Samples between updates of the macros, which are smoothed in between.
@@ -47,6 +39,12 @@ pub const MIN_SAMPLE_RATE: f32 = 8_000.0;
 /// Voices of the build: one on the Daisy, which is mono.
 pub const VOICES: usize = VOICE_COUNT;
 const PACKS: usize = VOICE_PACKS;
+/// Sounds that may play at once, each on whole blocks of voices: one on the Daisy.
+pub const TIMBRES: usize = match PACKS {
+    0 | 1 => 1,
+    2 | 3 => 2,
+    _ => 4,
+};
 /// Level of the voices in Poly, so that a chord has room: 6 dB down.
 const POLY_GAIN: f32 = 0.5;
 /// Samples the voices render before the threads that render them meet again.
@@ -66,9 +64,9 @@ const EFFECTS_CEILING: f32 = 0.999 / OUTPUT_GAIN;
 
 /// Samples of delay memory that [`SynthEngine::new`] needs at `sample_rate`:
 /// at 48 kHz, 53 kB of `f32` for each of the [`VOICES`] first and 461 kB for
-/// the delay and the reverb after them.
+/// the delay and the reverb of each of the [`TIMBRES`] after them.
 pub const fn delay_memory_len(sample_rate: f32) -> usize {
-    VOICES * Voice::memory_len(sample_rate) + effects::memory_len(sample_rate)
+    VOICES * Voice::memory_len(sample_rate) + TIMBRES * effects::memory_len(sample_rate)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -99,55 +97,38 @@ impl core::error::Error for EngineInitError {}
 /// applies them on the audio thread between calls of
 /// [`Self::process_interleaved`].
 ///
+/// It plays up to [`TIMBRES`] sounds at once, each with its patch, patterns,
+/// arpeggiator, effects and [`Zone`], on an equal share of the voices. One of them is
+/// edited: [`Self::set_edit_timbre`].
+///
 /// `Patterns` is how the host hands over the patterns of the sequencer, which are large:
 /// a reference to memory of its own, or a `Box`. [`Self::with_patterns`] makes an engine
 /// for another type than the default one.
 pub struct SynthEngine<Memory, Patterns = &'static mut PatternBank> {
     memory: Memory,
     memory_per_voice: usize,
-    pool: VoicePool<VoiceBlock, PACKS>,
-    player: NotePlayer<PACKS, MAX_ROWS>,
-    patch: Patch,
-    /// The unison of Poly, as last given to the player.
-    stack: KeyStack,
+    effects_memory: usize,
+    pool: Pool,
+    timbres: [Timbre<Patterns>; TIMBRES],
+    /// The timbres that play.
+    count: usize,
+    /// How many are to play, once the output has faded out.
+    wanted: usize,
+    fade: SetupFade,
+    /// The timbre that the calls without a number of one edit.
+    edit: usize,
     volume: ParameterSmoother,
-    /// Level of the sum of the voices, for Poly and unison.
-    voice_gain: ParameterSmoother,
-    effects: Effects,
-    /// The keys that are down while the arpeggiator has them. At other times
-    /// the player keeps them.
-    arp_keys: PressedKeys,
-    pedal: bool,
-    arp: ArpEngine,
-    /// The arpeggiator's settings, as last given to it.
-    arp_params: ArpParams,
-    arp_divide: ClockDivision,
-    /// The arpeggiator is on and no pattern that runs free makes it wait.
-    arp_has_keys: bool,
-    /// The note that the arpeggiator plays.
-    arp_note: Option<u8>,
-    pattern: PatternPlayer,
-    patterns: Handover<Patterns>,
-    /// What the pattern that plays moves.
-    routes: PatternRoutes,
-    /// Keys that only transpose the pattern, one bit each.
-    silent_keys: u128,
-    recorded_keys: heapless::Deque<KeyEvent, RECORDED_KEYS>,
-    /// Those of them whose release is still to come.
-    recorded_down: u128,
-    /// Samples until the arpeggiator and the pattern play what falls due in the control
+    /// Samples until the arpeggiators and patterns play what falls due in the control
     /// period after them.
     until_period: usize,
     clock: MidiClockFollower,
-    /// Beats per minute in use: the patch's, or MIDI clock's.
+    /// Beats per minute in use: the first timbre's, or MIDI clock's.
     tempo_bpm: f32,
-    /// What the effects were last set from: their settings and the tempo.
-    effects_from: Option<(DelayPatch, ReverbPatch, f32)>,
 }
 
 impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
-    /// An engine with the default patch and no patterns. `memory` may hold anything, and
-    /// more than [`delay_memory_len`] samples of it are not used.
+    /// An engine with one timbre of the default patch and no patterns. `memory` may
+    /// hold anything, and more than [`delay_memory_len`] samples of it are not used.
     pub fn new(sample_rate: f32, memory: Memory) -> Result<Self, EngineInitError> {
         Self::with_patterns(sample_rate, memory)
     }
@@ -169,66 +150,148 @@ where
         }
         let mut pool = VoicePool::new(sample_rate);
         pool.set_control_divisor(CONTROL_PERIOD as u32);
-        let mut player = NotePlayer::new();
-        player.settings = PlayerSettings {
-            key_mode: KeyMode::LastRetrigger,
-            unison: UnisonSettings {
-                enabled: true,
-                voicing: UnisonVoicing::Stack(1),
-                detune_cents: 0.0,
-            },
-            ..PlayerSettings::default()
-        };
-        let patch = Patch::default();
-        let mut arp = ArpEngine::new(sample_rate);
-        arp.set_clock_division(patch.clock.divide);
-        arp.set_tempo_bpm(patch.clock.bpm);
-        let mut pattern = PatternPlayer::new(sample_rate, glide_seconds);
-        pattern.set_tempo_bpm(patch.clock.bpm);
-        let mut engine = Self {
+        let mut timbres: [_; TIMBRES] = core::array::from_fn(|_| Timbre::new(sample_rate));
+        timbres[0].player.set_region(VoiceRegion::all::<PACKS>());
+        for timbre in &mut timbres {
+            timbre.send_effects();
+        }
+        Ok(Self {
             memory,
             memory_per_voice: Voice::memory_len(sample_rate),
+            effects_memory: effects::memory_len(sample_rate),
             pool,
-            player,
-            patch,
-            stack: KeyStack::default(),
+            timbres,
+            count: 1,
+            wanted: 1,
+            fade: SetupFade::default(),
+            edit: 0,
             volume: ParameterSmoother::new(1.0, sample_rate, VOLUME_SMOOTHING_SECONDS),
-            voice_gain: ParameterSmoother::new(1.0, sample_rate, VOLUME_SMOOTHING_SECONDS),
-            effects: Effects::new(sample_rate),
-            arp_keys: PressedKeys::default(),
-            pedal: false,
-            arp,
-            arp_params: ArpParams::default(),
-            arp_divide: patch.clock.divide,
-            arp_has_keys: false,
-            arp_note: None,
-            pattern,
-            patterns: Handover::default(),
-            routes: PatternRoutes::new(),
-            silent_keys: 0,
-            recorded_keys: heapless::Deque::new(),
-            recorded_down: 0,
             until_period: 0,
             clock: MidiClockFollower::new(sample_rate),
-            tempo_bpm: patch.clock.bpm,
-            effects_from: None,
+            tempo_bpm: Patch::default().clock.bpm,
+        })
+    }
+
+    /// The timbres that play, or are about to.
+    pub const fn timbre_count(&self) -> usize {
+        self.wanted
+    }
+
+    /// Plays 1, 2 or 4 timbres, each on an equal share of the voices; a number that the
+    /// build has no voices for is taken down to one that it has. What sounds fades out
+    /// first. All notes and patterns then stop.
+    pub fn set_timbre_count(&mut self, count: usize) {
+        let count = match count.min(TIMBRES) {
+            0 | 1 => 1,
+            2 | 3 => 2,
+            _ => 4,
         };
-        engine.send_effects();
-        Ok(engine)
+        if count == self.wanted {
+            return;
+        }
+        self.wanted = count;
+        if !self.is_sounding() {
+            self.set_up();
+            self.fade.finish();
+        } else if count == self.count {
+            self.fade.cancel();
+        } else {
+            self.fade.request();
+        }
+    }
+
+    /// Gives each of the [`Self::wanted`] timbres its voices.
+    #[inline(never)]
+    fn set_up(&mut self) {
+        if self.count == self.wanted {
+            return;
+        }
+        for block in self.pool.blocks_mut() {
+            block.cut();
+        }
+        self.count = self.wanted;
+        let share = PACKS / self.count;
+        for (index, timbre) in self.timbres.iter_mut().enumerate() {
+            let region = if index < self.count {
+                VoiceRegion::from_packs(index * share, share)
+            } else {
+                VoiceRegion::from_packs(0, 0)
+            };
+            timbre.set_region(&mut self.pool, region);
+            for (side, gain) in timbre.sides.iter_mut().zip(timbre.zone.gains()) {
+                side.snap(gain);
+            }
+        }
+        self.send_tempo();
+    }
+
+    /// The timbre that is edited.
+    pub const fn edit_timbre(&self) -> usize {
+        self.edit
+    }
+
+    /// Chooses the timbre that messages for the edited layer, and the calls without a
+    /// number of a timbre, reach. It need not play yet.
+    pub fn set_edit_timbre(&mut self, timbre: usize) {
+        if timbre < TIMBRES {
+            self.edit = timbre;
+        }
+    }
+
+    pub fn zone(&self, timbre: usize) -> Zone {
+        self.timbres.get(timbre).map_or(Zone::DEFAULT, |t| t.zone)
+    }
+
+    /// Moves a timbre to other keys or another place in the mix. Its notes are released
+    /// if held keys would not find them any more.
+    pub fn set_zone(&mut self, timbre: usize, zone: Zone) {
+        let silent = !self.is_sounding();
+        let Some(found) = self.timbres.get_mut(timbre) else {
+            return;
+        };
+        if !found.zone.routes_as(&zone) && found.is_active() {
+            found.all_notes_off(&mut self.pool);
+        }
+        found.zone = zone;
+        for (side, gain) in found.sides.iter_mut().zip(zone.gains()) {
+            if silent {
+                side.snap(gain);
+            } else {
+                side.set_target(gain);
+            }
+        }
+    }
+
+    fn edited(&self) -> &Timbre<Patterns> {
+        &self.timbres[self.edit]
+    }
+
+    fn target(&self, target: LayerTarget) -> Option<usize> {
+        match target {
+            LayerTarget::Edit => Some(self.edit),
+            LayerTarget::Explicit(LayerIndex(index)) => {
+                Some(usize::from(index)).filter(|&index| index < TIMBRES)
+            }
+        }
     }
 
     /// Applies a message at once. Numbers the instrument does not have, NaN
-    /// values, and messages for parts it does not have are ignored.
-    /// There is one layer, so any target means it.
+    /// values, and messages for parts it does not have are ignored. A layer is a
+    /// timbre.
     pub fn handle_control(&mut self, message: impl Into<ControlMessage>) {
         let message = message.into();
         if message.carries_nan() {
             return;
         }
         match message {
-            ControlMessage::SetParam { param, value, .. } => {
-                if let Some(id) = ParamId::from_index(param) {
-                    self.set_param(id, value);
+            ControlMessage::SetParam {
+                target,
+                param,
+                value,
+            } => {
+                if let (Some(timbre), Some(id)) = (self.target(target), ParamId::from_index(param))
+                {
+                    self.set_timbre_param(timbre, id, value);
                 }
             }
             ControlMessage::SetGlobalParam { param, value } => {
@@ -237,6 +300,9 @@ where
                     Some(GlobalParam::MidiClockMode(mode)) => self.set_midi_clock_mode(mode),
                     None => {}
                 }
+            }
+            ControlMessage::SetEditLayer(LayerIndex(index)) => {
+                self.set_edit_timbre(usize::from(index));
             }
             ControlMessage::NoteOn { note, velocity } => self.note_on(note, velocity),
             ControlMessage::NoteOff { note } => self.note_off(note),
@@ -250,91 +316,115 @@ where
             ControlMessage::PitchBend { value } => self.pitch_bend(value),
             ControlMessage::ModWheel { value } => self.mod_wheel(value),
             ControlMessage::Pressure { value } => self.pressure(value),
-            ControlMessage::SetModulation { slot, route, .. } => self.set_route(slot, route),
-            ControlMessage::SetModulationSource { slot, source, .. } => {
+            ControlMessage::SetModulation {
+                target,
+                slot,
+                route,
+            } => {
+                if let Some(timbre) = self.target(target) {
+                    self.timbres[timbre].set_route(&mut self.pool, slot, route);
+                }
+            }
+            ControlMessage::SetModulationSource {
+                target,
+                slot,
+                source,
+            } => {
                 if usize::from(source.0) < ModSource::ALL.len() {
-                    self.set_slot_param(slot, 0, f32::from(source.0));
+                    self.set_slot_param(target, slot, 0, f32::from(source.0));
                 }
             }
             ControlMessage::SetModulationDestination {
-                slot, destination, ..
+                target,
+                slot,
+                destination,
             } => {
                 if usize::from(destination.0) < ModDestination::ALL.len() {
-                    self.set_slot_param(slot, 1, f32::from(destination.0));
+                    self.set_slot_param(target, slot, 1, f32::from(destination.0));
                 }
             }
-            ControlMessage::SetModulationAmount { slot, amount, .. } => {
-                self.set_slot_param(slot, 2, amount);
+            ControlMessage::SetModulationAmount {
+                target,
+                slot,
+                amount,
+            } => {
+                self.set_slot_param(target, slot, 2, amount);
             }
-            ControlMessage::SetUnisonChord { .. }
-            | ControlMessage::SetEditLayer(_)
-            | ControlMessage::ControlChange { .. } => {}
-            ControlMessage::EditPattern { edit, .. } => self.edit_pattern(edit),
-            ControlMessage::RunSequencer { command, .. } => self.run_pattern(command),
-            ControlMessage::RecordPattern { recording, .. } => self.record_pattern(recording),
+            ControlMessage::SetUnisonChord { .. } | ControlMessage::ControlChange { .. } => {}
+            ControlMessage::EditPattern { target, edit } => {
+                if let Some(timbre) = self.target(target) {
+                    self.timbres[timbre].edit_pattern(&mut self.pool, edit);
+                }
+            }
+            ControlMessage::RunSequencer { target, command } => {
+                if let Some(timbre) = self.target(target)
+                    && self.timbres[timbre].is_active()
+                {
+                    self.timbres[timbre].run_pattern(&mut self.pool, command);
+                }
+            }
+            ControlMessage::RecordPattern { target, recording } => {
+                if let Some(timbre) = self.target(target) {
+                    self.timbres[timbre].record_pattern(&mut self.pool, recording);
+                }
+            }
         }
     }
 
-    /// Presses a key. With the arpeggiator on, the key joins what it plays, unless a
-    /// pattern makes it wait.
+    /// Presses a key of the host's own keyboard, which every timbre whose zone has it
+    /// plays. With the arpeggiator on, the key joins what it plays, unless a pattern
+    /// makes it wait.
     pub fn note_on(&mut self, note: u8, velocity: f32) {
-        self.record_press(note, velocity);
-        if self.arp_has_keys {
-            // With Relatch, the first key of a chord takes the place of the
-            // notes that Hold or the pedal keeps.
-            if self.patch.arp.relatch && self.arp_keys.is_empty() {
-                self.arp.relatch_note_on(note, velocity);
-            } else {
-                self.arp.note_on(note, velocity);
+        self.note_on_from(None, note, velocity);
+    }
+
+    /// As [`Self::note_on`], for a key on a MIDI channel.
+    pub fn note_on_from(&mut self, channel: Option<MidiChannel>, note: u8, velocity: f32) {
+        for timbre in &mut self.timbres[..self.count] {
+            if let Some(note) = timbre.zone.note(channel, note) {
+                timbre.note_on(&mut self.pool, note, velocity);
             }
-            self.arp_keys.press(note, velocity);
-        } else {
-            self.press_key(note, velocity);
         }
     }
 
     pub fn note_off(&mut self, note: u8) {
-        self.record_release(note);
-        if self.arp_has_keys {
-            self.arp_keys.release(note);
-            self.arp.note_off(note);
-            // Of a key that went down and up between two buffers, the first step.
-            // Many such keys would have the next one play them all at once.
-            self.arp.drop_missed_steps();
-        } else {
-            self.release_key(note);
+        self.note_off_from(None, note);
+    }
+
+    pub fn note_off_from(&mut self, channel: Option<MidiChannel>, note: u8) {
+        for timbre in &mut self.timbres[..self.count] {
+            if let Some(note) = timbre.zone.note(channel, note) {
+                timbre.note_off(&mut self.pool, note);
+            }
         }
     }
 
-    /// Releases every key, and what the pedal and the arpeggiator hold, and stops the
-    /// pattern. Notes, echoes and reverberation die away as they do.
+    /// Releases every key, and what the pedal and the arpeggiators hold, and stops the
+    /// patterns. Notes, echoes and reverberation die away as they do.
     pub fn all_notes_off(&mut self) {
-        self.arp_keys.clear();
-        self.arp.all_notes_off();
-        self.arp_note = None;
-        self.player.all_notes_off(&mut self.pool);
-        self.silence_pattern();
+        for timbre in &mut self.timbres[..self.count] {
+            timbre.all_notes_off(&mut self.pool);
+        }
     }
 
     /// Does what [`Self::all_notes_off`] does and cuts off at once all that
-    /// still sounds: the voice, the echoes and the reverb. For a panic, as it
+    /// still sounds: the voices, the echoes and the reverb. For a panic, as it
     /// clicks.
     pub fn all_sound_off(&mut self) {
         self.all_notes_off();
         for block in self.pool.blocks_mut() {
             block.cut();
         }
-        self.effects.clear();
+        for timbre in &mut self.timbres {
+            timbre.effects.clear();
+        }
     }
 
     /// Presses or lifts the sustain pedal. With the arpeggiator on, it holds
     /// what that plays, as its Hold does.
     pub fn sustain_pedal(&mut self, pressed: bool) {
-        self.pedal = pressed;
-        self.send_arp();
-        if !self.arp_has_keys {
-            self.player.set_sustain_pedal(&mut self.pool, pressed);
-            self.follow_released_keys();
+        for timbre in &mut self.timbres[..self.count] {
+            timbre.sustain_pedal(&mut self.pool, pressed);
         }
     }
 
@@ -343,8 +433,10 @@ where
     pub fn set_midi_clock_mode(&mut self, mode: MidiClockMode) {
         if self.clock.set_mode(mode) {
             let external = self.clock.mode().receives_clock();
-            self.arp.set_external_clock(external);
-            self.pattern.set_external_clock(external);
+            for timbre in &mut self.timbres {
+                timbre.arp.set_external_clock(external);
+                timbre.pattern.set_external_clock(external);
+            }
             self.send_tempo();
         }
     }
@@ -356,13 +448,19 @@ where
 
     /// The voices that are playing a note.
     pub fn active_voice_count(&self) -> usize {
-        self.player.active_voice_count(&self.pool)
+        let timbres = self.timbres[..self.count].iter();
+        timbres
+            .map(|timbre| timbre.player.active_voice_count(&self.pool))
+            .sum()
     }
 
-    /// The note that is held, by a key, the arpeggiator or a pattern. One that only dies
-    /// away is not.
+    /// The lowest note that is held, by a key, an arpeggiator or a pattern. One that
+    /// only dies away is not.
     pub fn held_note(&self) -> Option<u8> {
-        self.player.lowest_active_note(&self.pool)
+        let timbres = self.timbres[..self.count].iter();
+        timbres
+            .filter_map(|timbre| timbre.player.lowest_active_note(&self.pool))
+            .min()
     }
 
     /// Takes a MIDI clock message.
@@ -370,26 +468,35 @@ where
         if matches!(event, MidiRealtimeEvent::TimingClock { .. })
             && self.clock.mode().receives_clock()
         {
-            self.arp.midi_clock_tick();
-            self.arp.drop_missed_steps();
-            self.pattern.midi_clock_tick();
+            for timbre in &mut self.timbres[..self.count] {
+                timbre.arp.midi_clock_tick();
+                timbre.arp.drop_missed_steps();
+                timbre.pattern.midi_clock_tick();
+            }
         }
         if self.clock.mode().receives_start_stop() {
-            match event {
-                MidiRealtimeEvent::Start => self.run_pattern(TransportCommand::Start),
-                MidiRealtimeEvent::Continue => self.run_pattern(TransportCommand::Continue),
-                MidiRealtimeEvent::Stop => self.run_pattern(TransportCommand::Stop),
-                MidiRealtimeEvent::TimingClock { .. } => {}
+            let command = match event {
+                MidiRealtimeEvent::Start => Some(TransportCommand::Start),
+                MidiRealtimeEvent::Continue => Some(TransportCommand::Continue),
+                MidiRealtimeEvent::Stop => Some(TransportCommand::Stop),
+                MidiRealtimeEvent::TimingClock { .. } => None,
+            };
+            if let Some(command) = command {
+                for timbre in &mut self.timbres[..self.count] {
+                    timbre.run_pattern(&mut self.pool, command);
+                }
             }
         }
         if self.clock.handle(event).is_some() {
             self.send_tempo();
         }
         let pulses = self.clock.pulses_before_sixteenth().unwrap_or(0);
-        self.pattern.set_pulses_before_beat(pulses);
+        for timbre in &mut self.timbres[..self.count] {
+            timbre.pattern.set_pulses_before_beat(pulses);
+        }
     }
 
-    /// Beats per minute that the arpeggiator, a synced LFO and a synced delay run
+    /// Beats per minute that the arpeggiators, synced LFOs and synced delays run
     /// at.
     pub fn tempo_bpm(&self) -> f32 {
         self.tempo_bpm
@@ -420,68 +527,71 @@ where
         }
     }
 
-    /// Replaces a route of the matrix; a disabled one has no source.
-    fn set_route(&mut self, slot: u8, route: ModulationRoute) {
-        let source = ModSource::ALL.get(usize::from(route.source.0));
-        let destination = ModDestination::ALL.get(usize::from(route.destination.0));
-        let (Some(&source), Some(&destination)) = (source, destination) else {
+    /// Sets the source, destination or amount of a route, if there is one.
+    fn set_slot_param(&mut self, target: LayerTarget, slot: u8, field: usize, value: f32) {
+        if let (Some(timbre), Some(params)) =
+            (self.target(target), MOD_SLOT_PARAMS.get(usize::from(slot)))
+        {
+            self.set_timbre_param(timbre, params[field], value);
+        }
+    }
+
+    /// Sets one parameter of the edited timbre; a note that sounds glides to it.
+    pub fn set_param(&mut self, id: ParamId, value: f32) {
+        self.set_timbre_param(self.edit, id, value);
+    }
+
+    fn set_timbre_param(&mut self, timbre: usize, id: ParamId, value: f32) {
+        // The tempo is one for all: each patch keeps it, so that any of them may be
+        // the first.
+        if id == ParamId::Bpm {
+            for (other, found) in self.timbres.iter_mut().enumerate() {
+                if other != timbre {
+                    found.patch.set_param(id, value);
+                }
+            }
+        }
+        self.timbres[timbre].set_param(&mut self.pool, id, value);
+        self.send_tempo();
+    }
+
+    /// Changes the whole sound of the edited timbre; a note that sounds fades to it.
+    /// The patterns stay: see [`Self::set_patterns`].
+    pub fn apply_patch(&mut self, patch: &Patch) {
+        self.apply_timbre_patch(self.edit, patch);
+    }
+
+    /// [`Self::apply_patch`] for any timbre, one that does not play yet too.
+    pub fn apply_timbre_patch(&mut self, timbre: usize, patch: &Patch) {
+        let Some(found) = self.timbres.get_mut(timbre) else {
             return;
         };
-        let slot = usize::from(slot);
-        if let Some(found) = self.patch.modulation.get_mut(slot) {
-            *found = ModSlot {
-                enabled: route.enabled,
-                source,
-                destination,
-                amount: route.amount.clamp(-1.0, 1.0),
-            };
-            self.send_voice();
-        }
+        found.patch = patch.validated();
+        found.send_patch(&mut self.pool);
+        self.send_tempo();
     }
 
-    /// Sets the source, destination or amount of a route, if there is one.
-    fn set_slot_param(&mut self, slot: u8, field: usize, value: f32) {
-        if let Some(params) = MOD_SLOT_PARAMS.get(usize::from(slot)) {
-            self.set_param(params[field], value);
-        }
+    /// The sound of the edited timbre as edited so far.
+    pub fn patch(&self) -> &Patch {
+        &self.edited().patch
     }
 
-    /// Sets one parameter; a note that sounds glides to it.
-    pub fn set_param(&mut self, id: ParamId, value: f32) {
-        self.patch.set_param(id, value);
-        self.send_voice();
-        // The voice's knobs, which move most, leave the rest alone.
-        let after_the_voice = ParamId::ArpEnabled as u16..=ParamId::ReverbTone as u16;
-        if after_the_voice.contains(&(id as u16)) {
-            self.send_arp();
-            self.send_tempo();
-        }
-    }
-
-    /// Changes the whole sound; a note that sounds fades to it. The patterns stay: see
-    /// [`Self::set_patterns`].
-    pub fn apply_patch(&mut self, patch: &Patch) {
-        self.patch = patch.validated();
-        self.send_patch();
-    }
-
-    /// The sound as edited so far.
-    pub const fn patch(&self) -> &Patch {
-        &self.patch
+    pub fn timbre_patch(&self, timbre: usize) -> Option<&Patch> {
+        self.timbres.get(timbre).map(|timbre| &timbre.patch)
     }
 
     /// Whether a note, an echo or the reverb still sounds, or a pattern plays. If not,
     /// the output is exactly silent.
     pub fn is_sounding(&self) -> bool {
-        self.pattern.is_running()
-            || self.player.active_voice_count(&self.pool) > 0
-            || self.effects.is_ringing()
+        self.timbres[..self.count]
+            .iter()
+            .any(|timbre| timbre.is_sounding(&self.pool))
     }
 
     /// Fills `buffer` with frames of `channels` samples, within ±1. The samples
-    /// of a frame are equal, except with the reverb on, which is stereo: then
-    /// the first two are left and right, and any others, a single one too, take
-    /// their mean. Samples after the last whole frame are set to silence.
+    /// of a frame are equal, except with the reverb, the voice spread or a pan, which
+    /// are stereo: then the first two are left and right, and any others, a single one
+    /// too, take their mean. Samples after the last whole frame are set to silence.
     #[audio_rate]
     pub fn process_interleaved(&mut self, buffer: &mut [f32], channels: usize) {
         self.process_with(buffer, channels, &mut SerialJobs);
@@ -493,6 +603,11 @@ where
         if channels == 0 {
             buffer.fill(0.0);
             return;
+        }
+        // The fade has ended in silence.
+        if TIMBRES > 1 && self.fade.begin_block().is_some() {
+            self.set_up();
+            self.fade.fade_in();
         }
         self.clock.advance(buffer.len() / channels);
         let whole_frames = buffer.len() / channels * channels;
@@ -512,6 +627,30 @@ where
         self.render(frames, channels, runner);
     }
 
+    /// Whether the next frame may start or end a note of its own.
+    #[inline]
+    fn plays_by_itself(&self) -> bool {
+        self.timbres[..self.count]
+            .iter()
+            .any(Timbre::plays_by_itself)
+    }
+
+    /// Plays the notes that start and end within a control period, and moves the
+    /// parameters, all at its start: less than a millisecond early. Within one, each
+    /// would have the voice compute all its coefficients again, which takes a block on
+    /// the Daisy over its limit while engines change.
+    #[audio_rate]
+    fn advance_period(&mut self) {
+        for _ in 0..CONTROL_PERIOD {
+            for timbre in &mut self.timbres[..self.count] {
+                timbre.advance_sample(&mut self.pool);
+            }
+        }
+        for timbre in &mut self.timbres[..self.count] {
+            timbre.follow_values(&mut self.pool);
+        }
+    }
+
     /// Fills whole frames, for which no note starts or ends.
     fn render(&mut self, buffer: &mut [f32], channels: usize, runner: &mut impl JobRunner) {
         for segment in buffer.chunks_mut(SEGMENT * channels) {
@@ -520,11 +659,6 @@ where
                 .memory
                 .as_mut()
                 .split_at_mut(VOICES * self.memory_per_voice);
-            let spread = if VOICES > 1 {
-                self.patch.play.voice_spread
-            } else {
-                0.0
-            };
             // With more voices than one, each renders the segment by itself
             // first, and they are summed below.
             let mut voiced = [[0.0; SEGMENT]; VOICES];
@@ -547,288 +681,111 @@ where
                 voices.render(samples, runner);
             }
 
+            // The voices of each timbre, which are next to each other.
+            let share = (VOICES / self.count).max(1);
             for (index, frames) in segment.chunks_mut(CONTROL_PERIOD * channels).enumerate() {
                 let start = index * CONTROL_PERIOD;
                 let frames = frames.chunks_exact_mut(channels);
-                let mut sides = [[0.0; CONTROL_PERIOD]; 2];
-                let [left, right] = &mut sides;
-                let (left, right) = (&mut left[..frames.len()], &mut right[..frames.len()]);
-                // What the spread of the voices puts to the left and takes from
-                // the right.
-                let mut side = [0.0; CONTROL_PERIOD];
-                if VOICES > 1 {
-                    for (own, position) in voiced.iter().zip(heard) {
-                        let Some(position) = position else { continue };
-                        let own = &own[start..start + left.len()];
-                        for ((mid, side), own) in left.iter_mut().zip(&mut side).zip(own) {
-                            *mid += *own;
-                            if spread > 0.0 {
-                                *side += spread * position * *own;
+                let mut mix = [[0.0; CONTROL_PERIOD]; 2];
+                let timbres = self.timbres[..self.count].iter_mut();
+                let effects = effect_memory.chunks_exact_mut(self.effects_memory);
+                for (number, (timbre, effect_memory)) in timbres.zip(effects).enumerate() {
+                    let mut sides = [[0.0; CONTROL_PERIOD]; 2];
+                    let [left, right] = &mut sides;
+                    let (left, right) = (&mut left[..frames.len()], &mut right[..frames.len()]);
+                    let spread = if VOICES > 1 {
+                        timbre.patch.play.voice_spread
+                    } else {
+                        0.0
+                    };
+                    // What the spread of the voices puts to the left and takes from
+                    // the right.
+                    let mut side = [0.0; CONTROL_PERIOD];
+                    if VOICES > 1 {
+                        let own = voiced.iter().zip(heard).skip(number * share).take(share);
+                        for (own, position) in own {
+                            let Some(position) = position else { continue };
+                            let own = &own[start..start + left.len()];
+                            for ((mid, side), own) in left.iter_mut().zip(&mut side).zip(own) {
+                                *mid += *own;
+                                if spread > 0.0 {
+                                    *side += spread * position * *own;
+                                }
+                            }
+                        }
+                        // One voice is within the ceiling by itself.
+                        for (mid, side) in left.iter_mut().zip(&mut side) {
+                            let gain = timbre.voice_gain.render_audio();
+                            *mid = limit(gain * *mid, EFFECTS_CEILING);
+                            *side *= gain;
+                        }
+                    } else {
+                        for block in self.pool.blocks_mut() {
+                            for (voice, _) in block.voices_mut().take(1) {
+                                voice.render(left, voice_memory);
                             }
                         }
                     }
-                    // One voice is within the ceiling by itself.
-                    for (mid, side) in left.iter_mut().zip(&mut side) {
-                        let gain = self.voice_gain.render_audio();
-                        *mid = limit(gain * *mid, EFFECTS_CEILING);
-                        *side *= gain;
+                    timbre
+                        .effects
+                        .process(left, right, effect_memory, EFFECTS_CEILING);
+                    if spread > 0.0 {
+                        for ((left, right), side) in
+                            left.iter_mut().zip(right.iter_mut()).zip(&side)
+                        {
+                            *left = limit(*left + side, EFFECTS_CEILING);
+                            *right = limit(*right - side, EFFECTS_CEILING);
+                        }
                     }
-                } else {
-                    for block in self.pool.blocks_mut() {
-                        for (voice, _) in block.voices_mut().take(1) {
-                            voice.render(left, voice_memory);
+                    if TIMBRES == 1 {
+                        // Its zone's level and pan are for a mix of timbres.
+                        mix[0][..left.len()].copy_from_slice(left);
+                        mix[1][..right.len()].copy_from_slice(right);
+                    } else {
+                        let [gain_left, gain_right] = &mut timbre.sides;
+                        let [mix_left, mix_right] = &mut mix;
+                        for (mix, sample) in mix_left.iter_mut().zip(left.iter()) {
+                            *mix += gain_left.render_audio() * sample;
+                        }
+                        for (mix, sample) in mix_right.iter_mut().zip(right.iter()) {
+                            *mix += gain_right.render_audio() * sample;
                         }
                     }
                 }
-                self.effects
-                    .process(left, right, effect_memory, EFFECTS_CEILING);
-                if spread > 0.0 {
-                    for ((left, right), side) in left.iter_mut().zip(right.iter_mut()).zip(&side) {
-                        *left = limit(*left + side, EFFECTS_CEILING);
-                        *right = limit(*right - side, EFFECTS_CEILING);
+                let [left, right] = &mix;
+                for (frame, (&left, &right)) in frames.zip(left.iter().zip(right)) {
+                    let mut gain = OUTPUT_GAIN * self.volume.render_audio();
+                    let (mut left, mut right) = (left, right);
+                    if TIMBRES > 1 {
+                        gain *= self.fade.next_gain();
+                        if self.count > 1 {
+                            left = limit(left, EFFECTS_CEILING);
+                            right = limit(right, EFFECTS_CEILING);
+                        }
                     }
-                }
-                for (frame, (left, right)) in frames.zip(left.iter().zip(right)) {
-                    let gain = OUTPUT_GAIN * self.volume.render_audio();
-                    write_stereo(frame, gain * left, gain * *right);
+                    write_stereo(frame, gain * left, gain * right);
                 }
             }
         }
     }
 
-    fn play_arp(&mut self, event: ArpEvent) {
-        match event {
-            ArpEvent::Step(note) => {
-                self.follow_arp(true);
-                self.end_arp_note();
-                self.arp_note = Some(note);
-                let velocity = self.arp.current_velocity();
-                // Its notes are the keys of a pattern that plays a step for each.
-                if self.pattern.steps_with_keys() {
-                    self.press_key(note, velocity);
-                } else {
-                    self.player.note_on(&mut self.pool, note, velocity);
-                }
-            }
-            ArpEvent::Release(_) => {
-                self.end_arp_note();
-                self.follow_arp(false);
-            }
-        }
-    }
-
-    fn end_arp_note(&mut self) {
-        if let Some(last) = self.arp_note.take() {
-            // The pattern may be another one by now than when the note began.
-            self.release_key(last);
-        }
-    }
-
-    fn send_patch(&mut self) {
-        self.send_voice();
-        self.send_arp();
-        self.send_tempo();
-    }
-
-    /// Gives the voices and the player of notes the patch's settings.
-    fn send_voice(&mut self) {
-        let sound = self.sound();
-        let PlayPatch {
-            glide,
-            legato,
-            mode,
-            unison_voices,
-            unison_detune,
-            ..
-        } = sound.play;
-        let poly = VOICES > 1 && mode == PlayMode::Poly;
-        let unison_voices = usize::from(unison_voices).clamp(1, VOICES);
-        let detune_cents = unison_width_cents(unison_detune);
-        let stack = KeyStack {
-            voices: if poly { unison_voices } else { 1 },
-            detune_cents,
-        };
-        let was = self.player.settings.unison;
-        let was_stack = self.stack;
-        let regrouped = was.enabled == poly
-            || was.voicing.voice_count() != unison_voices
-            || was_stack.voices != stack.voices;
-        let detuned = was.detune_cents != detune_cents;
-        self.stack = stack;
-        self.player.set_key_stack(stack);
-        let settings = &mut self.player.settings;
-        settings.unison = UnisonSettings {
-            enabled: !poly,
-            voicing: UnisonVoicing::Stack(unison_voices),
-            detune_cents,
-        };
-        (settings.key_mode, settings.glide) = match (legato, glide > 0.0) {
-            (false, false) => (KeyMode::LastRetrigger, KeyGlide::Off),
-            (false, true) => (KeyMode::LastRetrigger, KeyGlide::Always),
-            (true, false) => (KeyMode::Last, KeyGlide::Off),
-            (true, true) => (KeyMode::Last, KeyGlide::Legato),
-        };
-        // Legato is how one voice takes a new key. Each key of Poly strikes a
-        // voice of its own, which would slide from a note of the same chord.
-        if poly && legato {
-            settings.glide = KeyGlide::Off;
-        }
-        for block in self.pool.blocks_mut() {
-            block.set_patch(&sound);
-        }
-        if VOICES > 1 {
-            self.place_voices(poly, unison_voices);
-        }
-        // Equal power: a stack is about as loud as one voice.
-        let gain = if poly { POLY_GAIN } else { 1.0 };
-        let gain = gain / libm::sqrtf(unison_voices as f32);
-        // At once while nothing sounds, so that the next note has it in full.
-        let silent = self
-            .pool
-            .blocks()
-            .iter()
-            .all(|block| (0..VOICES_PER_BLOCK).all(|lane| block.is_silent(lane)));
-        if silent {
-            self.voice_gain.snap(gain);
-        } else {
-            self.voice_gain.set_target(gain);
-        }
-        if regrouped {
-            self.player.restart_notes(&mut self.pool, true);
-        } else if detuned {
-            self.player.refresh_detune(&mut self.pool);
-        }
-    }
-
-    /// Where the spread puts each voice: in Poly all of them take turns left and
-    /// right, in Mono those of the stack do, and a voice on its own stays in
-    /// the middle.
-    fn place_voices(&mut self, poly: bool, unison_voices: usize) {
-        let count = if poly { VOICES } else { unison_voices };
-        for (block_index, block) in self.pool.blocks_mut().iter_mut().enumerate() {
-            block.set_pan_positions(core::array::from_fn(|lane| {
-                let voice = voice_index(block_index, lane);
-                if count > 1 && voice < count {
-                    voice_pan_position(voice, count)
-                } else {
-                    0.0
-                }
-            }));
-        }
-    }
-
-    /// Gives the arpeggiator the patch's settings and the pedal, if they have
-    /// changed. The pedal reaches it as Hold, so that either of the two keeps
-    /// the notes whatever the other does; Relatch is [`Self::note_on`]'s.
-    fn send_arp(&mut self) {
-        if self.arp_divide != self.patch.clock.divide {
-            self.arp_divide = self.patch.clock.divide;
-            self.arp.set_clock_division(self.arp_divide);
-        }
-        let patch = self.patch.arp;
-        let params = ArpParams {
-            enabled: patch.enabled,
-            mode: patch.mode,
-            range: patch.range,
-            repeats: patch.repeats,
-            hold: patch.hold || self.pedal,
-            ..ArpParams::default()
-        };
-        if params == self.arp_params {
-            return;
-        }
-        self.arp_params = params;
-        self.arp.set_params(&self.arp_params);
-        self.route_keys();
-        if self.arp_has_keys {
-            // As in `note_off`: this may have let the last notes go.
-            self.arp.drop_missed_steps();
-        }
-    }
-
-    /// Gives the keys to the arpeggiator, or takes them back for the player and the
-    /// pattern, if they are not where they belong.
-    fn route_keys(&mut self) {
-        let arp_has_keys = self.arp_params.enabled && !self.sequence_active();
-        if arp_has_keys == self.arp_has_keys {
-            return;
-        }
-        if arp_has_keys {
-            self.take_keys_from_pattern();
-            self.arp_keys.clear();
-            for (note, velocity) in self.player.keys_down() {
-                self.arp_keys.press(note, velocity);
-            }
-            self.player.set_sustain_pedal(&mut self.pool, false);
-            self.player.all_notes_off(&mut self.pool);
-            for (note, velocity) in self.arp_keys.iter() {
-                self.arp.note_on(note, velocity);
-            }
-            self.arp_has_keys = true;
-        } else {
-            self.arp.all_notes_off();
-            self.end_arp_note();
-            for (note, velocity) in self.arp_keys.iter() {
-                self.player.note_on(&mut self.pool, note, velocity);
-            }
-            self.arp_keys.clear();
-            self.player.set_sustain_pedal(&mut self.pool, self.pedal);
-            self.arp_has_keys = false;
-            self.give_keys_to_pattern();
-        }
-        self.follow_gate();
-    }
-
-    /// Takes the tempo from MIDI clock or the patch, and gives it to what runs
-    /// at it.
+    /// Takes the tempo from MIDI clock or the first timbre's patch, and gives it to
+    /// what runs at it.
     fn send_tempo(&mut self) {
         let tempo = self
             .clock
             .learned_bpm()
             .filter(|_| self.clock.mode().receives_clock())
-            .unwrap_or(self.patch.clock.bpm);
+            .unwrap_or(self.timbres[0].patch.clock.bpm);
         if tempo != self.tempo_bpm {
             self.tempo_bpm = tempo;
-            self.arp.set_tempo_bpm(tempo);
-            self.pattern.set_tempo_bpm(tempo);
+            for timbre in &mut self.timbres {
+                timbre.set_tempo(tempo);
+            }
             for block in self.pool.blocks_mut() {
                 block.set_tempo(tempo);
             }
         }
-        self.send_effects();
-    }
-
-    /// Works out the effects' settings, if what they follow from has changed:
-    /// every knob of the patch comes this way.
-    fn send_effects(&mut self) {
-        let Patch { delay, reverb, .. } = self.sound();
-        let from = Some((delay, reverb, self.tempo_bpm));
-        if from == self.effects_from {
-            return;
-        }
-        self.effects_from = from;
-        let seconds = match delay.sync.beats() {
-            None => delay_time_seconds(delay.time),
-            Some(beats) => {
-                let mut seconds = beats * 60.0 / self.tempo_bpm;
-                // Halving keeps it straight, dotted or triplet, and on the beat.
-                while seconds > DELAY_SECONDS.1 {
-                    seconds *= 0.5;
-                }
-                seconds
-            }
-        };
-        self.effects.set_delay(
-            delay.mix,
-            seconds,
-            delay_feedback(delay.feedback),
-            delay_tone_hz(delay.tone),
-        );
-        self.effects.set_reverb(
-            reverb.mix,
-            reverb_decay_seconds(reverb.decay),
-            reverb_tone_hz(reverb.tone),
-        );
     }
 }
 
@@ -878,6 +835,8 @@ mod tests {
         pattern_target::pattern_target_index,
     };
 
+    use synth_core::tempo::ClockDivision;
+
     use super::*;
 
     const SAMPLE_RATE: f32 = 48_000.0;
@@ -915,7 +874,7 @@ mod tests {
             let most = if is_change { 2 } else { 1 };
             let count = applies(&mut engine) - before;
             assert!(count <= most, "{count} times in block {block}");
-            notes.extend(engine.arp_note);
+            notes.extend(engine.timbres[0].arp_note);
             notes.dedup();
         }
         assert!(notes.len() > 100, "{} notes", notes.len());
@@ -965,7 +924,10 @@ mod tests {
         let engine = engine.as_mut().unwrap();
         engine.set_param(ParamId::Bpm, 247.0);
         engine.set_patterns(Some(Box::new(PatternBank::from_patterns([pattern], 0))));
-        engine.run_pattern(TransportCommand::Start);
+        engine.handle_control(ControlMessage::RunSequencer {
+            target: LayerTarget::Edit,
+            command: TransportCommand::Start,
+        });
         let mut buffer = [0.0; CONTROL_PERIOD];
         for block in 0..3_000 {
             let is_change = block % 60 == 0;
@@ -1003,7 +965,7 @@ mod tests {
     /// The note of each voice that plays one.
     fn notes(engine: &SynthEngine<Vec<f32>, Box<PatternBank>>) -> Vec<u8> {
         let mut notes = Vec::new();
-        engine
+        engine.timbres[0]
             .player
             .for_each_active_note(&engine.pool, |note| notes.push(note));
         notes.sort_unstable();
@@ -1099,5 +1061,122 @@ mod tests {
         };
         assert!(!apart(0.0));
         assert!(apart(1.0));
+    }
+
+    /// Two timbres, the upper keys for the second.
+    fn split() -> SynthEngine<Vec<f32>, Box<PatternBank>> {
+        let mut engine = engine_with(&[POLY]);
+        engine.set_timbre_count(2);
+        engine.set_edit_timbre(1);
+        engine.set_param(ParamId::PlayMode, POLY.1);
+        engine.set_edit_timbre(0);
+        engine.set_zone(
+            0,
+            Zone {
+                high: 59,
+                ..Zone::DEFAULT
+            },
+        );
+        engine.set_zone(
+            1,
+            Zone {
+                low: 60,
+                ..Zone::DEFAULT
+            },
+        );
+        engine
+    }
+
+    fn sides(output: &[f32]) -> [f32; 2] {
+        let loudness = |side: usize| {
+            let samples = output.iter().skip(side).step_by(2);
+            samples.map(|sample| sample * sample).sum::<f32>()
+        };
+        [loudness(0), loudness(1)]
+    }
+
+    #[test]
+    fn a_split_plays_each_key_on_its_timbre_with_its_share_of_the_voices() {
+        let mut engine = split();
+        press(&mut engine, &[36, 40, 72]);
+        render(&mut engine, 256);
+        let notes_of = |engine: &SynthEngine<Vec<f32>, Box<PatternBank>>, timbre: usize| {
+            let mut notes = Vec::new();
+            engine.timbres[timbre]
+                .player
+                .for_each_active_note(&engine.pool, |note| notes.push(note));
+            notes
+        };
+        assert_eq!(notes_of(&engine, 0), [36, 40]);
+        assert_eq!(notes_of(&engine, 1), [72]);
+        let keys: Vec<u8> = (36..48).collect();
+        press(&mut engine, &keys);
+        render(&mut engine, 256);
+        assert_eq!(notes_of(&engine, 0).len(), VOICES / 2);
+        assert_eq!(notes_of(&engine, 1), [72], "its voices are not taken");
+        engine.note_off(72);
+        assert!(notes_of(&engine, 1).is_empty());
+    }
+
+    #[test]
+    fn each_timbre_has_its_place_in_the_mix() {
+        let mut engine = split();
+        for (timbre, pan) in [(0, -1.0), (1, 1.0)] {
+            engine.set_zone(
+                timbre,
+                Zone {
+                    pan,
+                    ..engine.zone(timbre)
+                },
+            );
+        }
+        engine.note_on(48, 1.0);
+        let [left, right] = sides(&render(&mut engine, 4_800));
+        assert!(left > 0.0 && right == 0.0, "{left} {right}");
+    }
+
+    #[test]
+    fn a_timbre_of_its_own_sounds_as_the_only_one_does() {
+        let mut alone = engine_with(&[POLY]);
+        let mut split = split();
+        for engine in [&mut alone, &mut split] {
+            engine.note_on(48, 1.0);
+        }
+        assert_eq!(render(&mut alone, 4_800), render(&mut split, 4_800));
+    }
+
+    #[test]
+    fn a_new_timbre_count_waits_for_the_sound_to_fade_out() {
+        let mut engine = engine_with(&[POLY]);
+        engine.note_on(48, 1.0);
+        render(&mut engine, 4_800);
+        engine.set_timbre_count(4);
+        assert_eq!(engine.timbre_count(), 4);
+        assert_eq!(engine.active_voice_count(), 1);
+        let faded = render(&mut engine, 512);
+        assert_eq!(faded[faded.len() - 1], 0.0);
+        let after = render(&mut engine, 512);
+        assert!(after.iter().all(|&sample| sample == 0.0));
+        assert_eq!(engine.active_voice_count(), 0);
+        engine.note_on(48, 1.0);
+        assert_eq!(engine.active_voice_count(), 4, "one in each timbre");
+        assert!(
+            render(&mut engine, 4_800)
+                .iter()
+                .any(|&sample| sample != 0.0)
+        );
+    }
+
+    #[test]
+    fn four_loud_timbres_stay_within_full_scale() {
+        let mut engine = engine_with(&[POLY]);
+        engine.set_timbre_count(4);
+        for timbre in 0..4 {
+            engine.set_edit_timbre(timbre);
+            engine.set_param(ParamId::PlayMode, POLY.1);
+        }
+        press(&mut engine, &[36, 43, 48, 55]);
+        let output = render(&mut engine, 48_000);
+        assert!(output.iter().all(|sample| sample.abs() <= 1.0));
     }
 }

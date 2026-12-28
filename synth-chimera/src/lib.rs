@@ -49,9 +49,11 @@ mod pattern_target;
 mod program;
 mod record;
 mod voice;
+mod zone;
 
 pub use engine::{
-    CONTROL_PERIOD, EngineInitError, MIN_SAMPLE_RATE, SynthEngine, VOICES, delay_memory_len,
+    CONTROL_PERIOD, EngineInitError, MIN_SAMPLE_RATE, SynthEngine, TIMBRES, VOICES,
+    delay_memory_len,
 };
 pub use factory::{FACTORY_PATCHES, FactoryPatch, sequence};
 pub use global_param::{GLOBAL_PARAMS, GlobalParam};
@@ -87,3 +89,4 @@ pub use synth_core::{
 /// Just below MIDI note 0 with the pitch wheel all the way down. Every
 /// delay-based resonator has memory for this period.
 const LOWEST_HZ: f32 = 7.2;
+pub use zone::Zone;
