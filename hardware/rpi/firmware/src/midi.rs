@@ -11,7 +11,13 @@ use synth_prophet::rev2::{
 };
 use wmidi::MidiMessage;
 
-use noctum::{programs::Programs, remote::Remote, settings::midi};
+use noctum::{
+	chimera,
+	instrument::{self, InstrumentKind},
+	programs::Programs,
+	remote::Remote,
+	settings::midi,
+};
 use synth_prophet_rev2_panel::ui::nav::Input;
 
 use crate::{AudioCommand, Loaded, RUNNING, UI};
@@ -27,13 +33,18 @@ struct Reader {
 	decoder: rev2::ControllerDecoder,
 	/// The banks chosen by Bank Select.
 	changes: rev2::ProgramChanges,
+	/// Chimera's own reader, and what its clock is timed from.
+	chimera: chimera::midi::Reader,
+	started: Instant,
 }
 
 impl Reader {
-	fn new(bank: u8) -> Self {
+	fn new(bank: u8, chimera: chimera::Programs) -> Self {
 		Self {
 			decoder: rev2::ControllerDecoder::default(),
 			changes: rev2::ProgramChanges::new(bank),
+			chimera: chimera::midi::Reader::new(chimera),
+			started: Instant::now(),
 		}
 	}
 }
@@ -175,18 +186,21 @@ fn drain_remote(pending: &mut Vec<u8>, link: &mut RemoteLink) {
 /// the settings choose, or `device_override` (`NOCTUM_MIDI_DEVICE`) when given;
 /// a port that goes away, or another one chosen, is followed without a restart.
 /// `remote` is the front panel's, for Noctum Remote on this port. Programs
-/// sent as dumps are stored in `programs`, and Program Change loads from them.
+/// sent as dumps are stored in `programs`, and Program Change loads from them,
+/// or from `chimera` while Chimera plays. Only the instrument chosen is sent
+/// anything.
 pub fn run_midi_loop(
 	device_override: Option<&str>,
 	tx: mpsc::SyncSender<AudioCommand>,
 	mut remote: Option<RemoteLink>,
 	programs: &Programs,
+	chimera: chimera::Programs,
 ) -> io::Result<()> {
 	let fixed = device_override
 		.filter(|device| !device.is_empty())
 		.map(PathBuf::from);
 	let mut last_failure = None;
-	let mut reader = Reader::new(programs.last_bank());
+	let mut reader = Reader::new(programs.last_bank(), chimera);
 	while RUNNING.load(Ordering::Relaxed) {
 		let generation = midi::generation();
 		let Some((path, label)) = next_port(fixed.as_deref()) else {
@@ -212,7 +226,14 @@ pub fn run_midi_loop(
 		midi::set_open_port(Some(label.clone()));
 		// The banks chosen outlast a port, a half-received NRPN does not.
 		reader.decoder = rev2::ControllerDecoder::default();
-		if let Err(error) = listen(file, generation, &mut reader, &tx, remote.as_mut(), programs) {
+		if let Err(error) = listen(
+			file,
+			generation,
+			&mut reader,
+			&tx,
+			remote.as_mut(),
+			programs,
+		) {
 			eprintln!("noctum: MIDI {label} stopped: {error}");
 		}
 		midi::set_open_port(None);
@@ -293,6 +314,7 @@ fn drain_midi(
 		if pending.is_empty() {
 			break;
 		}
+		let selected = instrument::selected();
 		if pending[0] == 0xf0 {
 			// A SysEx frame may span many raw MIDI reads.
 			let end = pending[1..]
@@ -306,7 +328,8 @@ fn drain_midi(
 				}
 				break;
 			};
-			if pending[end] == 0xf7 {
+			// The dumps are the Rev2's.
+			if pending[end] == 0xf7 && selected == InstrumentKind::Rev2 {
 				let frame: Vec<u8> = pending[..=end]
 					.iter()
 					.copied()
@@ -331,6 +354,8 @@ fn drain_midi(
 					}
 				}
 				pending.drain(..=end);
+			} else if pending[end] == 0xf7 {
+				pending.drain(..=end);
 			} else {
 				pending.drain(..end);
 			}
@@ -342,6 +367,18 @@ fn drain_midi(
 				if let Some(link) = remote.as_deref_mut()
 					&& link.take(&msg)
 				{
+					pending.drain(..used);
+					continue;
+				}
+				if selected == InstrumentKind::Chimera {
+					if heard(&msg, midi::selected_channel()) {
+						let now = reader.started.elapsed().as_micros() as u64;
+						// What a NRPN half received meant is gone.
+						reader.decoder = rev2::ControllerDecoder::default();
+						reader.chimera.read(&pending[..used], now, |command| {
+							let _ = tx.send(AudioCommand::Chimera(command));
+						});
+					}
 					pending.drain(..used);
 					continue;
 				}
@@ -374,9 +411,11 @@ fn drain_midi(
 					(MidiMessage::ProgramChange(_, program), Some(channel)) => {
 						let change = heard
 							.then(|| {
-								reader
-									.changes
-									.program_change(multi_mode, channel, u8::from(*program))
+								reader.changes.program_change(
+									multi_mode,
+									channel,
+									u8::from(*program),
+								)
 							})
 							.flatten();
 						if let Some(change) = change
@@ -498,50 +537,49 @@ fn message_to_controls(
 		let controller = u8::from(controller);
 		let value = u8::from(value);
 		if !matches!(controller, 1 | 64 | 120 | 123) {
-			if decoder.control_change(channel.index(), controller, value, |update| match layer
-				.map_or(update, |layer| update.for_layer(layer))
-			{
-				rev2::MidiUpdate::Param {
-					target,
-					param,
-					value,
-				} => emit(
-					ControlMessage::SetParam {
+			if decoder.control_change(channel.index(), controller, value, |update| {
+				match layer.map_or(update, |layer| update.for_layer(layer)) {
+					rev2::MidiUpdate::Param {
+						target,
+						param,
+						value,
+					} => emit(ControlMessage::SetParam {
 						target,
 						param: param.into(),
 						value,
-					},
-				),
-				rev2::MidiUpdate::MidiClockMode(mode) => {
-					emit(GlobalParam::MidiClockMode(mode).into());
-				}
-				rev2::MidiUpdate::MasterVolume(volume) => {
-					emit(GlobalParam::MasterVolume(volume).into());
-				}
-				rev2::MidiUpdate::LayerMode(mode) => emit(GlobalParam::LayerMode(mode).into()),
-				rev2::MidiUpdate::SplitPoint(split_point) => {
-					emit(GlobalParam::SplitPoint(split_point).into())
-				}
-				rev2::MidiUpdate::Modulation {
-					target,
-					route,
-					parameter,
-				} => emit(parameter.message(target, route)),
-				rev2::MidiUpdate::EditLayer(layer) => {
-					emit(ControlMessage::SetEditLayer(layer.into()))
-				}
-				rev2::MidiUpdate::SequencerRunning { target, running } => {
-					emit(ControlMessage::RunSequencer {
+					}),
+					rev2::MidiUpdate::MidiClockMode(mode) => {
+						emit(GlobalParam::MidiClockMode(mode).into());
+					}
+					rev2::MidiUpdate::MasterVolume(volume) => {
+						emit(GlobalParam::MasterVolume(volume).into());
+					}
+					rev2::MidiUpdate::LayerMode(mode) => emit(GlobalParam::LayerMode(mode).into()),
+					rev2::MidiUpdate::SplitPoint(split_point) => {
+						emit(GlobalParam::SplitPoint(split_point).into())
+					}
+					rev2::MidiUpdate::Modulation {
 						target,
-						command: if running {
-							TransportCommand::Start
-						} else {
-							TransportCommand::Stop
-						},
-					});
+						route,
+						parameter,
+					} => emit(parameter.message(target, route)),
+					rev2::MidiUpdate::EditLayer(layer) => {
+						emit(ControlMessage::SetEditLayer(layer.into()))
+					}
+					rev2::MidiUpdate::SequencerRunning { target, running } => {
+						emit(ControlMessage::RunSequencer {
+							target,
+							command: if running {
+								TransportCommand::Start
+							} else {
+								TransportCommand::Stop
+							},
+						});
+					}
+					// A program's sequences arrive whole, with the program.
+					rev2::MidiUpdate::Sequence { .. }
+					| rev2::MidiUpdate::SequencerRecording { .. } => {}
 				}
-				// A program's sequences arrive whole, with the program.
-				rev2::MidiUpdate::Sequence { .. } | rev2::MidiUpdate::SequencerRecording { .. } => {}
 			}) {
 				return;
 			}
@@ -598,12 +636,16 @@ mod tests {
 	use noctum::settings::midi;
 	use synth_prophet_rev2_panel::ui::nav::Input;
 
-	use noctum::programs::Programs;
+	use noctum::{
+		chimera,
+		instrument::{self, InstrumentKind},
+		programs::Programs,
+	};
 	use synth_prophet::rev2::{StoredProgram, midi::encode};
 
 	use super::{AudioCommand, Reader, RemoteLink, drain_midi, heard};
-	use synth_prophet::rev2::{ControlMessage, LayerId, Patch, Program};
 	use std::{fs, path::PathBuf, sync::Mutex, time::Duration};
+	use synth_prophet::rev2::{ControlMessage, LayerId, Patch, Program};
 
 	fn note_on(channel: Channel) -> MidiMessage<'static> {
 		MidiMessage::NoteOn(channel, Note::C3, Velocity::MAX)
@@ -667,9 +709,9 @@ mod tests {
 	/// Plays `bytes` through the MIDI decoder, as read in the given pieces.
 	fn feed(bytes: &[u8], piece: usize) -> (Programs, mpsc::Receiver<AudioCommand>) {
 		let dir = std::env::temp_dir().join(format!("noctum-midi-programs-{}", std::process::id()));
-		let programs = Programs::open(dir);
+		let programs = Programs::open(dir.clone());
 		let (tx, rx) = mpsc::sync_channel(16);
-		let mut reader = Reader::new(0);
+		let mut reader = Reader::new(0, chimera::Programs::open(dir.join("chimera")));
 		let mut pending = Vec::new();
 		for chunk in bytes.chunks(piece) {
 			pending.extend_from_slice(chunk);
@@ -745,9 +787,9 @@ mod tests {
 		}
 		let (tx, rx) = mpsc::sync_channel(64);
 		Rig {
-			dir,
 			programs,
-			reader: Reader::new(0),
+			reader: Reader::new(0, chimera::Programs::open(dir.join("chimera"))),
+			dir,
 			tx,
 			rx,
 		}
@@ -765,7 +807,13 @@ mod tests {
 	impl Rig {
 		fn send(&mut self, bytes: &[u8]) -> Vec<Got> {
 			let mut pending = bytes.to_vec();
-			drain_midi(&mut pending, &mut self.reader, &self.tx, None, &self.programs);
+			drain_midi(
+				&mut pending,
+				&mut self.reader,
+				&self.tx,
+				None,
+				&self.programs,
+			);
 			self.rx
 				.try_iter()
 				.map(|command| match command {
@@ -854,6 +902,52 @@ mod tests {
 			[layer(LayerId::A, 0, 3), layer(LayerId::B, 0, 3)]
 		);
 		midi::select_multi_mode(false);
+		fs::remove_dir_all(rig.dir).unwrap();
+	}
+
+	#[test]
+	fn only_the_instrument_chosen_is_sent_anything() {
+		let _turn = SETTINGS.lock().unwrap_or_else(|p| p.into_inner());
+		midi::select_multi_mode(true);
+		midi::select_channel(Some(2));
+		instrument::select(InstrumentKind::Chimera);
+		let mut rig = rig("chimera", &[(0, 5)]);
+		let mut send = |bytes: &[u8]| {
+			let mut pending = bytes.to_vec();
+			drain_midi(&mut pending, &mut rig.reader, &rig.tx, None, &rig.programs);
+			assert!(pending.is_empty());
+			rig.rx.try_iter().collect::<Vec<_>>()
+		};
+		// Multi Mode is the Rev2's: the channel chosen counts.
+		let got = send(&[0x92, 48, 100, 0x90, 48, 100, 0xc2, 5, 0xf8]);
+		assert!(matches!(
+			got[..],
+			[
+				AudioCommand::Chimera(chimera::Command::Control(ControlMessage::NoteOn {
+					note: 48,
+					..
+				})),
+				AudioCommand::Chimera(chimera::Command::Program {
+					bank: 0,
+					program: 5,
+					..
+				}),
+				AudioCommand::Chimera(chimera::Command::Control(ControlMessage::MidiRealtime(_))),
+			]
+		));
+		// The Rev2's dumps are not stored.
+		let mut dump = vec![0u8; synth_prophet::rev2::midi::program::PROGRAM_DATA_SYSEX_LEN];
+		let size = encode::program_data(2, 9, &StoredProgram::default(), &mut dump).unwrap();
+		assert!(send(&dump[..size]).is_empty());
+		std::thread::sleep(Duration::from_millis(20));
+		assert!(rig.programs.next_change().is_none());
+
+		instrument::select(InstrumentKind::Rev2);
+		midi::select_multi_mode(false);
+		let mut pending = vec![0x92, 48, 100];
+		drain_midi(&mut pending, &mut rig.reader, &rig.tx, None, &rig.programs);
+		assert!(matches!(rig.rx.try_recv(), Ok(AudioCommand::OnChannel(..))));
+		midi::select_channel(None);
 		fs::remove_dir_all(rig.dir).unwrap();
 	}
 

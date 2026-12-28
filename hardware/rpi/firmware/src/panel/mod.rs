@@ -1,5 +1,6 @@
 //! The Noctum Mini's front panel: a 320x240 ILI9341 screen on SPI1 and five
-//! encoders on the header, driving the UI of `synth-prophet-rev2-panel`.
+//! encoders on the header, driving the UI of the instrument's panel crate
+//! ([`any`]).
 //!
 //! What the screen shows and what the encoders change is that crate's. This
 //! module is the board: it reads the encoder lines ([`inputs`]), sends the
@@ -14,6 +15,7 @@
 //! `NOCTUM_PANEL=on`; `NOCTUM_PANEL=off` keeps it off. A panel that cannot start
 //! is reported and the synth plays on.
 
+pub mod any;
 pub mod display;
 pub mod inputs;
 pub mod pins;
