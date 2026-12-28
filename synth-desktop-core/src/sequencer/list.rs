@@ -309,7 +309,7 @@ pub(super) fn pattern_help(waits: bool) -> &'static str {
 }
 
 /// The name that the user gave a pattern, or else the instrument's for it.
-fn pattern_name<'a>(host: &impl SequencerHost, pattern: &'a Pattern) -> &'a str {
+pub(super) fn pattern_name<'a>(host: &impl SequencerHost, pattern: &'a Pattern) -> &'a str {
     let name = pattern.name.as_str().trim();
     if name.is_empty() {
         host.unnamed_pattern(pattern)

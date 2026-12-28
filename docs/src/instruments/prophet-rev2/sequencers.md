@@ -288,9 +288,10 @@ Open the **Sequencer** tab. Layer A/B selection follows the main edit layer. The
 Sound and Sequencer tabs show the same **Layers** and **Sequencer** bars above
 their scrolling content. The Sequencer bar has the BPM, **Arp Div** (the Clock
 Divide, which now sets only the steps of the arpeggiator), Play/Stop and Record.
-On the Sound tab it also has **Pattern**, a list that chooses the layer's pattern
-as the patterns of the Sequencer tab do: the change waits for the end of the loop,
-and choosing the waiting one (**…**) again plays it now.
+On the Sound tab it also has **Pattern**, which chooses the layer's pattern:
+segmented buttons for 2 to 6 patterns with short names, else a list. As with the
+patterns of the Sequencer tab, the change waits for the end of the loop, and
+choosing the waiting one (**…**) again plays it now.
 
 ### Editing a pattern
 

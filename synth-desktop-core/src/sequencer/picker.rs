@@ -1,15 +1,28 @@
-//! The drop-down in the bar that chooses the pattern of a layer, where the list
-//! of patterns is not shown.
+//! The choice of a layer's pattern in the bar, where the list of patterns is not
+//! shown: segmented buttons for a few short names, else a drop-down.
+
+use std::ops::RangeInclusive;
 
 use eframe::egui::{self, TextWrapMode};
 
-use crate::sequencer::{
-    SequencerHost,
-    list::{BankEditor, PatternMarks, pattern_help},
+use crate::{
+    sequencer::{
+        SequencerHost,
+        list::{BankEditor, PatternMarks, pattern_help, pattern_name},
+    },
+    widgets::framed_selectable,
 };
 
-/// Enough for most names; a longer one widens it.
+/// Numbers of patterns that can be segments.
+const SEGMENTS: RangeInclusive<usize> = 2..=6;
+/// Characters that the names of the segments have together at most, so that the
+/// segments stay in one line.
+const SEGMENT_CHARS: usize = 36;
+/// Enough for most names in the drop-down; a longer one widens it.
 const WIDTH: f32 = 140.0;
+
+/// The pattern that was clicked, and whether to play it now.
+type Choice = Option<(u8, bool)>;
 
 pub(super) fn show(ui: &mut egui::Ui, host: &mut impl SequencerHost, layer: usize) {
     let playing = host
@@ -17,8 +30,55 @@ pub(super) fn show(ui: &mut egui::Ui, host: &mut impl SequencerHost, layer: usiz
         .pattern
         .map(|position| position.pattern);
     let mut patterns = BankEditor { host, layer };
+    let chosen = if fits_segments(&patterns) {
+        segments(ui, &patterns, playing)
+    } else {
+        drop_down(ui, &patterns, playing)
+    };
+    if let Some((pattern, now)) = chosen {
+        patterns.select(pattern, now);
+    }
+}
+
+fn fits_segments(patterns: &BankEditor<'_, impl SequencerHost>) -> bool {
+    let shown = patterns.bank().patterns();
+    let chars: usize = shown
+        .iter()
+        .map(|pattern| pattern_name(patterns.host, pattern).chars().count())
+        .sum();
+    SEGMENTS.contains(&shown.len()) && chars <= SEGMENT_CHARS
+}
+
+fn segments(
+    ui: &mut egui::Ui,
+    patterns: &BankEditor<'_, impl SequencerHost>,
+    playing: Option<u8>,
+) -> Choice {
     let selected = patterns.bank().selected_index();
-    let current = PatternMarks::new(&patterns, selected, playing);
+    let mut chosen = None;
+    ui.label("Pattern");
+    let spacing = ui.spacing().item_spacing.x;
+    ui.spacing_mut().item_spacing.x = 1.0;
+    for pattern in 0..patterns.bank().patterns().len() as u8 {
+        let marks = PatternMarks::new(patterns, pattern, playing);
+        if framed_selectable(ui, pattern == selected, marks.text)
+            .on_hover_text(pattern_help(marks.waits))
+            .clicked()
+        {
+            chosen = Some((pattern, marks.waits));
+        }
+    }
+    ui.spacing_mut().item_spacing.x = spacing;
+    chosen
+}
+
+fn drop_down(
+    ui: &mut egui::Ui,
+    patterns: &BankEditor<'_, impl SequencerHost>,
+    playing: Option<u8>,
+) -> Choice {
+    let selected = patterns.bank().selected_index();
+    let current = PatternMarks::new(patterns, selected, playing);
     let help = pattern_help(current.waits);
     let mut chosen = None;
     ui.label("Pattern").on_hover_text(help);
@@ -29,7 +89,7 @@ pub(super) fn show(ui: &mut egui::Ui, host: &mut impl SequencerHost, layer: usiz
         .selected_text(current.text)
         .show_ui(ui, |ui| {
             for pattern in 0..patterns.bank().patterns().len() as u8 {
-                let marks = PatternMarks::new(&patterns, pattern, playing);
+                let marks = PatternMarks::new(patterns, pattern, playing);
                 if ui
                     .selectable_label(pattern == selected, marks.text)
                     .on_hover_text(pattern_help(marks.waits))
@@ -42,9 +102,7 @@ pub(super) fn show(ui: &mut egui::Ui, host: &mut impl SequencerHost, layer: usiz
         })
         .response
         .on_hover_text(help);
-    if let Some((pattern, now)) = chosen {
-        patterns.select(pattern, now);
-    }
+    chosen
 }
 
 #[cfg(test)]
@@ -58,30 +116,42 @@ mod tests {
     };
 
     #[test]
-    fn choosing_a_pattern_selects_it_for_the_end_of_the_loop() {
-        let mut bar = Bar::playing_the_first();
-        assert_eq!(bar.texts_of_patterns(), ["Empty ▶"]);
-        bar.click("Empty ▶");
-        assert_eq!(
-            bar.texts_of_patterns(),
-            ["Empty ▶", "Empty ▶", "Bass", "Pattern"]
-        );
+    fn choosing_a_segment_selects_its_pattern_for_the_end_of_the_loop() {
+        let mut bar = Bar::playing_the_first(3);
+        assert_eq!(bar.texts_of_patterns(), ["Empty ▶", "Bass", "Pattern"]);
         bar.click("Bass");
         assert_eq!(bar.host.banks[0].selected_index(), 1);
         assert_eq!(bar.host.played[0], bar.host.banks[0]);
-        assert_eq!(bar.texts_of_patterns(), ["Bass …"]);
+        assert_eq!(bar.texts_of_patterns(), ["Empty ▶", "Bass …", "Pattern"]);
     }
 
     #[test]
     fn choosing_the_waiting_pattern_again_plays_it_now() {
-        let mut bar = Bar::playing_the_first();
-        bar.click("Empty ▶");
+        let mut bar = Bar::playing_the_first(3);
         bar.click("Bass");
         bar.click("Bass …");
-        // The list's entry comes after the closed box.
-        bar.click_last("Bass …");
         // Only an edit to play now is sent for the selected pattern.
         assert_eq!(bar.host.sent, 2);
+    }
+
+    #[test]
+    fn many_patterns_are_chosen_from_a_drop_down() {
+        let mut bar = Bar::playing_the_first(7);
+        assert_eq!(bar.texts_of_patterns(), ["Empty ▶"]);
+        bar.click("Empty ▶");
+        bar.click("Bass");
+        assert_eq!(bar.host.banks[0].selected_index(), 1);
+        assert_eq!(bar.texts_of_patterns(), ["Bass …"]);
+    }
+
+    #[test]
+    fn long_names_are_chosen_from_a_drop_down() {
+        let mut bar = Bar::playing_the_first(3);
+        let long = PatternName::new("A name too long for segments ...");
+        for pattern in 1..3 {
+            bar.host.banks[0].get_mut(pattern).unwrap().name = long;
+        }
+        assert_eq!(bar.texts_of_patterns(), ["Empty ▶"]);
     }
 
     #[test]
@@ -107,8 +177,9 @@ mod tests {
     }
 
     impl Bar {
-        /// An empty pattern that plays, one with a name and one with a row.
-        fn playing_the_first() -> Self {
+        /// An empty pattern that plays, one with a name, and then ones with a
+        /// row, `count` in all.
+        fn playing_the_first(count: usize) -> Self {
             let mut row = Pattern::default();
             row.apply(PatternEdit::InsertRow {
                 row: 0,
@@ -117,7 +188,10 @@ mod tests {
             let mut named = row.clone();
             named.name = PatternName::new("Bass");
             let mut host = FakeHost::default();
-            host.banks[0] = PatternBank::from_patterns([Pattern::default(), named, row], 0);
+            let patterns = [Pattern::default(), named]
+                .into_iter()
+                .chain(std::iter::repeat(row));
+            host.banks[0] = PatternBank::from_patterns(patterns.take(count), 0);
             host.played = host.banks.clone();
             host.playback[0].pattern = Some(PatternPosition::default());
             Self {
@@ -142,7 +216,7 @@ mod tests {
             texts(&output)
         }
 
-        /// What the picker and its open list say.
+        /// What the picker and its open list say of patterns.
         fn texts_of_patterns(&mut self) -> Vec<String> {
             self.frame(Vec::new());
             self.frame(Vec::new())
@@ -159,22 +233,10 @@ mod tests {
         }
 
         fn click(&mut self, label: &str) {
-            self.click_nth(label, false);
-        }
-
-        fn click_last(&mut self, label: &str) {
-            self.click_nth(label, true);
-        }
-
-        fn click_nth(&mut self, label: &str, last: bool) {
             self.frame(Vec::new());
             let shown = self.frame(Vec::new());
-            let mut matching = shown.iter().filter(|(text, _)| text == label);
-            let found = if last {
-                matching.next_back()
-            } else {
-                matching.next()
-            };
+            // An entry of an open list comes after the closed box.
+            let found = shown.iter().rev().find(|(text, _)| text == label);
             let pos = found.expect(label).1.center();
             let button = |pressed| egui::Event::PointerButton {
                 pos,
