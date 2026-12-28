@@ -44,7 +44,7 @@ Dependency direction and "which crate do I change": [`docs/src/sdk/workspace.md`
 - Before measuring or comparing DSP performance, read [the performance measurement guide](hardware/daisy/firmware/PERFORMANCE.md): timing scopes, feature flags, counter ownership, and production versus profiling builds.
 - Harness, workspace tests (`RUST_MIN_STACK`), tooling entrypoints: [`README.md` § Development](README.md#development), [`README.md` § Running](README.md#running-the-development-harness)
 - Oscillator characterisation (capture → extract → measured bank): [`synth-capture/docs/characterise-a-synth.md`](synth-capture/docs/characterise-a-synth.md)
-- Core tests / `test-matrix`: [`synth-core/README.md` § Tests](synth-core/README.md#tests-and-benchmarks); instrument tests (`RUST_MIN_STACK`) and matrix: [`synth-prophet/README.md` § Tests](synth-prophet/README.md#tests-and-benchmarks); Chimera tests and matrix (`make test-chimera-matrix`, release mode): [`synth-chimera/README.md` § Tests](synth-chimera/README.md#tests)
+- Core tests / `test-matrix`: [`synth-core/README.md` § Tests](synth-core/README.md#tests-and-benchmarks); instrument tests (`RUST_MIN_STACK`) and matrix: [`synth-prophet/README.md` § Tests](synth-prophet/README.md#tests-and-benchmarks); Chimera tests and matrix (`make test-chimera-matrix`): [`synth-chimera/README.md` § Tests](synth-chimera/README.md#tests)
 - Front panel tests, and the golden screens that pin the Rev2 panel: [`synth-panel/README.md` § Tests](synth-panel/README.md#tests)
 - Tool catalog & per-bin CLI: [`synth-tools/README.md`](synth-tools/README.md)
 - Analog-osc research Python: [`plans/analog-osc/research/scripts/`](plans/analog-osc/research/scripts)

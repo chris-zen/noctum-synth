@@ -619,10 +619,10 @@ setting of the arpeggiator, the effects or of a single engine.
 
 ## Tests
 
-Run them in release mode: they render a lot of audio.
+The test profile is optimised, as they render a lot of audio.
 
 ```bash
-RUST_MIN_STACK=16777216 cargo test --release -p synth-chimera
+RUST_MIN_STACK=16777216 cargo test -p synth-chimera
 make test-chimera-matrix   # every build shape, the Daisy's included; also in CI
 cargo build -p synth-chimera --no-default-features --features wide-1,voice-block-1,fast-math,filter-ota-lite --target thumbv7em-none-eabihf
 ```

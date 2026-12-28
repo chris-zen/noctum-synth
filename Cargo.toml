@@ -29,3 +29,8 @@ opt-level = 2
 
 [profile.dev.package.u8g2-fonts]
 opt-level = 2
+
+# Unoptimised, the DSP tests take hours. This keeps debug assertions and overflow
+# checks, which a `--release` test run turns off.
+[profile.test]
+opt-level = 2

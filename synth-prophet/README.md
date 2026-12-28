@@ -114,7 +114,7 @@ NOCTUM_BLESS_RENDER_GOLDEN=1 RUST_MIN_STACK=16777216 cargo test -p synth-prophet
 With `render-phases`, the `parallel_*` tests render the same cases with the
 `synth-parallel` worker pool on 1 to 4 threads, with slice caps of 16, 32,
 128 and 512 frames, against the same checksums (a blessing run skips them).
-That is sixteen renders of every case, so an unoptimised build (the test
+That is sixteen renders of every case, so a build with debug assertions (the test
 matrix) runs two of the combinations; `--release` or
 `NOCTUM_PARALLEL_GATE=full` runs all of them.
 
@@ -126,7 +126,7 @@ RUST_MIN_STACK=16777216 cargo test -p synth-prophet --features official-sysex-fi
 ```
 
 They include the render checksums of every factory program at oversampling Off
-and x4 (`render_golden`; slow unoptimised, add `--release`).
+and x4 (`render_golden`).
 
 ## Documentation
 
