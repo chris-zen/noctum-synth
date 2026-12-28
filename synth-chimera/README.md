@@ -1,6 +1,6 @@
 # synth-chimera
 
-Chimera (a working name), a mono synth built on [`synth-core`](../synth-core).
+Chimera (a working name), a synth built on [`synth-core`](../synth-core).
 One engine makes an excitation, a second one resonates it, and both can be
 swapped. `#![no_std]`.
 *Layer: instruments. See the [workspace map](../docs/src/sdk/workspace.md).*
@@ -202,7 +202,7 @@ Eight routes, each a source, a destination and an amount from -1 to 1.
 | LFO 2, Envelope 2 | A second of each, with settings of its own (`lfo2_`, `env2_`). They run only while a route takes them |
 | Velocity | 0 to 1, of the key |
 | Mod Wheel | 0 to 1, CC 1 |
-| Aftertouch | 0 to 1. The synth is mono, so polyphonic aftertouch counts as the channel's |
+| Aftertouch | 0 to 1. Polyphonic aftertouch counts as the channel's, which all voices take |
 
 | Destination | What an amount does |
 | --- | --- |
@@ -262,11 +262,28 @@ Steps fall on the start of a control period of 32 samples, so up to 0.7 ms early
 - Turned on while keys are down, it takes them over; turned off, it gives them
   back.
 
+## Voices
+
+A build has `VOICES` voices: 16 on a desktop, in blocks of four, and one on the Daisy,
+where the four settings below do nothing and its panel does not show them.
+
+| Setting | |
+| --- | --- |
+| `play_mode` | Mono: the last key, or the one that glides to it. Poly: a voice for each key, the oldest one stolen when all are held. In Poly a glide with Legato on does nothing |
+| `unison_voices` | 1 to 16 voices on each note. In Poly, 16 voices play 8 notes of 2 or 4 of 4 |
+| `unison_detune` | The outermost voices of a stack, 0 to 50 cents |
+| `voice_spread` | How far the voices are apart, left and right. In Poly they take turns; in Mono those of a stack do, and a single voice stays in the middle |
+
+A change of `play_mode` or `unison_voices` releases what sounds and plays the held keys
+again. The voices are summed 6 dB softer in Poly, and by one over the root of the stack's
+size, so that a stack is about as loud as one voice. A sum near full scale is rounded off.
+The spread is added after the effects, which take the middle of the voices.
+
 ## Sequencer
 
 The patterns are `synth_core::sequencer`'s, the Rev2's: rows of notes, a gate row for
-the held keys, and rows that move a parameter. As the voice is mono, the last note
-that starts sounds, and after it a held key sounds again.
+the held keys, and rows that move a parameter. In Poly each row of notes has voices of
+its own. In Mono the last note that starts sounds, and after it a held key sounds again.
 
 - **Patterns are apart from the patch.** `SynthEngine::set_patterns` hands over a
   `PatternBank`, `apply_patch` leaves it alone, and `take_used_patterns` gives the old
@@ -310,17 +327,18 @@ and effects is rounded off near full scale, so the output stays within ±1.
 ## Memory
 
 Nothing allocates. The host gives the engine one buffer,
-`delay_memory_len(sample_rate)` samples, 514 kB at 48 kHz:
+`delay_memory_len(sample_rate)` samples: at 48 kHz, 53 kB for each voice and 461 kB
+for the effects.
 
 | Part | Holds | At 48 kHz |
 | --- | --- | --- |
-| Voice | Two resonators tuned to the lowest MIDI note with the pitch wheel down | 53 kB |
+| Each voice | Two resonators tuned to the lowest MIDI note with the pitch wheel down | 53 kB |
 | Delay | 2 s | 384 kB |
 | Reverb | 0.4 s for the lines of the network | 77 kB |
 
 On the Daisy it is in SDRAM. Having the voice's part in DTCM was measured there
 and gains nothing: 3% at most, and nothing in the slowest blocks. The effects keep their part whether they are on or
-off, and none of it is cleared on the audio thread. The engine itself takes 12 kB.
+off, and none of it is cleared on the audio thread. The engine itself takes about 10 kB for each voice and a few more.
 
 ## Cost on the Daisy
 

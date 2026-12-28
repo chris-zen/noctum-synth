@@ -121,9 +121,9 @@ mod tests {
     #[test]
     fn the_layout_is_frozen() {
         let record = named("Ab").encode();
-        assert_eq!(record[..4], [1, 2, 101, 0]);
+        assert_eq!(record[..4], [1, 2, 105, 0]);
         assert_eq!(record[4..8], *b"Ab\0\0");
-        assert_eq!(record.len(), 28 + 4 * 101);
+        assert_eq!(record.len(), 28 + 4 * 105);
         // The tempo is the 27th parameter.
         let tempo: [u8; 4] = record[28 + 4 * 26..][..4].try_into().unwrap();
         assert_eq!(f32::from_le_bytes(tempo), Patch::DEFAULT.clock.bpm);

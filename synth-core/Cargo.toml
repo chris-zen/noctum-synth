@@ -28,7 +28,7 @@ wide-4 = []
 wide-3 = []
 wide-2 = []
 wide-1 = []
-# Voices per block, independent of the SIMD width: 8 by default.
+# Voices per block. Without one of these: 4 with `wide-4`, 8 otherwise.
 voice-block-4 = []
 voice-block-1 = []
 voice-block-2 = []

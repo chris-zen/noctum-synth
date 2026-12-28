@@ -32,7 +32,7 @@ flowchart TD
     Engine["SynthEngine"]
     Layer["LayerEngine"]
     Pool["VoicePool"]
-    Blocks["2 VoiceBlocks x 8 voices"]
+    Blocks["4 VoiceBlocks x 4 voices"]
     Sum["Stereo voice sum"]
     FX["Effects"]
     Output["Interleaved host buffer"]
@@ -50,13 +50,13 @@ flowchart TD
 
 ## Voice layout
 
-The engine has 16 voices. They are implemented as two `VoiceBlock` instances of
-`VOICES_PER_BLOCK` = 8 voices each (the Micro builds have one-voice blocks,
+The engine has 16 voices. They are implemented as four `VoiceBlock` instances of
+`VOICES_PER_BLOCK` = 4 voices each (the Micro builds have one-voice blocks,
 selected with the `voice-block-1` feature: one on the Micro 1, three, four or six
 on the others). A
-block holds its voices in `BLOCK_REGISTERS` SIMD registers, so its size does not
-depend on the register width: eight voices are two `f32x4` registers with
-`wide-4`, one `f32x8` with `wide-8` and eight scalar registers with `wide-1`. A
+block holds its voices in `BLOCK_REGISTERS` SIMD registers. With `wide-4`, the
+default, that is one `f32x4`; `wide-8` and `wide-1` builds have eight voices a
+block, one `f32x8` or eight scalar registers. A
 voice carries its own note, velocity, gate, envelopes, LFO outputs, and filter
 state. Patch parameters are shared across the voices in a block.
 

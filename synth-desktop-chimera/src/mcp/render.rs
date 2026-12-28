@@ -103,6 +103,7 @@ fn render(
 
     let mut stereo = vec![0.0_f32; total * 2];
     let mut done = 0;
+    let mut max_voices = 0;
     for (at, velocity, note) in events {
         engine.process_interleaved(&mut stereo[done * 2..at * 2], 2);
         done = at;
@@ -110,6 +111,7 @@ fn render(
             Some(velocity) => engine.note_on(note, velocity),
             None => engine.note_off(note),
         }
+        max_voices = max_voices.max(engine.active_voice_count());
     }
     engine.process_interleaved(&mut stereo[done * 2..], 2);
 
@@ -124,7 +126,7 @@ fn render(
         right,
         sample_rate,
         limiter_engaged: false,
-        max_voices: 1,
+        max_voices,
         releases: notes
             .iter()
             .map(|note| note.start_s + note.length_s)

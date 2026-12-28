@@ -34,8 +34,10 @@ const EFFECT_NAME_WIDTH: f32 = 48.0;
 const SOURCE_CELL_WIDTH: f32 = 58.0;
 /// Of the row of what only one engine has: a knob with its readout fits.
 const SETTINGS_HEIGHT: f32 = CONTROL_CELL_H + 4.0;
-/// Two knobs in their frame.
-const PLAY_WIDTH: f32 = 128.0;
+/// Three knobs in their frame.
+const PLAY_WIDTH: f32 = 188.0;
+/// Mono, Poly and Legato side by side in that.
+const PLAY_BUTTON_SIZE: egui::Vec2 = egui::vec2(52.0, 22.0);
 
 /// Draws them, and sends what the user changes to the engine. `followed_bpm` is
 /// the tempo of the MIDI clock while one is followed, in place of the patch's.
@@ -339,13 +341,19 @@ fn effects(ui: &mut egui::Ui, controls: &mut Controls<'_>) {
 fn play(ui: &mut egui::Ui, controls: &mut Controls<'_>) {
     ui.spacing_mut().item_spacing.x = CONTROL_GAP;
     ui.horizontal_top(|ui| {
-        for &id in &KNOBS[8..] {
+        for id in [KNOBS[8], KNOBS[9], ParamId::VoiceSpread] {
             control_cell(ui, |ui| controls.knob(ui, id));
         }
     });
+    ui.horizontal_top(|ui| {
+        control_cell(ui, |ui| controls.stepped(ui, ParamId::UnisonVoices));
+        control_cell(ui, |ui| controls.knob(ui, ParamId::UnisonDetune));
+    });
     ui.add_space(6.0);
-    let size = egui::vec2(2.0 * CONTROL_CELL_W + CONTROL_GAP, 22.0);
-    controls.toggle(ui, ParamId::PlayLegato, size);
+    ui.horizontal(|ui| {
+        controls.switch(ui, ParamId::PlayMode, PLAY_BUTTON_SIZE);
+        controls.toggle(ui, ParamId::PlayLegato, PLAY_BUTTON_SIZE);
+    });
 }
 
 #[cfg(test)]
@@ -742,6 +750,7 @@ mod tests {
                     id,
                     ParamId::ArpRange
                         | ParamId::ArpRepeats
+                        | ParamId::UnisonVoices
                         | ParamId::LfoSyncDivision
                         | ParamId::Lfo2SyncDivision
                 ),

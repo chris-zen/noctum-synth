@@ -36,6 +36,14 @@ new_buffer takes the path of a patch. These show what the engines do together:
 - An accent: a route from Velocity to the Colour. A louder key is brighter even without one.
 - Space: `reverb_mix`, the only part that is stereo.
 
+## Chords and width
+
+- `play_mode` Poly for pads, keys and bells; Mono for basses and leads, where `play_legato` and
+  `play_glide` phrase the line. A long ring (`play_damper` low) eats voices in Poly.
+- Thick: `unison_voices` 2 to 4 with `unison_detune` 0.1 to 0.3. In Poly it divides the notes.
+- Wide: `voice_spread` 0.3 to 0.7. It sets apart the voices of a chord or of a unison stack; a
+  single Mono voice stays in the middle.
+
 ## Arpeggios
 
 Use set_arpeggiator with the mode, the octaves, the tempo and the step. Hold a chord in

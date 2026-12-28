@@ -408,7 +408,15 @@ mod tests {
             });
             // The matrix has a view of its own.
             let routed = id.spec().group == "modulation";
-            assert!(turned || pushed || routed, "{id:?}");
+            // This panel is the Daisy's, which has one voice: these do nothing there.
+            let needs_voices = matches!(
+                id,
+                ParamId::PlayMode
+                    | ParamId::UnisonVoices
+                    | ParamId::UnisonDetune
+                    | ParamId::VoiceSpread
+            );
+            assert!(turned || pushed || routed || needs_voices, "{id:?}");
         }
     }
 }

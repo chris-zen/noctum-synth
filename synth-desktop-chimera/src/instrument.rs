@@ -199,7 +199,7 @@ impl Chimera {
     pub fn status(&self) -> EngineStatus {
         EngineStatus {
             active_voices: self.engine.active_voices(),
-            total_voices: 1,
+            total_voices: synth_chimera::VOICES,
             sequencing: self.playback.running || self.playback.recording,
         }
     }

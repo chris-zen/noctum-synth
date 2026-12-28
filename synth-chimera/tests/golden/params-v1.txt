@@ -100,6 +100,10 @@ schema_version 1
 98	mod6_enabled	Mod 6 On	Toggle	0..1	default 1	patch 0
 99	mod7_enabled	Mod 7 On	Toggle	0..1	default 1	patch 0
 100	mod8_enabled	Mod 8 On	Toggle	0..1	default 1	patch 0
+101	play_mode	Play Mode	Choice[Mono=mono|Poly=poly]	0..1	default 0	patch 1
+102	unison_voices	Unison	Choice[1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16]	0..15	default 0	patch 2
+103	unison_detune	Unison Detune	Amount	0..1	default 0.2	patch 0.328125
+104	voice_spread	Voice Spread	Amount	0..1	default 0	patch 0.359375
 global
 0	master_volume	Master Volume	Amount	0..1	default 1
 1	midi_clock_mode	MIDI Clock	Choice[Off|Master|Slave|Slave Thru|Slave No S/S]	0..4	default 0

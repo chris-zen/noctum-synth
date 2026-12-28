@@ -7,7 +7,7 @@ use eframe::egui;
 use synth_chimera::{
     ExciterEngine, ParamId, Patch, ResonatorEngine, comb_tuning_semitones, delay_time_seconds,
     delay_tone_hz, envelope_seconds, fm_fine_semitones, glide_seconds, lfo_rate_hz,
-    reverb_decay_seconds, reverb_tone_hz, wavetable_detune_cents,
+    reverb_decay_seconds, reverb_tone_hz, unison_width_cents, wavetable_detune_cents,
 };
 use synth_core::param::ParamKind;
 use synth_desktop_core::{
@@ -142,6 +142,29 @@ impl<'a> Controls<'a> {
         }
         if let Some(buttons) = buttons {
             self.learnable(ui, id, buttons);
+        }
+    }
+
+    /// A choice of few as buttons side by side that carry its names.
+    pub fn switch(&mut self, ui: &mut egui::Ui, id: ParamId, size: egui::Vec2) {
+        let (names, current) = self.choice(id);
+        let mut buttons: Option<egui::Response> = None;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 1.0;
+            for (index, name) in names.iter().enumerate() {
+                let button = framed_selectable_sized(ui, size, current == index, *name);
+                if button.clicked() {
+                    self.send(id, index as f32);
+                }
+                buttons = Some(match buttons.take() {
+                    Some(others) => others.union(button),
+                    None => button,
+                });
+            }
+        });
+        if let Some(buttons) = buttons {
+            drawn(ui, id, &buttons);
+            buttons.on_hover_text(id.spec().description);
         }
     }
 
@@ -287,6 +310,9 @@ pub fn label(id: ParamId) -> &'static str {
         ParamId::ArpRepeats => "Repeats",
         ParamId::ArpRelatch => "Relatch",
         ParamId::ArpHold => "Hold",
+        ParamId::PlayMode => "Mode",
+        ParamId::UnisonDetune => "Detune",
+        ParamId::VoiceSpread => "Spread",
         ParamId::DelayMix | ParamId::ReverbMix => "Mix",
         ParamId::DelayTime => "Time",
         ParamId::DelaySync => "Sync",
@@ -366,6 +392,11 @@ const DELAY_TIME: Law = Law::seconds(delay_time_seconds);
 const REVERB_DECAY: Law = Law::seconds(reverb_decay_seconds);
 const FM_FINE: Law = Law::semitones(fm_fine_semitones);
 const COMB_TUNING: Law = Law::semitones(comb_tuning_semitones);
+const UNISON_DETUNE: Law = Law {
+    value: unison_width_cents,
+    show: |cents| format!("{cents:.1} ct"),
+    parse: |text, _| text.trim().trim_end_matches("ct").trim().parse().ok(),
+};
 const WAVETABLE_DETUNE: Law = Law {
     value: wavetable_detune_cents,
     show: |cents| format!("{cents:.1} ct"),
@@ -390,6 +421,7 @@ impl Law {
             ParamId::FmFine => &FM_FINE,
             ParamId::CombTuning => &COMB_TUNING,
             ParamId::WavetableDetune => &WAVETABLE_DETUNE,
+            ParamId::UnisonDetune => &UNISON_DETUNE,
             _ => return None,
         })
     }

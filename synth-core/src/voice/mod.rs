@@ -12,7 +12,7 @@ pub mod setup_fade;
 pub mod unison;
 pub mod zone;
 
-pub use allocator::{NoteStart, VoiceAllocator, VoiceLanes, VoiceLocation};
+pub use allocator::{KeyStack, NoteStart, VoiceAllocator, VoiceLanes, VoiceLocation};
 pub use block_layout::{
     BLOCK_REGISTERS, VOICES_PER_BLOCK, VoicesArrayOf, VoicesVecF32, voice_pan_position,
 };

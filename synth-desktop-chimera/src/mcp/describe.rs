@@ -14,12 +14,12 @@ pub const SEMANTICS_GUIDE: &str = include_str!("guide.md");
 pub const SOUND_DESIGN_GUIDE: &str = include_str!("sound_design_guide.md");
 
 /// Bumped when a rule of [`SEMANTICS_GUIDE`] changes meaning, so clients can tell.
-const SEMANTICS_VERSION: u32 = 2;
+const SEMANTICS_VERSION: u32 = 3;
 
 /// First thing `describe_synth` says. The descriptions of the tools are the same for
 /// every instrument, with names and depths of another one.
-const START_HERE: &str = "Chimera is a mono synth of an exciter that sets a resonator in motion, \
-    with one patch for the whole sound. Read `semantics` before setting values: it says what the \
+const START_HERE: &str = "Chimera is a synth of an exciter that sets a resonator in motion, \
+    Mono or Poly (play_mode), with one patch for the whole sound. Read `semantics` before setting values: it says what the \
     macros do in each engine and how far a modulation route goes. The parameter names, depths and \
     layers in the descriptions of the tools are examples from another synth; what is said here \
     counts. Call describe_synth without groups to get it all. Recipes are in \

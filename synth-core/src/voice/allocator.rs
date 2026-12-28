@@ -8,8 +8,27 @@
 use crate::{
     VOICES_PER_BLOCK,
     fixed_index_list::FixedIndexList,
-    voice::{NoteGlide, UnisonLanes, block_layout},
+    voice::{NoteGlide, UnisonLanes, VoicesArrayOf, block_layout, unison_detune_cents},
 };
+
+/// Unison in polyphony: the voices that each note takes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct KeyStack {
+    /// Voices for a note, at least 1. A layer with `n` voices plays
+    /// `n / voices` notes.
+    pub voices: usize,
+    /// Detune of the outermost voices of a note.
+    pub detune_cents: f32,
+}
+
+impl Default for KeyStack {
+    fn default() -> Self {
+        Self {
+            voices: 1,
+            detune_cents: 0.0,
+        }
+    }
+}
 
 /// A note for one lane.
 #[derive(Clone, Copy)]
@@ -63,6 +82,7 @@ pub struct VoiceAllocator<const PACKS: usize> {
     /// Where the search for a free voice starts.
     next_voice: usize,
     owners: [VoiceOwner; 32],
+    stack: KeyStack,
 }
 
 impl<const PACKS: usize> Default for VoiceAllocator<PACKS> {
@@ -88,6 +108,44 @@ impl<const PACKS: usize> VoiceAllocator<PACKS> {
             sustain_pressed: false,
             next_voice: 0,
             owners: [VoiceOwner::None; 32],
+            stack: KeyStack {
+                voices: 1,
+                detune_cents: 0.0,
+            },
+        }
+    }
+
+    /// How many voices a note of [`Self::poly_note_on`] and
+    /// [`Self::sequence_note_on`] takes. A change of the number needs
+    /// [`Self::clear_occupancy`] and silent or released voices; the detune of
+    /// notes that sound changes with [`Self::refresh_key_detune`].
+    pub fn set_key_stack(&mut self, stack: KeyStack) {
+        self.stack = stack;
+    }
+
+    pub const fn key_stack(&self) -> KeyStack {
+        self.stack
+    }
+
+    /// Voices for a note among `voice_count`.
+    fn stack_len(&self, voice_count: usize) -> usize {
+        self.stack.voices.clamp(1, voice_count)
+    }
+
+    /// The fine tuning of a voice in its note's stack.
+    fn member_tuning(&self, voice_idx: usize, voice_count: usize) -> f32 {
+        let len = self.stack_len(voice_count);
+        unison_detune_cents(voice_idx % len, len, self.stack.detune_cents)
+    }
+
+    /// Gives the voices that sound the detune of [`Self::set_key_stack`].
+    pub fn refresh_key_detune<B: UnisonLanes>(&self, blocks: &mut [B]) {
+        let voice_count = blocks.len() * VOICES_PER_BLOCK;
+        for (block_index, block) in blocks.iter_mut().enumerate() {
+            let tunings: VoicesArrayOf<f32> = core::array::from_fn(|lane| {
+                self.member_tuning(block_layout::voice_index(block_index, lane), voice_count)
+            });
+            block.set_tuning_cents(tunings);
         }
     }
 
@@ -128,41 +186,33 @@ impl<const PACKS: usize> VoiceAllocator<PACKS> {
         None
     }
 
-    /// The voice for a new note: a silent one, else a released one, else one
-    /// that only the pedal sustains, else the one held longest.
+    /// The first voice for a new note: of a silent stack, else a released one,
+    /// else one that only the pedal sustains, else the one held longest. A
+    /// stack is one voice unless [`Self::set_key_stack`] says more.
     pub fn allocate<B: VoiceLanes>(&self, blocks: &[B]) -> usize {
         let voice_count = blocks.len() * VOICES_PER_BLOCK;
         debug_assert!(voice_count > 0 && voice_count <= Self::VOICE_COUNT);
-        for offset in 0..voice_count {
-            let idx = (self.next_voice + offset) % voice_count;
-            let VoiceLocation {
-                block_index: block_idx,
-                lane,
-            } = Self::voice_location(idx);
-            if blocks[block_idx].is_silent(lane) {
-                return idx;
-            }
+        let len = self.stack_len(voice_count);
+        let stacks = voice_count / len;
+        let next = self.next_voice.div_ceil(len);
+        let in_turn = || (0..stacks).map(move |offset| (next + offset) % stacks * len);
+        let is = |voice_idx: usize, test: fn(&B, usize) -> bool| {
+            let location = Self::voice_location(voice_idx);
+            test(&blocks[location.block_index], location.lane)
+        };
+        let all = |first: usize, test| (first..first + len).all(|voice| is(voice, test));
+        if let Some(first) = in_turn().find(|&first| all(first, B::is_silent)) {
+            return first;
         }
-
-        for offset in 0..voice_count {
-            let idx = (self.next_voice + offset) % voice_count;
-            let VoiceLocation {
-                block_index: block_idx,
-                lane,
-            } = Self::voice_location(idx);
-            if blocks[block_idx].is_released(lane) {
-                return idx;
-            }
+        if let Some(first) = in_turn().find(|&first| all(first, B::is_released)) {
+            return first;
         }
-
-        for offset in 0..voice_count {
-            let idx = (self.next_voice + offset) % voice_count;
-            if self.sustained.contains(idx) {
-                return idx;
-            }
+        if let Some(first) = in_turn()
+            .find(|&first| (first..first + len).any(|voice| self.sustained.contains(voice)))
+        {
+            return first;
         }
-
-        self.held.front().unwrap_or(0)
+        self.held.front().map_or(0, |voice| voice / len * len)
     }
 
     /// Plays a key. A note whose key is still down is restarted on its own
@@ -177,35 +227,43 @@ impl<const PACKS: usize> VoiceAllocator<PACKS> {
         should_glide: bool,
         key_press: bool,
     ) {
-        let active_voice_idx = self.find_active_voice(blocks, note);
-        let voice_idx = active_voice_idx.unwrap_or_else(|| self.allocate(blocks));
-        let VoiceLocation {
-            block_index: block_idx,
-            lane,
-        } = Self::voice_location(voice_idx);
-        self.sustained.remove(voice_idx);
-        let block = &mut blocks[block_idx];
-        let silent = block.is_silent(lane);
-        let start = NoteStart {
-            note,
-            velocity,
-            key_press,
-            tuning_cents: 0.0,
-            glide: NoteGlide {
-                start_note: glide_start,
-                enabled: should_glide,
-            },
+        let voice_count = blocks.len() * VOICES_PER_BLOCK;
+        let len = self.stack_len(voice_count);
+        let active = self.find_active_voice(blocks, note);
+        let first = match active {
+            Some(voice_idx) => voice_idx / len * len,
+            None => self.allocate(blocks),
         };
-        if silent {
-            block.start(lane, start);
-        } else if active_voice_idx.is_some() && !block.has_pending(lane) {
-            block.retrigger(lane, start);
-        } else {
-            block.steal(lane, start);
+        for voice_idx in first..first + len {
+            let VoiceLocation {
+                block_index: block_idx,
+                lane,
+            } = Self::voice_location(voice_idx);
+            self.sustained.remove(voice_idx);
+            let tuning_cents = self.member_tuning(voice_idx, voice_count);
+            let block = &mut blocks[block_idx];
+            let silent = block.is_silent(lane);
+            let start = NoteStart {
+                note,
+                velocity,
+                key_press,
+                tuning_cents,
+                glide: NoteGlide {
+                    start_note: glide_start,
+                    enabled: should_glide,
+                },
+            };
+            if silent {
+                block.start(lane, start);
+            } else if active.is_some() && !block.has_pending(lane) {
+                block.retrigger(lane, start);
+            } else {
+                block.steal(lane, start);
+            }
+            self.mark_held(voice_idx);
+            self.owners[voice_idx] = VoiceOwner::Live;
         }
-        self.mark_held(voice_idx);
-        self.owners[voice_idx] = VoiceOwner::Live;
-        self.next_voice = (voice_idx + 1) % (blocks.len() * VOICES_PER_BLOCK);
+        self.next_voice = (first + len) % voice_count;
     }
 
     /// Plays a note for a sequencer lane, ending the lane's previous one.
@@ -218,29 +276,34 @@ impl<const PACKS: usize> VoiceAllocator<PACKS> {
         velocity: f32,
     ) {
         self.sequence_note_off(blocks, lane_owner);
-        let voice_idx = self.allocate(blocks);
-        let VoiceLocation {
-            block_index: block_idx,
-            lane,
-        } = Self::voice_location(voice_idx);
-        self.held.remove(voice_idx);
-        self.sustained.remove(voice_idx);
-        let block = &mut blocks[block_idx];
-        let start = NoteStart {
-            note,
-            velocity,
-            key_press: true,
-            tuning_cents: 0.0,
-            glide: NoteGlide::default(),
-        };
-        if block.is_silent(lane) {
-            block.start(lane, start);
-        } else {
-            block.steal(lane, start);
+        let voice_count = blocks.len() * VOICES_PER_BLOCK;
+        let len = self.stack_len(voice_count);
+        let first = self.allocate(blocks);
+        for voice_idx in first..first + len {
+            let VoiceLocation {
+                block_index: block_idx,
+                lane,
+            } = Self::voice_location(voice_idx);
+            self.held.remove(voice_idx);
+            self.sustained.remove(voice_idx);
+            let tuning_cents = self.member_tuning(voice_idx, voice_count);
+            let block = &mut blocks[block_idx];
+            let start = NoteStart {
+                note,
+                velocity,
+                key_press: true,
+                tuning_cents,
+                glide: NoteGlide::default(),
+            };
+            if block.is_silent(lane) {
+                block.start(lane, start);
+            } else {
+                block.steal(lane, start);
+            }
+            self.mark_held(voice_idx);
+            self.owners[voice_idx] = VoiceOwner::Sequence(lane_owner);
         }
-        self.mark_held(voice_idx);
-        self.owners[voice_idx] = VoiceOwner::Sequence(lane_owner);
-        self.next_voice = (voice_idx + 1) % (blocks.len() * VOICES_PER_BLOCK);
+        self.next_voice = (first + len) % voice_count;
     }
 
     /// Moves the note of a sequencer lane to another pitch and velocity without
@@ -255,17 +318,22 @@ impl<const PACKS: usize> VoiceAllocator<PACKS> {
     ) -> bool {
         let owner = VoiceOwner::Sequence(lane_owner);
         let voice_count = blocks.len() * VOICES_PER_BLOCK;
-        let Some(voice_idx) = (0..voice_count).find(|&voice| self.owners[voice] == owner) else {
-            return false;
-        };
-        let VoiceLocation { block_index, lane } = Self::voice_location(voice_idx);
-        let block = &mut blocks[block_index];
-        if block.active_note(lane).is_none() {
-            return false;
+        let mut slid = false;
+        for voice_idx in 0..voice_count {
+            if self.owners[voice_idx] != owner {
+                continue;
+            }
+            let VoiceLocation { block_index, lane } = Self::voice_location(voice_idx);
+            let tuning_cents = self.member_tuning(voice_idx, voice_count);
+            let block = &mut blocks[block_index];
+            if block.active_note(lane).is_none() {
+                continue;
+            }
+            block.retune(lane, note, velocity, tuning_cents, glide);
+            self.mark_held(voice_idx);
+            slid = true;
         }
-        block.retune(lane, note, velocity, 0.0, glide);
-        self.mark_held(voice_idx);
-        true
+        slid
     }
 
     pub fn sequence_note_off<B: VoiceLanes>(&mut self, blocks: &mut [B], lane_owner: u8) {
@@ -331,9 +399,10 @@ impl<const PACKS: usize> VoiceAllocator<PACKS> {
                 continue;
             }
             let VoiceLocation { block_index, lane } = Self::voice_location(voice_idx);
+            let tuning_cents = self.member_tuning(voice_idx, blocks.len() * VOICES_PER_BLOCK);
             let block = &mut blocks[block_index];
             if let Some((note, velocity)) = block.active_note(lane).and_then(&change) {
-                block.retune(lane, note, velocity, 0.0, glide);
+                block.retune(lane, note, velocity, tuning_cents, glide);
             }
         }
     }
@@ -360,7 +429,7 @@ impl<const PACKS: usize> VoiceAllocator<PACKS> {
     }
 
     /// The voice that [`Self::allocate`] picks when a lane of the region is
-    /// silent, from silence masks instead of the blocks.
+    /// silent, from silence masks instead of the blocks. With one voice a note.
     pub fn first_silent(&self, block_count: usize, silent: impl Fn(usize) -> u8) -> Option<usize> {
         let voice_count = block_count * VOICES_PER_BLOCK;
         (0..voice_count)
@@ -456,8 +525,6 @@ impl Iterator for SustainedVoicesIter {
 
 #[cfg(test)]
 mod tests {
-    use crate::voice::VoicesArrayOf;
-
     use super::*;
 
     const VOICES: u8 = 2 * VOICES_PER_BLOCK as u8;
@@ -504,6 +571,46 @@ mod tests {
         assert!(!sounds(&blocks, 60));
     }
 
+    #[test]
+    fn a_stacked_note_takes_neighbouring_voices_and_releases_them_together() {
+        if VOICES_PER_BLOCK < 2 {
+            return;
+        }
+        let (mut blocks, mut voices) = organ();
+        voices.set_key_stack(KeyStack {
+            voices: 2,
+            detune_cents: 10.0,
+        });
+        press(&mut voices, &mut blocks, 60);
+        press(&mut voices, &mut blocks, 62);
+        assert_eq!(&playing(&blocks)[..4], [60, 60, 62, 62]);
+        voices.poly_note_off(&mut blocks, 60);
+        assert_eq!(&playing(&blocks)[..4], [0, 0, 62, 62]);
+    }
+
+    #[test]
+    fn the_oldest_stack_is_stolen_as_a_whole() {
+        let (mut blocks, mut voices) = organ();
+        voices.set_key_stack(KeyStack {
+            voices: VOICES_PER_BLOCK,
+            detune_cents: 0.0,
+        });
+        press(&mut voices, &mut blocks, 60);
+        press(&mut voices, &mut blocks, 62);
+        press(&mut voices, &mut blocks, 64);
+        assert!(!sounds(&blocks, 60));
+        assert_eq!(playing(&blocks)[0], 64);
+        assert_eq!(playing(&blocks)[VOICES_PER_BLOCK - 1], 64);
+        assert_eq!(playing(&blocks)[VOICES_PER_BLOCK], 62);
+    }
+
+    /// The note of each voice, 0 for none.
+    fn playing(blocks: &[Organ; 2]) -> [u8; VOICES as usize] {
+        core::array::from_fn(|voice| {
+            blocks[voice / VOICES_PER_BLOCK].keys[voice % VOICES_PER_BLOCK].unwrap_or(0)
+        })
+    }
+
     /// A block with nothing of a synth voice: one key per lane, silent as soon
     /// as it is released.
     #[derive(Default)]
@@ -545,6 +652,14 @@ mod tests {
         fn release(&mut self, lane: usize) {
             self.keys[lane] = None;
         }
+    }
+
+    impl UnisonLanes for Organ {
+        fn retune(&mut self, lane: usize, note: u8, _: f32, _: f32, _: bool) {
+            self.keys[lane] = Some(note);
+        }
+
+        fn set_tuning_cents(&mut self, _: VoicesArrayOf<f32>) {}
     }
 
     fn organ() -> ([Organ; 2], VoiceAllocator<2>) {

@@ -16,10 +16,14 @@ The underlying algorithms are based on *Designing Software Synthesizer Plugins
 in C++* by Will C. Pirkle (BLEP/polyBLEP oscillators, filters, envelope
 curves, noise generation, and related techniques). They were first tuned
 against the Prophet Rev2 and are reimplemented in Rust with
-SIMD (`wide`), so a voice block renders `VOICES_PER_BLOCK` notes (eight by
-default; four or one with the `voice-block-4` and `voice-block-1` features) per
-sample step. The block size does not depend on the SIMD width: a block holds as
-many registers as it needs (`Vectorised<WideF32, BLOCK_REGISTERS>`).
+SIMD (`wide`), so a voice block renders `VOICES_PER_BLOCK` notes per sample
+step: four with `wide-4`, the default, as many as a register has lanes; eight
+with `wide-8` and `wide-1`; or what a `voice-block-1` to `voice-block-4` feature
+says. A block holds as many registers as it needs
+(`Vectorised<WideF32, BLOCK_REGISTERS>`).
+
+A block is the finest share of the voices that a layer can have, so an
+instrument has at most one layer for each block.
 
 The mdBook page [Shared Parts](../docs/src/sdk/shared-parts.md)
 lists what is not shared yet; [Adding an Instrument](../docs/src/sdk/adding-an-instrument.md)

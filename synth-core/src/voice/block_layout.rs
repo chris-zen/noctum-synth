@@ -7,18 +7,19 @@ use crate::math::{
 
 /// Voices processed together by one voice block.
 ///
-/// Eight, or fewer with a `voice-block-1` to `voice-block-4` feature (the Daisy
-/// builds). Independent of the SIMD width, but a block must fill whole
-/// registers: `voice-block-4` needs `wide-4`, `wide-2` or `wide-1`,
-/// `voice-block-3` needs `wide-3` or `wide-1`, and `voice-block-2` needs
-/// `wide-2` or `wide-1`.
+/// As many as one SIMD register has lanes with `wide-4`, the default: a block is
+/// the finest share of the voices that a layer can have. Eight otherwise, with
+/// `wide-8` and in the scalar shapes. A `voice-block-1` to `voice-block-4`
+/// feature sets it (the Daisy builds); a block must fill whole registers, so
+/// `voice-block-4` needs `wide-4`, `wide-2` or `wide-1`, `voice-block-3` needs
+/// `wide-3` or `wide-1`, and `voice-block-2` needs `wide-2` or `wide-1`.
 pub const VOICES_PER_BLOCK: usize = if cfg!(feature = "voice-block-1") {
     1
 } else if cfg!(feature = "voice-block-2") {
     2
 } else if cfg!(feature = "voice-block-3") {
     3
-} else if cfg!(feature = "voice-block-4") {
+} else if cfg!(any(feature = "voice-block-4", feature = "wide-4")) {
     4
 } else {
     8
@@ -85,7 +86,7 @@ mod tests {
             2
         } else if cfg!(feature = "voice-block-3") {
             3
-        } else if cfg!(feature = "voice-block-4") {
+        } else if cfg!(any(feature = "voice-block-4", feature = "wide-4")) {
             4
         } else {
             8

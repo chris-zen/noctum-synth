@@ -142,10 +142,10 @@ fn representative_one_layer_render_is_bit_identical() {
     // enable and working out their settings once per control tick.
     // Re-baselined when the delays' mix, and later the chorus's, became an
     // equal-power crossfade.
-    // Four-voice blocks (the Orange Pi Zero 2W build) have their own hash: the
+    // Four-voice blocks (the default with `wide-4`) have their own hash: the
     // arpeggio segment differs from the eight-voice render, for the reason given
     // above about per-block parameter smoothers.
-    let expected: u64 = if cfg!(feature = "voice-block-4") {
+    let expected: u64 = if synth_core::VOICES_PER_BLOCK == 4 {
         0xbb63_a0df_4883_6b1e
     } else {
         0x8675_d596_766f_b185

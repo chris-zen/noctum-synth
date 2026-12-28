@@ -1,5 +1,6 @@
-//! Chimera: a mono synth in which one engine makes an excitation and another
-//! resonates it, and both can be swapped.
+//! Chimera: a synth in which one engine makes an excitation and another
+//! resonates it, and both can be swapped. It has [`VOICES`] voices, one on the
+//! Daisy, and plays mono or poly, with unison.
 //!
 //! ```text
 //! [ Exciter ] -> [ Resonator ] -> [ Amp ] -> [ Delay ] -> [ Reverb ]
@@ -49,13 +50,15 @@ mod program;
 mod record;
 mod voice;
 
-pub use engine::{CONTROL_PERIOD, EngineInitError, MIN_SAMPLE_RATE, SynthEngine, delay_memory_len};
+pub use engine::{
+    CONTROL_PERIOD, EngineInitError, MIN_SAMPLE_RATE, SynthEngine, VOICES, delay_memory_len,
+};
 pub use factory::{FACTORY_PATCHES, FactoryPatch, sequence};
 pub use global_param::{GLOBAL_PARAMS, GlobalParam};
 pub use macros::{
     comb_tuning_semitones, delay_feedback, delay_time_seconds, delay_tone_hz, envelope_seconds,
     fm_fine_semitones, glide_seconds, lfo_rate_hz, pitch_mod_semitones, reverb_decay_seconds,
-    reverb_tone_hz, wavetable_detune_cents,
+    reverb_tone_hz, unison_width_cents, wavetable_detune_cents,
 };
 pub use models::{
     AdditiveModel, CombModel, CombPolarity, ExciterModels, FilterMode, FilterModel, FmModel,
@@ -65,8 +68,8 @@ pub use models::{
 pub use param::{MOD_ENABLED_PARAMS, MOD_SLOT_PARAMS, PARAMS, ParamId};
 pub use patch::{
     ArpPatch, ClockPatch, DelayPatch, DelaySync, ExciterEngine, ExciterPatch, LfoPatch, MOD_SLOTS,
-    ModDestination, ModEnvelopePatch, ModSlot, ModSource, Patch, PlayPatch, ResonatorEngine,
-    ResonatorPatch, ReverbPatch, lfo_wave_name,
+    ModDestination, ModEnvelopePatch, ModSlot, ModSource, Patch, PlayMode, PlayPatch,
+    ResonatorEngine, ResonatorPatch, ReverbPatch, lfo_wave_name,
 };
 #[cfg(feature = "serde")]
 pub use patch::{PATCH_SCHEMA_VERSION, PatchFile};

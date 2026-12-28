@@ -97,8 +97,7 @@ fn start_pool(threads: usize, workgroup: Option<Workgroup>) -> Result<WorkerPool
         .map_err(|error| format!("Could not start the render pool: {error}"))
 }
 
-/// A thread for each voice block and one for the effects beside them; a fourth
-/// gained nothing in measurements.
+/// A thread for each voice block and one for the effects beside them.
 fn automatic(cores: usize) -> usize {
     cores
         .saturating_sub(RESERVED_CORES)

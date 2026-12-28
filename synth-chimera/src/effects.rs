@@ -280,7 +280,7 @@ fn is_open(mix: &ParameterSmoother) -> bool {
 
 /// Passes a sample below [`KNEE`] and rounds one above it off under `ceiling`.
 #[inline]
-fn limit(sample: f32, ceiling: f32) -> f32 {
+pub(crate) fn limit(sample: f32, ceiling: f32) -> f32 {
     let magnitude = sample.abs();
     if magnitude <= KNEE {
         return sample;

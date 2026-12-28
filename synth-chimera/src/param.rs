@@ -10,7 +10,7 @@ use synth_core::{
 use crate::{
     models::{CombPolarity, FilterMode, WavetableBank},
     patch::{
-        DelaySync, ExciterEngine, MOD_SLOTS, ModDestination, ModSource, ResonatorEngine,
+        DelaySync, ExciterEngine, MOD_SLOTS, ModDestination, ModSource, PlayMode, ResonatorEngine,
         lfo_wave_name,
     },
 };
@@ -119,6 +119,10 @@ pub enum ParamId {
     Mod6Enabled,
     Mod7Enabled,
     Mod8Enabled,
+    PlayMode,
+    UnisonVoices,
+    UnisonDetune,
+    VoiceSpread,
 }
 
 /// The source, destination and amount of each route of the matrix.
@@ -152,7 +156,7 @@ impl ParamId {
     }
 
     /// Every parameter in index order.
-    pub const ALL: [Self; 101] = [
+    pub const ALL: [Self; 105] = [
         Self::ExciterEngine,
         Self::ExciterColour,
         Self::ExciterShape,
@@ -254,6 +258,10 @@ impl ParamId {
         Self::Mod6Enabled,
         Self::Mod7Enabled,
         Self::Mod8Enabled,
+        Self::PlayMode,
+        Self::UnisonVoices,
+        Self::UnisonDetune,
+        Self::VoiceSpread,
     ];
 
     /// The route of the matrix that the parameter is of, from 0, and which of
@@ -875,6 +883,42 @@ const LAST_SPECS: [ParamSpec; ParamId::ALL.len() - ParamId::LfoClockSync as usiz
         MODULATION,
         "Off: the route keeps its settings and changes nothing.",
     ),
+    choice(
+        ParamId::PlayMode,
+        "play_mode",
+        "Play Mode",
+        PLAY,
+        PlayMode::ALL.len(),
+        |index| PlayMode::ALL[index].name(),
+        "Mono: one note at a time, with legato and glide. Poly: a note for each key. The Daisy has one voice and is always Mono.",
+    ),
+    choice(
+        ParamId::UnisonVoices,
+        "unison_voices",
+        "Unison",
+        PLAY,
+        UNISON_VOICES.len(),
+        |index| UNISON_VOICES[index],
+        "Voices for each note, detuned against each other. In Poly it divides the number of notes: 16 voices play 8 notes of 2, or 4 of 4.",
+    ),
+    amount(
+        ParamId::UnisonDetune,
+        "unison_detune",
+        "Unison Detune",
+        PLAY,
+        "Detune of the outermost unison voices, from 0 to 50 cents; 0.2 is 10 cents.",
+    ),
+    amount(
+        ParamId::VoiceSpread,
+        "voice_spread",
+        "Voice Spread",
+        PLAY,
+        "Places the voices between left and right: 0 all in the middle, 1 as wide as it goes.",
+    ),
+];
+
+const UNISON_VOICES: [&str; 16] = [
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
 ];
 
 const SOURCE_DESCRIPTION: &str = "What moves the destination of this route; Off turns the route off. LFO, the modulation Envelope, the key's Velocity, the Mod Wheel (CC 1), Aftertouch, or the second LFO or envelope.";

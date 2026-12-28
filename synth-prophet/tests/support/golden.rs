@@ -30,7 +30,8 @@ const SHAPE_FEATURES: [(&str, bool); 40] = [
     ("voice-block-1", cfg!(feature = "voice-block-1")),
     ("voice-block-2", cfg!(feature = "voice-block-2")),
     ("voice-block-3", cfg!(feature = "voice-block-3")),
-    ("voice-block-4", cfg!(feature = "voice-block-4")),
+    // Also the default with `wide-4`, which has no feature of its own.
+    ("voice-block-4", synth_core::VOICES_PER_BLOCK == 4),
     ("voice-packs-1", cfg!(feature = "voice-packs-1")),
     ("voice-packs-2", cfg!(feature = "voice-packs-2")),
     ("voice-packs-3", cfg!(feature = "voice-packs-3")),

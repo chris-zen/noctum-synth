@@ -16,7 +16,7 @@ use synth_chimera::GlobalParam;
 use synth_chimera::{
     ArpMode, ClockDivision, CombPolarity, DelaySync, ExciterEngine, FilterMode, GLOBAL_PARAMS,
     LfoSyncDivision, LfoWaveform, ModDestination, ModSource, PARAMS, PATCH_SCHEMA_VERSION, ParamId,
-    Patch, PatchFile, ResonatorEngine, WavetableBank,
+    Patch, PatchFile, PlayMode, ResonatorEngine, WavetableBank,
 };
 use synth_core::{
     midi::clock::{MidiClockMode, MidiRealtimeEvent},
@@ -52,6 +52,7 @@ fn choices_in_files(id: ParamId) -> Vec<String> {
         ParamId::WavetableBank => file_names(WavetableBank::ALL),
         ParamId::FilterMode => file_names(FilterMode::ALL),
         ParamId::CombPolarity => file_names(CombPolarity::ALL),
+        ParamId::PlayMode => file_names(PlayMode::ALL),
         _ => match id.spec().key {
             key if key.starts_with("mod") && key.ends_with("_source") => file_names(ModSource::ALL),
             key if key.starts_with("mod") && key.ends_with("_destination") => {

@@ -1,8 +1,11 @@
 # What the parameters of Chimera do
 
-Signal flow: exciter, then resonator, then delay, then reverb, then output. The synth is
-mono: the last key sounds. play_glide, play_legato and play_damper set how the keys
-play.
+Signal flow: exciter, then resonator, then delay, then reverb, then output. play_mode
+is Mono, where the last key sounds, or Poly, a note for each key, up to 16 voices.
+play_glide, play_legato and play_damper set how the keys play. unison_voices stacks
+voices on each note, detuned by unison_detune (0.2 is 10 cents); in Poly a stack of 2
+leaves 8 notes, of 4 leaves 4. voice_spread places the voices between left and right.
+Poly plays 6 dB softer a voice than Mono, to leave room for chords.
 
 The arpeggiator, a synced LFO and a synced delay share one clock: the tempo is bpm, and
 clock_divide is the length of a step. With arp_enabled the held keys play one after
@@ -16,7 +19,7 @@ that tempo replaces bpm on the live synth; render_preview always uses bpm, and g
 duration_s to hear more of a long tail.
 
 A patch has patterns, and the selected one plays when the sequencer runs. set_sequence
-writes its notes: one a step (the synth is mono), a tie or a rest. set_gated_sequence has up
+writes its notes: one a step, a tie or a rest. set_gated_sequence has up
 to 4 tracks beside them. The destination is a key from track_destinations, or Off. A step is
 0 to 125, or "rest" to keep the value before it. It adds to the knob, 125 as much as the
 knob's whole range, so set the knob low to hear it move. There are no modes. The steps last

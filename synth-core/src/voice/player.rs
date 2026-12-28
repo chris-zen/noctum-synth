@@ -20,7 +20,7 @@ use crate::{
     pressed_keys::{KeyMode, PressedKeys},
     profiling::RenderContext,
     voice::{
-        NoteGlide, RegionFrame, RenderBlock, UnisonLanes, UnisonNote, UnisonVoicing,
+        KeyStack, NoteGlide, RegionFrame, RenderBlock, UnisonLanes, UnisonNote, UnisonVoicing,
         VoiceAllocator, VoiceLanes, VoicePool, VoiceRegion, WarmBlocks, render_blocks,
     },
 };
@@ -365,7 +365,17 @@ impl<const PACKS: usize, const LANES: usize> NotePlayer<PACKS, LANES> {
         if unison.enabled {
             self.voices
                 .set_unison_detune(pool.region_mut(self.region), unison.detune_cents);
+        } else if self.voices.key_stack().voices > 1 {
+            self.voices.refresh_key_detune(pool.region_mut(self.region));
         }
+    }
+
+    /// Unison in polyphony, without [`UnisonSettings::enabled`]: each note
+    /// takes this many voices. After a change of their number, use
+    /// [`Self::restart_notes`]; after one of the detune,
+    /// [`Self::refresh_detune`].
+    pub fn set_key_stack(&mut self, stack: KeyStack) {
+        self.voices.set_key_stack(stack);
     }
 
     /// How a key that is pressed now glides.

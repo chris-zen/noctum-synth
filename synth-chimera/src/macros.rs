@@ -874,6 +874,11 @@ fn exponential(position: f32, start: f32, end: f32) -> f32 {
     start * F32(end / start).powf(F32(position)).as_f32()
 }
 
+/// Detune of the outermost voices of a unison stack at `unison_detune`, in cents.
+pub fn unison_width_cents(unison_detune: f32) -> f32 {
+    50.0 * unison_detune
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

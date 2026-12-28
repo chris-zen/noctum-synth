@@ -5,7 +5,7 @@ mod common;
 
 use synth_chimera::{
     ExciterEngine, FACTORY_PATCHES, FactoryPatch, ModDestination, ModSlot, ModSource, ParamId,
-    Patch, ResonatorEngine,
+    Patch, PlayMode, ResonatorEngine,
 };
 
 use common::{TestEngine, engine, peak, render};
@@ -122,7 +122,13 @@ fn every_patch_has_a_name_of_its_own_and_values_in_range() {
 fn every_patch_sounds_about_as_loud_as_the_others() {
     let mut levels = Vec::new();
     for FactoryPatch { path, patch, .. } in &FACTORY_PATCHES {
-        let notes = NOTES.map(|note| loudness(patch, note));
+        // Poly plays each voice 6 dB down, to leave room for chords.
+        let headroom = if patch.play.mode == PlayMode::Poly {
+            6.0
+        } else {
+            0.0
+        };
+        let notes = NOTES.map(|note| loudness(patch, note) + headroom);
         // The mean over the notes: a resonator rings some louder than others.
         let level = notes.iter().sum::<f64>() / notes.len() as f64;
         println!("{path:<22} {level:6.1} LUFS  {notes:5.1?}");

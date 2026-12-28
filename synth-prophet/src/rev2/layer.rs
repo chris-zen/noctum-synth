@@ -1934,7 +1934,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "voice-block-4")]
+    #[cfg(any(feature = "voice-block-4", feature = "wide-4"))]
     fn pan_pattern_scales_with_configured_voice_count() {
         let four_voices = TestLayerEngine::<1>::new(44_100.0);
         assert_eq!(
@@ -1955,6 +1955,7 @@ mod tests {
 
     #[test]
     #[cfg(not(any(
+        feature = "wide-4",
         feature = "voice-block-4",
         feature = "voice-block-3",
         feature = "voice-block-2",

@@ -22,8 +22,8 @@ use crate::{
     param::ParamId,
     patch::{
         ArpPatch, ClockPatch, DelayPatch, DelaySync, ExciterEngine, ExciterPatch, LfoPatch,
-        MOD_SLOTS, ModDestination, ModEnvelopePatch, ModSlot, ModSource, Patch, PlayPatch,
-        ResonatorEngine, ResonatorPatch, ReverbPatch,
+        MOD_SLOTS, ModDestination, ModEnvelopePatch, ModSlot, ModSource, Patch, PlayMode,
+        PlayPatch, ResonatorEngine, ResonatorPatch, ReverbPatch,
     },
     program::Program,
 };
@@ -736,7 +736,7 @@ pub static FACTORY_PATCHES: [FactoryPatch; 33] = [
         patch: Patch {
             exciter: exciter(ExciterEngine::Fm, 0.4, 1.0, 0.2, 1.0),
             resonator: resonator(ResonatorEngine::String, 0.0, 0.55, 0.3, 0.67),
-            play: glide(0.0, 0.75),
+            play: poly(glide(0.0, 0.75)),
             lfo: lfo(0.693, LfoWaveform::Triangle, false),
             lfo2: lfo(0.137, LfoWaveform::Triangle, false),
             envelope2: envelope(0.0, 0.489, 0.0, 0.425),
@@ -805,6 +805,7 @@ pub static FACTORY_PATCHES: [FactoryPatch; 33] = [
             ]),
             clock: clock(88.0, ClockDivision::Sixteenth),
             reverb: reverb(0.3, 0.6, 0.5),
+            play: poly(PlayPatch::DEFAULT),
             ..Patch::DEFAULT
         },
         sequence: Sequence {
@@ -845,7 +846,7 @@ pub static FACTORY_PATCHES: [FactoryPatch; 33] = [
         patch: Patch {
             exciter: exciter(ExciterEngine::Wavetable, 0.75, 0.43, 0.1, 1.0),
             resonator: resonator(ResonatorEngine::Comb, 0.0, 0.6, 0.5, 1.0),
-            play: glide(0.0, 0.82),
+            play: poly(glide(0.0, 0.82)),
             lfo: lfo(0.295, LfoWaveform::SampleAndHold, false),
             lfo2: lfo(0.092, LfoWaveform::Triangle, false),
             envelope2: envelope(0.0, 0.445, 0.0, 0.425),
@@ -911,7 +912,7 @@ pub static FACTORY_PATCHES: [FactoryPatch; 33] = [
         patch: Patch {
             exciter: exciter(ExciterEngine::Additive, 0.7, 0.85, 0.15, 1.0),
             resonator: resonator(ResonatorEngine::String, 0.35, 0.6, 0.25, 0.74),
-            play: glide(0.0, 0.6),
+            play: poly(glide(0.0, 0.6)),
             lfo: lfo(0.217, LfoWaveform::Triangle, false),
             lfo2: lfo(0.313, LfoWaveform::SampleAndHold, false),
             envelope2: envelope(0.0, 0.675, 0.0, 0.619),
@@ -1210,7 +1211,7 @@ pub static FACTORY_PATCHES: [FactoryPatch; 33] = [
         patch: Patch {
             exciter: exciter(ExciterEngine::Mallet, 0.4, 0.9, 0.0, 1.0),
             resonator: resonator(ResonatorEngine::Modal, 0.33, 0.45, 0.5, 1.0),
-            play: glide(0.0, 0.5),
+            play: poly(glide(0.0, 0.5)),
             lfo: lfo(0.108, LfoWaveform::Triangle, false),
             lfo2: lfo(0.245, LfoWaveform::Triangle, false),
             envelope2: envelope(0.0, 0.544, 0.0, 0.5),
@@ -1260,7 +1261,7 @@ pub static FACTORY_PATCHES: [FactoryPatch; 33] = [
         patch: Patch {
             exciter: exciter(ExciterEngine::Mallet, 0.6, 1.0, 0.0, 1.0),
             resonator: resonator(ResonatorEngine::Modal, 0.9, 0.65, 0.12, 0.6),
-            play: glide(0.0, 0.15),
+            play: poly(glide(0.0, 0.15)),
             lfo: lfo(0.655, LfoWaveform::Triangle, false),
             lfo2: lfo(0.191, LfoWaveform::Triangle, false),
             envelope: envelope(0.0, 0.425, 0.0, 0.425),
@@ -1409,6 +1410,7 @@ pub static FACTORY_PATCHES: [FactoryPatch; 33] = [
             ]),
             clock: clock(80.0, ClockDivision::Sixteenth),
             reverb: reverb(0.3, 0.6, 0.55),
+            play: poly(PlayPatch::DEFAULT),
             ..Patch::DEFAULT
         },
         sequence: Sequence {
@@ -1631,7 +1633,7 @@ pub static FACTORY_PATCHES: [FactoryPatch; 33] = [
         patch: Patch {
             exciter: exciter(ExciterEngine::Wavetable, 0.5, 0.05, 0.9, 1.0),
             resonator: resonator(ResonatorEngine::Modal, 0.0, 0.55, 0.3, 0.75),
-            play: glide(0.2, 0.35),
+            play: poly(glide(0.2, 0.35)),
             lfo: lfo(0.161, LfoWaveform::Triangle, false),
             lfo2: lfo(0.053, LfoWaveform::Triangle, false),
             envelope: envelope(0.75, 0.75, 1.0, 0.77),
@@ -1690,7 +1692,7 @@ pub static FACTORY_PATCHES: [FactoryPatch; 33] = [
         patch: Patch {
             exciter: exciter(ExciterEngine::Saw, 0.8, 0.0, 1.0, 1.0),
             resonator: resonator(ResonatorEngine::Filter, 0.3, 0.6, 0.55, 0.34),
-            play: glide(0.3, 0.4),
+            play: poly(glide(0.3, 0.4)),
             lfo: lfo(0.092, LfoWaveform::Triangle, false),
             lfo2: lfo(0.224, LfoWaveform::Triangle, false),
             envelope: envelope(0.695, 0.75, 1.0, 0.794),
@@ -1763,7 +1765,7 @@ pub static FACTORY_PATCHES: [FactoryPatch; 33] = [
                 ..exciter(ExciterEngine::Additive, 0.6, 0.8, 1.0, 1.0)
             },
             resonator: resonator(ResonatorEngine::Comb, 0.03, 0.55, 0.3, 0.52),
-            play: glide(0.2, 0.4),
+            play: poly(glide(0.2, 0.4)),
             lfo: lfo(0.2, LfoWaveform::Triangle, false),
             lfo2: lfo(0.123, LfoWaveform::Triangle, false),
             envelope: envelope(0.726, 0.75, 1.0, 0.794),
@@ -2039,6 +2041,15 @@ const fn glide(glide: f32, damper: f32) -> PlayPatch {
         glide,
         legato: glide > 0.0,
         damper,
+        ..PlayPatch::DEFAULT
+    }
+}
+
+/// As `play`, with a voice for each key. A build of one voice plays it mono.
+const fn poly(play: PlayPatch) -> PlayPatch {
+    PlayPatch {
+        mode: PlayMode::Poly,
+        ..play
     }
 }
 

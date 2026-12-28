@@ -131,6 +131,10 @@ impl Patch {
             ParamId::PlayDamper => play.damper,
             ParamId::LfoEnabled => f32::from(u8::from(lfo.enabled)),
             ParamId::Lfo2Enabled => f32::from(u8::from(lfo2.enabled)),
+            ParamId::PlayMode => position(&PlayMode::ALL, play.mode),
+            ParamId::UnisonVoices => f32::from(play.unison_voices.saturating_sub(1)),
+            ParamId::UnisonDetune => play.unison_detune,
+            ParamId::VoiceSpread => play.voice_spread,
             ParamId::LfoRate => lfo.rate,
             ParamId::LfoWave => lfo.wave.index() as f32,
             ParamId::LfoRetrigger => f32::from(u8::from(lfo.key_sync)),
@@ -221,6 +225,10 @@ impl Patch {
             ParamId::PlayDamper => play.damper = value,
             ParamId::LfoEnabled => lfo.enabled = value >= 0.5,
             ParamId::Lfo2Enabled => lfo2.enabled = value >= 0.5,
+            ParamId::PlayMode => play.mode = PlayMode::ALL[value as usize],
+            ParamId::UnisonVoices => play.unison_voices = value as u8 + 1,
+            ParamId::UnisonDetune => play.unison_detune = value,
+            ParamId::VoiceSpread => play.voice_spread = value,
             ParamId::LfoRate => lfo.rate = value,
             ParamId::LfoWave => lfo.wave = LfoWaveform::from_index(value as usize),
             ParamId::LfoRetrigger => lfo.key_sync = value >= 0.5,
@@ -341,6 +349,14 @@ pub struct PlayPatch {
     pub glide: f32,
     pub legato: bool,
     pub damper: f32,
+    /// Ignored by a build of one voice, which is mono.
+    pub mode: PlayMode,
+    /// Voices for a note, from 1.
+    pub unison_voices: u8,
+    /// See [`unison_width_cents`](crate::unison_width_cents).
+    pub unison_detune: f32,
+    /// How far the voices are spread between left and right.
+    pub voice_spread: f32,
 }
 
 impl PlayPatch {
@@ -350,12 +366,43 @@ impl PlayPatch {
         glide: 0.0,
         legato: false,
         damper: 0.62,
+        mode: PlayMode::Mono,
+        unison_voices: 1,
+        unison_detune: 0.2,
+        voice_spread: 0.0,
     };
 }
 
 impl Default for PlayPatch {
     fn default() -> Self {
         Self::DEFAULT
+    }
+}
+
+/// How many notes sound at a time.
+#[cfg_attr(
+    feature = "serde",
+    derive(Serialize, Deserialize),
+    serde(rename_all = "snake_case")
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PlayMode {
+    /// One: a new key takes over from the last.
+    #[default]
+    Mono,
+    /// A voice, or a unison stack, for each key.
+    Poly,
+}
+
+impl PlayMode {
+    /// A new value goes at the end: a parameter value is a place in this list.
+    pub const ALL: [Self; 2] = [Self::Mono, Self::Poly];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Mono => "Mono",
+            Self::Poly => "Poly",
+        }
     }
 }
 

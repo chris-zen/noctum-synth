@@ -3,17 +3,22 @@
 //! [`VoicePool`]: synth_core::voice::VoicePool
 //! [`NotePlayer`]: synth_core::voice::NotePlayer
 
-use synth_core::voice::{
-    NoteStart, PoolBlock, UnisonLanes, VoiceLanes, VoicesArrayOf, block_layout::voice_index,
+use synth_core::{
+    VOICES_PER_BLOCK,
+    voice::{
+        NoteStart, PoolBlock, UnisonLanes, VoiceLanes, VoicesArrayOf, block_layout::voice_index,
+    },
 };
 use synth_placement::audio_rate;
 
-use crate::{patch::Patch, voice::Voice};
+use crate::{CONTROL_PERIOD, patch::Patch, voice::Voice};
 
 /// One scalar voice per lane.
 pub(crate) struct VoiceBlock {
     sample_rate: f32,
     voices: VoicesArrayOf<Voice>,
+    /// Where each voice goes when they are spread, from -1, right, to 1, left.
+    pan_positions: VoicesArrayOf<f32>,
 }
 
 impl VoiceBlock {
@@ -60,8 +65,8 @@ impl VoiceBlock {
         }
     }
 
-    /// Renders the first voices, as many as `memory` has room for, and adds them up
-    /// in `output`.
+    /// Renders the first voices, as many as `memory` has room for, and adds them
+    /// to `output`.
     #[audio_rate]
     pub(crate) fn render(
         &mut self,
@@ -69,10 +74,37 @@ impl VoiceBlock {
         memory: &mut [f32],
         memory_per_voice: usize,
     ) {
-        output.fill(0.0);
         let memories = memory.chunks_exact_mut(memory_per_voice);
         for (voice, memory) in self.voices.iter_mut().zip(memories) {
             voice.render(output, memory);
+        }
+    }
+
+    /// As [`Self::render`], and adds to `side` what of each voice goes to the
+    /// left and not to the right, for a `spread` from 0 to 1. At most
+    /// [`CONTROL_PERIOD`] samples.
+    pub(crate) fn render_spread(
+        &mut self,
+        mid: &mut [f32],
+        side: &mut [f32],
+        spread: f32,
+        memory: &mut [f32],
+        memory_per_voice: usize,
+    ) {
+        let memories = memory.chunks_exact_mut(memory_per_voice);
+        let voices = self.voices.iter_mut().zip(self.pan_positions);
+        for ((voice, position), memory) in voices.zip(memories) {
+            if voice.is_silent() {
+                voice.render(mid, memory);
+                continue;
+            }
+            let mut own = [0.0; CONTROL_PERIOD];
+            let own = &mut own[..mid.len()];
+            voice.render(own, memory);
+            for ((mid, side), own) in mid.iter_mut().zip(side.iter_mut()).zip(own) {
+                *mid += *own;
+                *side += spread * position * *own;
+            }
         }
     }
 }
@@ -84,6 +116,7 @@ impl PoolBlock for VoiceBlock {
             voices: core::array::from_fn(|lane| {
                 Voice::new(sample_rate, voice_index(block_index, lane))
             }),
+            pan_positions: [0.0; VOICES_PER_BLOCK],
         }
     }
 
@@ -97,8 +130,9 @@ impl PoolBlock for VoiceBlock {
         }
     }
 
-    /// The voices are not spread: the instrument is mono.
-    fn set_pan_positions(&mut self, _: VoicesArrayOf<f32>) {}
+    fn set_pan_positions(&mut self, positions: VoicesArrayOf<f32>) {
+        self.pan_positions = positions;
+    }
 }
 
 /// Every way to start a note is a strike: a resonator that rings is not faded out

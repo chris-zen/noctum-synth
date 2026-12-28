@@ -5,7 +5,7 @@ mod pattern;
 use core::{borrow::BorrowMut, fmt};
 
 use synth_core::{
-    ControlMessage, KeyMode,
+    ControlMessage, KeyMode, VOICE_COUNT, VOICE_PACKS, VOICES_PER_BLOCK,
     arp::{ArpEngine, ArpEvent, ArpParams},
     control::{ModulationRoute, TransportCommand},
     dsp::{SOFT_LIMIT_CEILING, parameter_smoother::ParameterSmoother},
@@ -14,21 +14,26 @@ use synth_core::{
     pressed_keys::PressedKeys,
     sequencer::{KeyEvent, MAX_ROWS, PatternBank, PatternPlayer},
     tempo::ClockDivision,
-    voice::{KeyGlide, NotePlayer, PlayerSettings, UnisonSettings, UnisonVoicing, VoicePool},
+    voice::{
+        KeyGlide, KeyStack, NotePlayer, PlayerSettings, PoolBlock, UnisonSettings, UnisonVoicing,
+        VoiceLanes, VoicePool, block_layout::voice_index, voice_pan_position,
+    },
 };
 use synth_placement::audio_rate;
 
 use crate::{
-    effects::{self, Effects},
+    effects::{self, Effects, limit},
     engine::pattern::{PatternRoutes, RECORDED_KEYS},
     global_param::GlobalParam,
     macros::{
         DELAY_SECONDS, delay_feedback, delay_time_seconds, delay_tone_hz, glide_seconds,
-        reverb_decay_seconds, reverb_tone_hz,
+        reverb_decay_seconds, reverb_tone_hz, unison_width_cents,
     },
     midi::ALL_SOUND_OFF,
     param::{MOD_SLOT_PARAMS, ParamId},
-    patch::{DelayPatch, ModDestination, ModSlot, ModSource, Patch, PlayPatch, ReverbPatch},
+    patch::{
+        DelayPatch, ModDestination, ModSlot, ModSource, Patch, PlayMode, PlayPatch, ReverbPatch,
+    },
     voice::{Voice, VoiceBlock},
 };
 
@@ -37,10 +42,11 @@ pub const CONTROL_PERIOD: usize = 32;
 /// The lowest sample rate [`SynthEngine::new`] takes, in hertz.
 pub const MIN_SAMPLE_RATE: f32 = 8_000.0;
 
-/// Voices that play a note: the instrument is mono.
-const VOICES: usize = 1;
-/// Blocks in the pool. The lanes beyond [`VOICES`] never play.
-const PACKS: usize = 1;
+/// Voices of the build: one on the Daisy, which is mono.
+pub const VOICES: usize = VOICE_COUNT;
+const PACKS: usize = VOICE_PACKS;
+/// Level of the voices in Poly, so that a chord has room: 6 dB down.
+const POLY_GAIN: f32 = 0.5;
 /// How far the pitch wheel bends, either way.
 const BEND_SEMITONES: f32 = 2.0;
 const VOLUME_SMOOTHING_SECONDS: f32 = 0.005;
@@ -50,8 +56,8 @@ const OUTPUT_GAIN: f32 = 0.96 / SOFT_LIMIT_CEILING;
 const EFFECTS_CEILING: f32 = 0.999 / OUTPUT_GAIN;
 
 /// Samples of delay memory that [`SynthEngine::new`] needs at `sample_rate`:
-/// 514 kB of `f32` at 48 kHz, of which the voice's 53 kB come first and the
-/// delay and the reverb after it.
+/// at 48 kHz, 53 kB of `f32` for each of the [`VOICES`] first and 461 kB for
+/// the delay and the reverb after them.
 pub const fn delay_memory_len(sample_rate: f32) -> usize {
     VOICES * Voice::memory_len(sample_rate) + effects::memory_len(sample_rate)
 }
@@ -77,7 +83,7 @@ impl fmt::Display for EngineInitError {
 
 impl core::error::Error for EngineInitError {}
 
-/// The mono synth, on delay memory that the host provides.
+/// The synth, on delay memory that the host provides.
 ///
 /// Nothing in it allocates. Control and rendering take `&mut self`, so they run
 /// on one thread: a host sends its messages through a queue of its own and
@@ -93,7 +99,11 @@ pub struct SynthEngine<Memory, Patterns = &'static mut PatternBank> {
     pool: VoicePool<VoiceBlock, PACKS>,
     player: NotePlayer<PACKS, MAX_ROWS>,
     patch: Patch,
+    /// The unison of Poly, as last given to the player.
+    stack: KeyStack,
     volume: ParameterSmoother,
+    /// Level of the sum of the voices, for Poly and unison.
+    voice_gain: ParameterSmoother,
     effects: Effects,
     /// The keys that are down while the arpeggiator has them. At other times
     /// the player keeps them.
@@ -155,7 +165,7 @@ where
             key_mode: KeyMode::LastRetrigger,
             unison: UnisonSettings {
                 enabled: true,
-                voicing: UnisonVoicing::Stack(VOICES),
+                voicing: UnisonVoicing::Stack(1),
                 detune_cents: 0.0,
             },
             ..PlayerSettings::default()
@@ -172,7 +182,9 @@ where
             pool,
             player,
             patch,
+            stack: KeyStack::default(),
             volume: ParameterSmoother::new(1.0, sample_rate, VOLUME_SMOOTHING_SECONDS),
+            voice_gain: ParameterSmoother::new(1.0, sample_rate, VOLUME_SMOOTHING_SECONDS),
             effects: Effects::new(sample_rate),
             arp_keys: PressedKeys::default(),
             pedal: false,
@@ -390,8 +402,8 @@ where
         }
     }
 
-    /// Presses the keys harder, from 0 to 1. The instrument is mono, so the
-    /// pressure of any key is that of the note.
+    /// Presses the keys harder, from 0 to 1. It is the channel's pressure, which
+    /// every voice takes.
     pub fn pressure(&mut self, amount: f32) {
         let amount = amount.clamp(0.0, 1.0);
         for block in self.pool.blocks_mut() {
@@ -493,13 +505,42 @@ where
                 .memory
                 .as_mut()
                 .split_at_mut(VOICES * self.memory_per_voice);
-            let [block] = self.pool.blocks_mut();
             let mut sides = [[0.0; CONTROL_PERIOD]; 2];
             let [left, right] = &mut sides;
             let (left, right) = (&mut left[..frames.len()], &mut right[..frames.len()]);
-            block.render(left, voice_memory, self.memory_per_voice);
+            // What the spread of the voices puts to the left and takes from
+            // the right.
+            let mut side = [0.0; CONTROL_PERIOD];
+            let spread = if VOICES > 1 {
+                self.patch.play.voice_spread
+            } else {
+                0.0
+            };
+            let memories = voice_memory.chunks_exact_mut(VOICES_PER_BLOCK * self.memory_per_voice);
+            for (block, memory) in self.pool.blocks_mut().iter_mut().zip(memories) {
+                if spread > 0.0 {
+                    let side = &mut side[..left.len()];
+                    block.render_spread(left, side, spread, memory, self.memory_per_voice);
+                } else {
+                    block.render(left, memory, self.memory_per_voice);
+                }
+            }
+            // One voice is within the ceiling by itself.
+            if VOICES > 1 {
+                for (mid, side) in left.iter_mut().zip(&mut side) {
+                    let gain = self.voice_gain.render_audio();
+                    *mid = limit(gain * *mid, EFFECTS_CEILING);
+                    *side *= gain;
+                }
+            }
             self.effects
                 .process(left, right, effect_memory, EFFECTS_CEILING);
+            if spread > 0.0 {
+                for ((left, right), side) in left.iter_mut().zip(right.iter_mut()).zip(&side) {
+                    *left = limit(*left + side, EFFECTS_CEILING);
+                    *right = limit(*right - side, EFFECTS_CEILING);
+                }
+            }
             for (frame, (left, right)) in frames.zip(left.iter().zip(right)) {
                 let gain = OUTPUT_GAIN * self.volume.render_audio();
                 write_stereo(frame, gain * left, gain * *right);
@@ -537,19 +578,90 @@ where
         self.send_tempo();
     }
 
-    /// Gives the voice and the player of notes the patch's settings.
+    /// Gives the voices and the player of notes the patch's settings.
     fn send_voice(&mut self) {
         let sound = self.sound();
-        let PlayPatch { glide, legato, .. } = sound.play;
+        let PlayPatch {
+            glide,
+            legato,
+            mode,
+            unison_voices,
+            unison_detune,
+            ..
+        } = sound.play;
+        let poly = VOICES > 1 && mode == PlayMode::Poly;
+        let unison_voices = usize::from(unison_voices).clamp(1, VOICES);
+        let detune_cents = unison_width_cents(unison_detune);
+        let stack = KeyStack {
+            voices: if poly { unison_voices } else { 1 },
+            detune_cents,
+        };
+        let was = self.player.settings.unison;
+        let was_stack = self.stack;
+        let regrouped = was.enabled == poly
+            || was.voicing.voice_count() != unison_voices
+            || was_stack.voices != stack.voices;
+        let detuned = was.detune_cents != detune_cents;
+        self.stack = stack;
+        self.player.set_key_stack(stack);
         let settings = &mut self.player.settings;
+        settings.unison = UnisonSettings {
+            enabled: !poly,
+            voicing: UnisonVoicing::Stack(unison_voices),
+            detune_cents,
+        };
         (settings.key_mode, settings.glide) = match (legato, glide > 0.0) {
             (false, false) => (KeyMode::LastRetrigger, KeyGlide::Off),
             (false, true) => (KeyMode::LastRetrigger, KeyGlide::Always),
             (true, false) => (KeyMode::Last, KeyGlide::Off),
             (true, true) => (KeyMode::Last, KeyGlide::Legato),
         };
+        // Legato is how one voice takes a new key. Each key of Poly strikes a
+        // voice of its own, which would slide from a note of the same chord.
+        if poly && legato {
+            settings.glide = KeyGlide::Off;
+        }
         for block in self.pool.blocks_mut() {
             block.set_patch(&sound);
+        }
+        if VOICES > 1 {
+            self.place_voices(poly, unison_voices);
+        }
+        // Equal power: a stack is about as loud as one voice.
+        let gain = if poly { POLY_GAIN } else { 1.0 };
+        let gain = gain / libm::sqrtf(unison_voices as f32);
+        // At once while nothing sounds, so that the next note has it in full.
+        let silent = self
+            .pool
+            .blocks()
+            .iter()
+            .all(|block| (0..VOICES_PER_BLOCK).all(|lane| block.is_silent(lane)));
+        if silent {
+            self.voice_gain.snap(gain);
+        } else {
+            self.voice_gain.set_target(gain);
+        }
+        if regrouped {
+            self.player.restart_notes(&mut self.pool, true);
+        } else if detuned {
+            self.player.refresh_detune(&mut self.pool);
+        }
+    }
+
+    /// Where the spread puts each voice: in Poly all of them take turns left and
+    /// right, in Mono those of the stack do, and a voice on its own stays in
+    /// the middle.
+    fn place_voices(&mut self, poly: bool, unison_voices: usize) {
+        let count = if poly { VOICES } else { unison_voices };
+        for (block_index, block) in self.pool.blocks_mut().iter_mut().enumerate() {
+            block.set_pan_positions(core::array::from_fn(|lane| {
+                let voice = voice_index(block_index, lane);
+                if count > 1 && voice < count {
+                    voice_pan_position(voice, count)
+                } else {
+                    0.0
+                }
+            }));
         }
     }
 
@@ -801,5 +913,121 @@ mod tests {
 
     fn applies<Patterns>(engine: &mut SynthEngine<Vec<f32>, Patterns>) -> u32 {
         engine.pool.blocks_mut()[0].applies()
+    }
+
+    fn engine_with(params: &[(ParamId, f32)]) -> SynthEngine<Vec<f32>, Box<PatternBank>> {
+        let memory: Vec<f32> = vec![0.0; delay_memory_len(SAMPLE_RATE)];
+        let mut engine = SynthEngine::with_patterns(SAMPLE_RATE, memory).unwrap();
+        for &(id, value) in params {
+            engine.set_param(id, value);
+        }
+        engine
+    }
+
+    fn press(engine: &mut SynthEngine<Vec<f32>, Box<PatternBank>>, keys: &[u8]) {
+        for &note in keys {
+            engine.note_on(note, 1.0);
+        }
+    }
+
+    /// The note of each voice that plays one.
+    fn notes(engine: &SynthEngine<Vec<f32>, Box<PatternBank>>) -> Vec<u8> {
+        let mut notes = Vec::new();
+        engine
+            .player
+            .for_each_active_note(&engine.pool, |note| notes.push(note));
+        notes.sort_unstable();
+        notes
+    }
+
+    fn render(engine: &mut SynthEngine<Vec<f32>, Box<PatternBank>>, frames: usize) -> Vec<f32> {
+        let mut buffer = vec![0.0; 2 * frames];
+        engine.process_interleaved(&mut buffer, 2);
+        buffer
+    }
+
+    const POLY: (ParamId, f32) = (ParamId::PlayMode, 1.0);
+
+    fn unison(voices: usize) -> (ParamId, f32) {
+        (ParamId::UnisonVoices, (voices - 1) as f32)
+    }
+
+    #[test]
+    fn mono_plays_one_key_and_poly_each_of_them() {
+        if VOICES < 4 {
+            return;
+        }
+        let mut mono = engine_with(&[]);
+        press(&mut mono, &[60, 64, 67]);
+        assert_eq!(notes(&mono), [67]);
+        let mut poly = engine_with(&[POLY]);
+        press(&mut poly, &[60, 64, 67]);
+        assert_eq!(notes(&poly), [60, 64, 67]);
+        poly.note_off(64);
+        assert_eq!(notes(&poly), [60, 67]);
+    }
+
+    #[test]
+    fn unison_stacks_the_key_of_mono_and_each_key_of_poly() {
+        if VOICES < 8 {
+            return;
+        }
+        let mut mono = engine_with(&[unison(3)]);
+        press(&mut mono, &[60, 64]);
+        assert_eq!(notes(&mono), [64, 64, 64]);
+        let mut poly = engine_with(&[POLY, unison(2)]);
+        press(&mut poly, &[60, 64]);
+        assert_eq!(notes(&poly), [60, 60, 64, 64]);
+        poly.note_off(60);
+        assert_eq!(notes(&poly), [64, 64]);
+    }
+
+    #[test]
+    fn a_change_of_mode_or_unison_keeps_the_held_keys() {
+        if VOICES < 8 {
+            return;
+        }
+        let mut engine = engine_with(&[]);
+        press(&mut engine, &[60, 64]);
+        render(&mut engine, 64);
+        engine.set_param(ParamId::PlayMode, 1.0);
+        assert_eq!(notes(&engine), [60, 64]);
+        engine.set_param(ParamId::UnisonVoices, 1.0);
+        assert_eq!(notes(&engine), [60, 60, 64, 64]);
+        engine.set_param(ParamId::PlayMode, 0.0);
+        assert_eq!(notes(&engine), [64, 64]);
+        engine.note_off(60);
+        engine.note_off(64);
+        assert_eq!(notes(&engine), [0u8; 0]);
+    }
+
+    #[test]
+    fn every_voice_with_the_same_note_stays_within_full_scale() {
+        let mut engine = engine_with(&[POLY]);
+        for note in 0..VOICES as u8 {
+            engine.note_on(48 + note, 1.0);
+        }
+        let mut together = engine_with(&[unison(16), (ParamId::UnisonDetune, 0.0)]);
+        together.note_on(48, 1.0);
+        for engine in [&mut engine, &mut together] {
+            let output = render(engine, 4_800);
+            assert!(output.iter().all(|sample| sample.abs() <= 1.0));
+            assert!(output.iter().any(|sample| sample.abs() > 0.05));
+        }
+    }
+
+    #[test]
+    fn spread_sets_the_two_sides_apart() {
+        if VOICES < 2 {
+            return;
+        }
+        let apart = |spread| {
+            let mut engine = engine_with(&[unison(2), (ParamId::VoiceSpread, spread)]);
+            engine.note_on(60, 1.0);
+            let output = render(&mut engine, 4_800);
+            output.chunks_exact(2).any(|frame| frame[0] != frame[1])
+        };
+        assert!(!apart(0.0));
+        assert!(apart(1.0));
     }
 }
