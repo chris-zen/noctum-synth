@@ -84,6 +84,18 @@ impl InstrumentUi for ChimeraUi {
     ];
 
     fn views(&self, _settings: bool) -> ViewList<OwnView> {
+        #[cfg(feature = "settings")]
+        if _settings {
+            return ViewList::new(
+                &["Patches", "Parameters", "Mod Matrix", "Settings"],
+                &[
+                    ViewId::Patches,
+                    ViewId::Parameters,
+                    ViewId::Own(OwnView::Modulation),
+                    ViewId::Settings,
+                ],
+            );
+        }
         ViewList::new(
             &["Patches", "Parameters", "Mod Matrix"],
             &[

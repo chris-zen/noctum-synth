@@ -9,22 +9,24 @@ use std::time::{Duration, Instant};
 use alsa::pcm::{Access, Format, HwParams, PCM, State};
 use alsa::{Direction, ValueOr};
 use noctum::{
-	audio_threads,
+	audio_threads, chimera,
+	instrument::{self, InstrumentKind},
 	output::{AudioOutput, audio_output, set_audio_output},
 	oversampling,
 	panel::{
 		self,
+		any::AnyPanel,
 		display::{Companion, Links},
 	},
 	programs::{PROGRAM_STACK_BYTES, Programs},
 	realtime,
 	settings::{
-		Mini,
-		midi as midi_settings,
-		pages::{CHANNEL, MIDI, PAGES},
+		Mini, midi as midi_settings,
+		pages::{CHANNEL, MIDI, pages},
 		store::Store,
 	},
 };
+use synth_chimera_panel::PatchMirror as ChimeraMirror;
 use synth_core::{VOICE_PACKS, VOICES_PER_BLOCK, midi::MidiChannel};
 use synth_parallel::{ParallelEngine, PoolConfig};
 use synth_prophet::rev2::{
@@ -32,7 +34,7 @@ use synth_prophet::rev2::{
 	SynthEngineWithMemory, master_volume_from_step,
 };
 use synth_prophet_rev2_panel::{
-	Host, Panel, PatchMirror, UiStatus,
+	Host, PatchMirror, UiStatus,
 	ui::{
 		mirror::Feed,
 		nav::{Input, Instrument},
@@ -42,6 +44,9 @@ use synth_prophet_rev2_panel::{
 };
 
 mod midi;
+mod rack;
+
+use rack::{Playing, Rack};
 
 const SAMPLE_RATE: u32 = 48_000;
 const CHANNELS: u32 = 2;
@@ -82,6 +87,8 @@ pub(crate) enum AudioCommand {
 		bank: u8,
 		program: u8,
 	},
+	/// For Chimera; all the others are the Rev2's.
+	Chimera(chimera::Command),
 }
 
 /// A program on its way to the audio thread, made elsewhere: copying patterns
@@ -120,6 +127,7 @@ pub(crate) static RUNNING: AtomicBool = AtomicBool::new(true);
 /// reads them. The MIDI thread reports its activity here too.
 pub(crate) static UI: UiStatus = UiStatus::new();
 static MIRROR: PatchMirror = PatchMirror::new();
+static CHIMERA_MIRROR: ChimeraMirror = ChimeraMirror::new();
 
 /// The status bar's title.
 const PANEL_TITLE: &str = "MINI";
@@ -145,6 +153,8 @@ fn main() {
 	if let Some(step) = mini.stored_volume() {
 		UI.observe(GlobalParam::MasterVolume(master_volume_from_step(step)));
 	}
+	// The screen starts on the instrument that will play.
+	instrument::set_active(instrument::selected());
 	install_signal_handlers(only_output.is_none());
 	// Threads start on the core of their parent: everything but the audio
 	// threads stays on the I/O core, and those move to their own.
@@ -182,7 +192,14 @@ fn main() {
 	let (control_tx, control_rx) = mpsc::sync_channel::<AudioCommand>(256);
 
 	let programs = Programs::from_env();
-	let panel_inputs = start_panel(control_tx.clone(), mini, programs.clone());
+	// Beside the Rev2's, in a directory of its own.
+	let chimera_programs = chimera::Programs::open(programs.dir().join("chimera"));
+	let panel_inputs = start_panel(
+		control_tx.clone(),
+		mini,
+		programs.clone(),
+		chimera_programs.clone(),
+	);
 	// Noctum Remote: a controller standing in for the encoders.
 	let remote = panel_inputs.map(|inputs| {
 		let own = inputs.clone();
@@ -195,13 +212,18 @@ fn main() {
 
 	let midi_tx = control_tx;
 	let midi_programs = programs.clone();
+	let midi_chimera_programs = chimera_programs.clone();
 	thread::Builder::new()
 		.name("noctum-midi".into())
 		.stack_size(PROGRAM_STACK_BYTES)
 		.spawn(move || {
-			if let Err(err) =
-				midi::run_midi_loop(midi_device.as_deref(), midi_tx, remote, &midi_programs)
-			{
+			if let Err(err) = midi::run_midi_loop(
+				midi_device.as_deref(),
+				midi_tx,
+				remote,
+				&midi_programs,
+				midi_chimera_programs,
+			) {
 				eprintln!("noctum: midi thread exited: {err}");
 				let _ = io::stderr().flush();
 			}
@@ -220,6 +242,7 @@ fn main() {
 				buffer_periods,
 				control_rx,
 				programs,
+				chimera_programs,
 			)
 		})
 		.expect("spawn audio thread")
@@ -246,6 +269,7 @@ fn start_panel(
 	controls: mpsc::SyncSender<AudioCommand>,
 	mini: Mini,
 	programs: Programs,
+	chimera: chimera::Programs,
 ) -> Option<mpsc::Sender<Input>> {
 	let settings = match panel::Settings::from_env() {
 		Ok(Some(settings)) => settings,
@@ -262,6 +286,8 @@ fn start_panel(
 	let links = Links {
 		status: &UI,
 		mirror: &MIRROR,
+		chimera_mirror: &CHIMERA_MIRROR,
+		active: instrument::active,
 	};
 	match panel::spawn(
 		&settings,
@@ -272,6 +298,8 @@ fn start_panel(
 			controls,
 			mini,
 			programs,
+			chimera,
+			shown: instrument::active(),
 		},
 	) {
 		Ok(inputs) => {
@@ -294,6 +322,9 @@ struct PanelHost {
 	controls: mpsc::SyncSender<AudioCommand>,
 	mini: Mini,
 	programs: Programs,
+	chimera: chimera::Programs,
+	/// Whose panel shows, and so whose the requests are.
+	shown: InstrumentKind,
 }
 
 impl PanelHost {
@@ -304,21 +335,43 @@ impl PanelHost {
 		}
 		accepted
 	}
+
+	fn send_chimera(&self, command: chimera::Command, what: &str) -> bool {
+		self.send(AudioCommand::Chimera(command), what)
+	}
 }
 
 impl Host for PanelHost {
 	fn control(&mut self, command: ControlMessage) -> bool {
-		let accepted = self
-			.controls
-			.try_send(AudioCommand::Control(command))
-			.is_ok();
-		if !accepted {
-			eprintln!("noctum: front panel control dropped: queue full");
+		match self.shown {
+			InstrumentKind::Rev2 => self.send(AudioCommand::Control(command), "control"),
+			InstrumentKind::Chimera => {
+				self.send_chimera(chimera::Command::Control(command), "control")
+			}
 		}
-		accepted
 	}
 
 	fn load_program(&mut self, bank: u8, program: u8) -> bool {
+		if self.shown == InstrumentKind::Chimera {
+			return match self.chimera.load(bank, program) {
+				Ok(contents) => self.send_chimera(
+					chimera::Command::Program {
+						bank,
+						program,
+						contents,
+					},
+					"program load",
+				),
+				Err(error) => {
+					eprintln!(
+						"noctum: cannot load Chimera bank {} program {}: {error}",
+						u16::from(bank) + 1,
+						u16::from(program) + 1
+					);
+					false
+				}
+			};
+		}
 		match self.programs.load(bank, program) {
 			Ok(contents) => self.send(
 				AudioCommand::Program {
@@ -340,14 +393,27 @@ impl Host for PanelHost {
 	}
 
 	fn save_program(&mut self, bank: u8, program: u8) -> bool {
-		self.send(AudioCommand::Save { bank, program }, "program save")
+		match self.shown {
+			InstrumentKind::Rev2 => self.send(AudioCommand::Save { bank, program }, "program save"),
+			// The factory's are read-only.
+			InstrumentKind::Chimera => {
+				bank == chimera::programs::USER_BANK
+					&& self.send_chimera(chimera::Command::Save { slot: program }, "program save")
+			}
+		}
 	}
 
 	fn init_patch(&mut self) -> bool {
-		self.send(
-			AudioCommand::Patch(Program::from(Patch::default()).into()),
-			"init patch",
-		)
+		match self.shown {
+			InstrumentKind::Rev2 => self.send(
+				AudioCommand::Patch(Program::from(Patch::default()).into()),
+				"init patch",
+			),
+			InstrumentKind::Chimera => {
+				self.chimera.play_init();
+				self.send_chimera(chimera::Command::Init, "init patch")
+			}
+		}
 	}
 
 	fn set_midi_channel(&mut self, channel: u8) -> bool {
@@ -364,27 +430,43 @@ impl Host for PanelHost {
 }
 
 impl Companion for PanelHost {
-	fn pages(&self) -> &'static [PageSpec] {
-		&PAGES
+	fn pages(&self, kind: InstrumentKind) -> &'static [PageSpec] {
+		pages(kind)
+	}
+
+	fn show(&mut self, kind: InstrumentKind) {
+		self.shown = kind;
+		self.mini.panel_changed();
 	}
 
 	fn program_actions(&self) -> bool {
 		true
 	}
 
-	fn refresh(&mut self, panel: &mut Panel) {
+	fn refresh(&mut self, panel: &mut AnyPanel) {
 		self.mini.refresh(panel);
 		self.mini.keep_volume(UI.master_volume(), Instant::now());
 		// What was stored since: a dump over MIDI marks the program that plays
 		// as changed, and the names in view are read again.
 		while let Some(change) = self.programs.next_change() {
-			if !change.from_panel {
-				UI.stored_over(change.bank, change.program);
+			if self.shown == InstrumentKind::Rev2 {
+				if !change.from_panel {
+					UI.stored_over(change.bank, change.program);
+				}
+				panel.forget_name(change.bank, change.program);
 			}
-			panel.forget_name(change.bank, change.program);
+		}
+		while let Some(slot) = self.chimera.next_change() {
+			if self.shown == InstrumentKind::Chimera {
+				panel.forget_name(chimera::programs::USER_BANK, slot);
+			}
 		}
 		while let Some((bank, program)) = panel.missing_name() {
-			panel.set_name(bank, program, &self.programs.name(bank, program));
+			let name = match self.shown {
+				InstrumentKind::Rev2 => self.programs.name(bank, program).as_str().to_owned(),
+				InstrumentKind::Chimera => self.chimera.name(bank, program).as_str().to_owned(),
+			};
+			panel.set_name(bank, program, &name);
 		}
 	}
 }
@@ -479,14 +561,12 @@ fn run_audio_loop(
 	buffer_periods: u32,
 	control_rx: mpsc::Receiver<AudioCommand>,
 	programs: Programs,
+	chimera_programs: chimera::Programs,
 ) -> Result<(), String> {
 	let rate = SAMPLE_RATE;
 	let effects_memory = vec![0.0f32; rate as usize * 4].into_boxed_slice();
-	let engine = Engine::new_with_effects_memory(
-		rate as f32,
-		effects_memory,
-	)
-	.map_err(|err| format!("engine init: {err:?}"))?;
+	let engine = Engine::new_with_effects_memory(rate as f32, effects_memory)
+		.map_err(|err| format!("engine init: {err:?}"))?;
 	let mut engine =
 		ParallelEngine::new(engine, pool).map_err(|err| format!("audio threads: {err}"))?;
 	audio_threads::report(engine.pool());
@@ -527,14 +607,53 @@ fn run_audio_loop(
 			None => UI.clear_program(),
 		}
 	}
+	// Chimera is built and restored whether or not it plays, so that taking it
+	// up reads and allocates nothing.
+	let mut chimera = chimera::Synth::new(rate as f32, chimera_programs.clone())?;
+	let (program, edited) = chimera.restore();
+	let chimeras = Playing { program, edited };
+	chimera.take_up(UI.master_volume());
+	// The status shows the program of the one that plays.
+	let active = instrument::selected();
+	let parked = match active {
+		InstrumentKind::Rev2 => chimeras,
+		InstrumentKind::Chimera => {
+			let rev2s = Playing::of(&UI);
+			match chimeras.program {
+				Some((bank, program)) => UI.set_program(bank, program),
+				None => UI.clear_program(),
+			}
+			if chimeras.edited {
+				UI.mark_edited();
+			}
+			rev2s
+		}
+	};
+	let mut rack = Rack::new(chimera, active, parked, rate);
+	let mut tail_buf = vec![0.0f32; samples_per_period];
 	// Whether the patch or its program changed since it was last kept, and when
 	// that was: edits are kept a moment after the last one, not one by one.
 	let mut unkept = false;
+	let mut chimera_unkept = false;
 	let mut kept_at = Instant::now();
 
 	while RUNNING.load(Ordering::Relaxed) {
 		let work_started = Instant::now();
 		while let Ok(msg) = control_rx.try_recv() {
+			// Only the instrument that plays is listened to.
+			let msg = match msg {
+				AudioCommand::Chimera(command) => {
+					if rack.active() == InstrumentKind::Chimera {
+						chimera_unkept |= rack.chimera.apply(command, &UI);
+					}
+					continue;
+				}
+				msg if rack.active() != InstrumentKind::Rev2 => {
+					discard_command(msg, &programs);
+					continue;
+				}
+				msg => msg,
+			};
 			let channel = match msg {
 				AudioCommand::OnChannel(channel, _) => Some(channel),
 				_ => None,
@@ -553,9 +672,8 @@ fn run_audio_loop(
 					if let ControlMessage::RunSequencer {
 						target: LayerTarget::Edit,
 						command,
-					} = control
-						&& (engine.patch().mode != LayerMode::Normal
-							|| engine.multi_mode().is_some())
+					} = control && (engine.patch().mode != LayerMode::Normal
+						|| engine.multi_mode().is_some())
 					{
 						for layer in [LayerId::A, LayerId::B] {
 							engine.handle_control(ControlMessage::RunSequencer {
@@ -598,7 +716,13 @@ fn run_audio_loop(
 						unkept = true;
 					}
 				}
+				AudioCommand::Chimera(_) => {}
 			}
+		}
+		// The output is silent by now if another instrument was chosen.
+		let selected = instrument::selected();
+		if selected != rack.active() && gain == 0.0 {
+			rack.switch(selected, &mut engine, &mut feed, &UI);
 		}
 		// Does nothing while it stays the same.
 		engine.set_multi_mode(midi_settings::multi_mode());
@@ -608,15 +732,33 @@ fn run_audio_loop(
 			eprintln!("noctum: filter oversampling {}", oversampling::name(wanted));
 			oversampled = Some(wanted);
 		}
-		if unkept && kept_at.elapsed() >= KEEP_AFTER {
-			let loaded = UI.program();
-			programs.remember(engine.patch().clone(), loaded.program, loaded.edited);
-			unkept = false;
+		if (unkept || chimera_unkept) && kept_at.elapsed() >= KEEP_AFTER {
+			if unkept {
+				let playing = rack.playing(InstrumentKind::Rev2, &UI);
+				programs.remember(engine.patch().clone(), playing.program, playing.edited);
+			}
+			if chimera_unkept {
+				let playing = rack.playing(InstrumentKind::Chimera, &UI);
+				chimera_programs.remember(rack.chimera.contents(), playing.program, playing.edited);
+			}
+			(unkept, chimera_unkept) = (false, false);
 			kept_at = Instant::now();
 		}
-		engine.process_interleaved(&mut float_buf, CHANNELS as usize);
+		match rack.active() {
+			InstrumentKind::Rev2 => {
+				engine.process_interleaved(&mut float_buf, CHANNELS as usize);
+				report_to_panel(&engine, &mut feed, &float_buf, &mut meter);
+			}
+			InstrumentKind::Chimera => {
+				rack.chimera.render(&mut float_buf, CHANNELS as usize);
+				rack.chimera.report(&CHIMERA_MIRROR, &UI);
+				meter_output(&float_buf, &mut meter);
+				rack.render_tail(&mut engine, &mut tail_buf, CHANNELS as usize);
+			}
+		}
 		discard_used(&mut engine, &programs);
-		report_to_panel(&engine, &mut feed, &float_buf, &mut meter);
+		// After the screen was told all about it.
+		instrument::set_active(rack.active());
 		UI.add_load(
 			work_started.elapsed().as_nanos().min(u32::MAX.into()) as u32,
 			budget_ns,
@@ -626,7 +768,8 @@ fn run_audio_loop(
 		let switching = sink.as_ref().is_some_and(|s| s.kind != desired);
 		UI.set_audio_streaming(sink.is_some() && !switching);
 		// Fade to silence before an output goes away, and in when one opens.
-		let target = if sink.is_some() && !switching {
+		let leaving = instrument::selected() != rack.active();
+		let target = if sink.is_some() && !switching && !leaving {
 			1.0
 		} else {
 			0.0
@@ -738,6 +881,25 @@ fn load_layer(engine: &mut Engine, programs: &Programs, layer: LayerId, contents
 	UI.mark_edited();
 }
 
+/// Frees, elsewhere, what a command holds for an instrument that is not playing.
+fn discard_command(command: AudioCommand, programs: &Programs) {
+	match command {
+		AudioCommand::Patch(contents)
+		| AudioCommand::Program { contents, .. }
+		| AudioCommand::LayerProgram { contents, .. } => {
+			let Loaded {
+				patch,
+				patterns,
+				copy,
+			} = contents;
+			programs.discard(patch);
+			programs.discard(patterns);
+			programs.discard(copy);
+		}
+		_ => {}
+	}
+}
+
 fn discard_used(engine: &mut Engine, programs: &Programs) {
 	while let Some(patterns) = engine.take_used_patterns() {
 		programs.discard(patterns);
@@ -749,10 +911,7 @@ fn discard_used(engine: &mut Engine, programs: &Programs) {
 fn report_to_panel(engine: &Engine, feed: &mut Feed, output: &[f32], meter: &mut [(f32, f32)]) {
 	UI.set_voices(engine.active_voice_count());
 	UI.set_voice_mask(engine.active_voice_mask());
-	for (frame, pair) in output.chunks_exact(CHANNELS as usize).zip(meter.iter_mut()) {
-		*pair = (frame[0], frame[1]);
-	}
-	UI.add_output(meter);
+	meter_output(output, meter);
 
 	let edit = engine.edit_layer();
 	let patterns = engine.patterns().map(|patterns| patterns.layer(edit));
@@ -770,6 +929,14 @@ fn report_to_panel(engine: &Engine, feed: &mut Feed, output: &[f32], meter: &mut
 		patch.split_point,
 		edit,
 	);
+}
+
+/// Shows the output's level in the status bar.
+fn meter_output(output: &[f32], meter: &mut [(f32, f32)]) {
+	for (frame, pair) in output.chunks_exact(CHANNELS as usize).zip(meter.iter_mut()) {
+		*pair = (frame[0], frame[1]);
+	}
+	UI.add_output(meter);
 }
 
 /// Sound cards other than the USB gadget, as `hw` / `plughw` device names.
@@ -960,7 +1127,10 @@ mod tests {
 				report_to_panel(&engine, &mut feed, &output, &mut meter);
 
 				let mut layer_seen = false;
-				assert!(MIRROR.read(|_| layer_seen = true), "no program was published");
+				assert!(
+					MIRROR.read(|_| layer_seen = true),
+					"no program was published"
+				);
 				assert!(layer_seen);
 				assert!(!UI.playback().running);
 			})
@@ -1034,6 +1204,93 @@ mod tests {
 					assert_eq!(kept.layer_b.name.as_str(), "New");
 				}
 				std::fs::remove_dir_all(dir).unwrap();
+			})
+			.unwrap()
+			.join()
+			.unwrap();
+	}
+
+	#[test]
+	fn a_change_of_instrument_holds_nothing_and_keeps_each_program() {
+		thread::Builder::new()
+			.stack_size(ENGINE_STACK_BYTES)
+			.spawn(|| {
+				let dir = env::temp_dir().join(format!("noctum-rack-{}", process::id()));
+				let mut engine = Engine::new_with_effects_memory(
+					SAMPLE_RATE as f32,
+					vec![0.0f32; SAMPLE_RATE as usize * 4].into_boxed_slice(),
+				)
+				.unwrap();
+				let mut synth =
+					chimera::Synth::new(SAMPLE_RATE as f32, chimera::Programs::open(dir.clone()))
+						.unwrap();
+				synth.restore();
+				let status = UiStatus::new();
+				status.set_program(2, 5);
+				status.mark_edited();
+				let chimeras = Playing {
+					program: Some((0, 0)),
+					edited: false,
+				};
+				let mut rack = Rack::new(synth, InstrumentKind::Rev2, chimeras, SAMPLE_RATE);
+				let mut feed = Feed::default();
+				let mut patch = Patch::default();
+				patch.layer_a.name.clear();
+				patch.layer_a.name.push_str("Mine").unwrap();
+				engine.apply_patch_with_patterns(patch, Default::default());
+				let mut output = vec![0.0f32; 512 * CHANNELS as usize];
+				for message in [
+					ControlMessage::SustainPedal { pressed: true },
+					ControlMessage::NoteOn {
+						note: 48,
+						velocity: 1.0,
+					},
+				] {
+					engine.handle_control(message);
+				}
+				engine.process_interleaved(&mut output, CHANNELS as usize);
+				assert!(engine.active_voice_count() > 0);
+				let written = |engine: &Engine| {
+					let program = Program::from(engine.patch().clone());
+					serde_json::to_string(&synth_prophet::rev2::PatchFile::from(&program)).unwrap()
+				};
+				let patch = written(&engine);
+
+				rack.switch(InstrumentKind::Chimera, &mut engine, &mut feed, &status);
+				assert_eq!(rack.active(), InstrumentKind::Chimera);
+				assert_eq!(Playing::of(&status), chimeras);
+				// What is left of the Rev2 dies away unheard and then rests.
+				let mut periods = 0;
+				while rack.has_tail() {
+					rack.render_tail(&mut engine, &mut output, CHANNELS as usize);
+					periods += 1;
+					assert!(periods < 4000, "it never fell silent");
+				}
+				assert_eq!(engine.active_voice_count(), 0);
+				rack.chimera.apply(
+					chimera::Command::Control(ControlMessage::NoteOn {
+						note: 40,
+						velocity: 1.0,
+					}),
+					&status,
+				);
+				rack.chimera.render(&mut output, CHANNELS as usize);
+
+				rack.switch(InstrumentKind::Rev2, &mut engine, &mut feed, &status);
+				assert_eq!(rack.chimera.engine().held_note(), None);
+				assert!(!rack.chimera.engine().is_sounding());
+				assert_eq!(
+					Playing::of(&status),
+					Playing {
+						program: Some((2, 5)),
+						edited: true
+					}
+				);
+				assert_eq!(rack.playing(InstrumentKind::Chimera, &status), chimeras);
+				assert_eq!(written(&engine), patch);
+				engine.process_interleaved(&mut output, CHANNELS as usize);
+				assert_eq!(engine.active_voice_count(), 0);
+				let _ = std::fs::remove_dir_all(dir);
 			})
 			.unwrap()
 			.join()

@@ -361,7 +361,7 @@ them.
 | Page up, Page down | Select the pattern before, after |
 | Space | Play, stop. Also in the other tabs for a layer whose pattern has rows |
 | Cmd + C, V | Copy the step, paste it into a row of the same kind |
-| Cmd + Z | Undo. An undo that changes only patterns does not interrupt them |
+| Cmd + Z | Undo. Undo and redo do not interrupt them, unless they change the layer mode, the split point of a split, or very many steps at once |
 
 The Analysis window has its own Space.
 

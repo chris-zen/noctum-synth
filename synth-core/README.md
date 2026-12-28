@@ -62,6 +62,10 @@ the `reverb-*` algorithms of `SelectableReverb`, `fast-math`, `downsampling`, `o
 source engines an instrument compiles is that instrument's own choice; see
 [`synth-prophet`](../synth-prophet/README.md#cargo-features).
 
+Without `filter-all`, one `filter-*` model is the voice filter. `filter-ota-lite`
+can be on beside another one, because `FilterResonator` is built of that model:
+the other one then stays the voice filter.
+
 ## Oscillator implementations
 
 Reusable oscillator DSP lives in [`dsp::oscillator`](src/dsp/oscillator),

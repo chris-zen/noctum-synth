@@ -12,13 +12,17 @@ use std::{
 use synth_core::dsp::FilterOversampling;
 use synth_prophet::rev2::MASTER_VOLUME_STEPS;
 
-use crate::{output::AudioOutput, oversampling};
+use crate::{instrument::InstrumentKind, output::AudioOutput, oversampling};
 
 const DEFAULT_PATH: &str = "/data/config/noctum-settings";
 
 /// What the player chose. `None` has not been chosen.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stored {
+	/// `None` is the Rev2.
+	pub instrument: Option<InstrumentKind>,
+	/// The bank Chimera's patches view lists, 1 or 2; `None` lists both.
+	pub chimera_bank: Option<u8>,
 	pub audio_output: Option<AudioOutput>,
 	/// The MIDI port as [`midi::Port::label`](super::midi::Port::label); `None`
 	/// takes the first there is.
@@ -53,6 +57,10 @@ impl Stored {
 			};
 			let value = value.trim();
 			match key.trim() {
+				"instrument" => stored.instrument = InstrumentKind::parse(value),
+				"chimera_bank" => {
+					stored.chimera_bank = value.parse().ok().filter(|bank| (1..=2).contains(bank));
+				}
 				"audio_output" => stored.audio_output = AudioOutput::parse(value),
 				"midi_port" if !value.is_empty() => stored.midi_port = Some(value.into()),
 				"midi_channel" => {
@@ -101,6 +109,12 @@ impl Stored {
 
 	pub fn render(&self) -> String {
 		let mut text = String::new();
+		if let Some(kind) = self.instrument {
+			text += &format!("instrument={}\n", kind.name());
+		}
+		if let Some(bank) = self.chimera_bank {
+			text += &format!("chimera_bank={bank}\n");
+		}
 		if let Some(output) = self.audio_output {
 			text += &format!("audio_output={}\n", output.name());
 		}
@@ -185,6 +199,8 @@ mod tests {
 	#[test]
 	fn choices_survive_a_round_trip() {
 		let stored = Stored {
+			instrument: Some(InstrumentKind::Chimera),
+			chimera_bank: Some(2),
 			audio_output: Some(AudioOutput::Usb),
 			midi_port: Some("Keystation49".into()),
 			midi_channel: Some(9),
@@ -220,6 +236,24 @@ mod tests {
 				..Stored::default()
 			}
 		);
+	}
+
+	#[test]
+	fn the_instrument_is_the_rev2_unless_a_readable_choice_says_otherwise() {
+		assert_eq!(Stored::parse("").instrument, None);
+		assert_eq!(Stored::parse("instrument=organ").instrument, None);
+		assert_eq!(Stored::parse("\u{fffd}\u{0}garbage").instrument, None);
+		assert_eq!(
+			Stored::parse("instrument=chimera").instrument,
+			Some(InstrumentKind::Chimera)
+		);
+		// A file written before there was a choice is read as it was.
+		let old = Stored::parse("midi_channel=3\nbank=8\n");
+		assert_eq!(
+			(old.instrument, old.midi_channel, old.bank),
+			(None, Some(3), Some(8))
+		);
+		assert_eq!(old.render(), "midi_channel=3\nbank=8\n");
 	}
 
 	#[test]

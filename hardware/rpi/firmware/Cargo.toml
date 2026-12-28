@@ -85,6 +85,8 @@ libc = { workspace = true }
 qrcodegen = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+synth-chimera = { workspace = true, features = ["large-patterns", "serde"] }
+synth-chimera-panel = { workspace = true, features = ["settings"] }
 synth-core = { workspace = true }
 synth-parallel = { workspace = true }
 # The parallel render needs the engine in phases, on every board.
