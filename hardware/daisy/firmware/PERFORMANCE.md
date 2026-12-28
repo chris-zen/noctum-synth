@@ -280,7 +280,11 @@ and no buffer for the fading note's drive. The effects' block functions in ITCM 
 much.
 
 **With the factory sequences** (2026-12-28) the self-test also plays each of them and
-changes programs while they run. Not yet run on the board. The dearest case of
+changes programs while they run. On the board, all 33 are in time: 213,798 cycles a
+block at worst. The bursts are not. To "Mallet/Temple Bell" and the two programs after
+it they take up to 268,515 cycles (8,391 a sample), over the 256,000, with no block
+late. The commit before the sequences (75c2b643) already failed the same check, at
+262,800; the sequences add some 4,000 to 9,000 cycles to a burst. The dearest case of
 `bench-chimera`, with a full pattern, takes 236,224 cycles, so `WORST_RENDER_CYCLES`
 is 245,000 and a block takes events for 11,000.
 
