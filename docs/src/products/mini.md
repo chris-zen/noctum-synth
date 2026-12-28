@@ -1,15 +1,21 @@
 # Mini (In Development)
 
-**Instrument:** [Prophet Rev2](../instruments/prophet-rev2/overview.md) · **Platform:** Orange Pi Zero 2W · **Voices:** 16
+**Instruments:** [Prophet Rev2](../instruments/prophet-rev2/overview.md) (16 voices) or [Chimera](../apps/chimera.md) (mono) · **Platform:** Orange Pi Zero 2W
 
 A small Linux-board model between Micro and Pro, being evaluated on the Orange
 Pi Zero 2W (1 GB). It runs as a Buildroot appliance image with the `noctum`
 userspace firmware; see the
 [Orange Pi build and recovery guide](../platforms/orange-pi.md).
 
+## Instruments
+
+The player chooses the instrument on the panel, under Settings > Synth. The
+change takes effect at once, and each instrument keeps its own sound and
+programs ([details](../../../hardware/orange-pi/README.md#instruments)).
+
 ## Audio
 
-Sixteen voices. The internal engine and the output both run at **48 kHz**, so no
+Sixteen voices for the Rev2. The internal engine and the output both run at **48 kHz**, so no
 half-band interpolator sits between them.
 
 Physical I/O remains TBD until on-device performance evaluation completes.

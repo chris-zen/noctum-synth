@@ -286,8 +286,9 @@ layer, `A` or `B`, next to the title.
 
 ## Front panel
 
-`noctum` runs the Prophet Rev2 front panel on the screen and encoders. The UI
-is the one the Micro uses, from [`synth-prophet-rev2-panel`](../../synth-prophet-rev2-panel):
+The Mini is one of two instruments, the Prophet Rev2 or
+[Chimera](#instruments), and `noctum` runs the front panel of the one chosen.
+The Rev2's UI is the one the Micro uses, from [`synth-prophet-rev2-panel`](../../synth-prophet-rev2-panel):
 four views (Patches, Layers, Parameters, Sequencer, with the mod matrix), four
 value encoders under the screen's columns and a control encoder. `noctum` is
 the board: it samples the encoders, sends the pixels and reports what the audio
@@ -403,6 +404,7 @@ items above the value encoders, drawn like the parameters.
 
 | Tab | Item | Does |
 | --- | --- | --- |
+| Synth | Instrument | `Rev2` (the default) or `Chimera`, applied with the lit Apply button ([Instruments](#instruments)) |
 | Audio | Output | Onboard DAC or the USB gadget. Not on an image with one output: the change is refused |
 | Audio | Oversampling | Filter oversampling, `Off` (default), `x2` or `x4`, applied with the lit Apply button. Higher settings cost more time per period |
 | MIDI | Input | `Auto` (the first port) or one of the raw MIDI ports, named by the sound card's id. A port that goes away, or another one chosen, is followed without a restart |
@@ -430,10 +432,46 @@ layer B from the next one. With no channel chosen (Omni), they are 1 and 2.
 
 What you choose is kept in `/data/config/noctum-settings` (`NOCTUM_SETTINGS`
 names another file), one `key=value` line each: `audio_output=onboard|usb`,
-`midi_port=<card id>`, `midi_channel=0..15`, `multi_mode=on|off`. The file wins over
+`instrument=rev2|chimera`, `midi_port=<card id>`, `midi_channel=0..15`,
+`multi_mode=on|off`. The file wins over
 `NOCTUM_AUDIO_OUTPUT` and `/etc/noctum-env`; `NOCTUM_MIDI_DEVICE` (a fixed
 device path) wins over the stored port. Delete the file to go back to the
 image's defaults. The MIDI choices apply even when the panel does not start.
+
+### Instruments
+
+Settings > **Synth** > Instrument chooses the Rev2 or Chimera. It applies at
+once, with no restart, is kept across restarts, and the screen starts that
+instrument's panel afresh: the status bar says `MINI` for the Rev2 and `CHIMERA`
+for Chimera. Without a kept choice, or with one that cannot be read, the Rev2
+plays.
+
+- Only the chosen instrument plays and takes MIDI. The one left lets go of every
+  note, pedal and wheel, its sequencer and arpeggiator stop, and the output fades
+  out before the other comes in.
+- Each keeps its own sound, edits and program, also across restarts.
+- Audio output, MIDI input and channel, Master Volume, Noctum Remote, Autoload
+  and the network are the board's: both use them. Filter oversampling and Multi
+  Mode are the Rev2's and are not on Chimera's pages.
+- Noctum Remote stands in for the encoders, so it drives Chimera's panel too.
+  CC 50 (transport) does nothing there.
+
+Chimera is mono and renders on the audio thread alone. Its views are Patches,
+Parameters, the mod matrix and Settings.
+
+**Chimera's programs** are the factory's (bank 1 in the list and over MIDI Bank
+Select 0, read-only) and 128 user slots (Bank Select 1), in `chimera/` under the
+programs directory. A user slot is `<slot>.json`, a patch file of the desktop
+app with its `name` beside it; `edit.json` and `last` keep what plays. A save is
+named after the program the sound came from. An empty slot loads nothing. A
+first start plays the first factory patch. Patterns in a patch file are kept
+when it is saved again, but the Mini does not play them and has no view of them.
+
+**Chimera's MIDI** is that of the desktop app: notes, pitch wheel, mod wheel,
+aftertouch, sustain, CC 68 (legato), CC 70 to 79 for the knobs, CC 7 (Master
+Volume), CC 120, 121 and 123, Bank Select and Program Change. MIDI clock and
+transport are followed with Parameters > MISC > Clock set to MIDI. The Rev2's
+SysEx dumps are ignored while Chimera plays.
 
 ### Programs
 
