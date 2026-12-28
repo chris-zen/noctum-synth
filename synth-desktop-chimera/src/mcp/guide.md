@@ -24,15 +24,15 @@ clock_divide as it was when the tool wrote them; changing that later moves only 
 arpeggiator. Both kinds start and stop together. get_sequence shows the selected pattern,
 and says so if the user drew notes that these tools cannot show.
 
-Modulation is 8 routes, mod1 to mod8, each a source (Off, LFO, Envelope, Velocity, Mod
-Wheel, Aftertouch), a destination (Colour, Shape, Contour, Structure, Brightness,
+Modulation is 8 routes, mod1 to mod8, each a source (Off, LFO, Envelope, LFO 2,
+Envelope 2, Velocity, Mod Wheel, Aftertouch), a destination (Colour, Shape, Contour, Structure, Brightness,
 Damping, Pitch, Level) and an amount from -1 to 1, which adds to the knob. For the pitch
 the amount is 24 semitones times its cube: 0.2 is a vibrato, 0.35 a semitone, 0.79 an
 octave. For the level it is a depth below resonator_level: above 0 the source opens the
 level from 1 minus the amount up to full (an envelope swell), below 0 it turns it down.
 lfo_rate, lfo_wave, lfo_retrigger, lfo_clock_sync and lfo_sync_division set the LFO,
-env_attack, env_decay, env_sustain and env_release the envelope; they do nothing without
-a route from them. Velocity already makes a key louder and brighter without a route. To
+env_attack, env_decay, env_sustain and env_release the envelope; the lfo2_ and env2_ ones
+set the second of each. All do nothing without a route from them. Velocity already makes a key louder and brighter without a route. To
 hear a route from the wheel or the aftertouch, give render_preview mod_wheel or
 aftertouch.
 

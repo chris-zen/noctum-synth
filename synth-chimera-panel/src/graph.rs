@@ -35,6 +35,8 @@ pub enum Picture {
     Resonator,
     Envelope,
     Lfo,
+    Envelope2,
+    Lfo2,
 }
 
 /// The picture under the columns. Levels and times run from 0 to 1.
@@ -84,25 +86,65 @@ impl Graph {
                     count,
                 }
             }
-            Picture::Envelope => Self::Envelope {
-                attack: values.get(ParamId::EnvelopeAttack),
-                decay: values.get(ParamId::EnvelopeDecay),
-                sustain: values.get(ParamId::EnvelopeSustain),
-                release: values.get(ParamId::EnvelopeRelease),
-            },
-            Picture::Lfo => {
-                // The faster the LFO, the more cycles: by its rate, or by its
-                // place in the list of lengths while it follows the clock.
-                let speed = if values.is_on(ParamId::LfoClockSync) {
-                    values.position(ParamId::LfoSyncDivision)
-                } else {
-                    values.get(ParamId::LfoRate)
-                };
-                Self::Lfo {
-                    wave: LfoWaveform::from_index(values.choice(ParamId::LfoWave)),
-                    cycles: 1 + round(speed * 5.0),
-                }
-            }
+            Picture::Envelope => Self::envelope(
+                values,
+                [
+                    ParamId::EnvelopeAttack,
+                    ParamId::EnvelopeDecay,
+                    ParamId::EnvelopeSustain,
+                    ParamId::EnvelopeRelease,
+                ],
+            ),
+            Picture::Envelope2 => Self::envelope(
+                values,
+                [
+                    ParamId::Envelope2Attack,
+                    ParamId::Envelope2Decay,
+                    ParamId::Envelope2Sustain,
+                    ParamId::Envelope2Release,
+                ],
+            ),
+            Picture::Lfo => Self::lfo(
+                values,
+                [
+                    ParamId::LfoWave,
+                    ParamId::LfoRate,
+                    ParamId::LfoClockSync,
+                    ParamId::LfoSyncDivision,
+                ],
+            ),
+            Picture::Lfo2 => Self::lfo(
+                values,
+                [
+                    ParamId::Lfo2Wave,
+                    ParamId::Lfo2Rate,
+                    ParamId::Lfo2ClockSync,
+                    ParamId::Lfo2SyncDivision,
+                ],
+            ),
+        }
+    }
+
+    fn envelope(values: &Values, [attack, decay, sustain, release]: [ParamId; 4]) -> Self {
+        Self::Envelope {
+            attack: values.get(attack),
+            decay: values.get(decay),
+            sustain: values.get(sustain),
+            release: values.get(release),
+        }
+    }
+
+    fn lfo(values: &Values, [wave, rate, clock_sync, division]: [ParamId; 4]) -> Self {
+        // The faster the LFO, the more cycles: by its rate, or by its place in the
+        // list of lengths while it follows the clock.
+        let speed = if values.is_on(clock_sync) {
+            values.position(division)
+        } else {
+            values.get(rate)
+        };
+        Self::Lfo {
+            wave: LfoWaveform::from_index(values.choice(wave)),
+            cycles: 1 + round(speed * 5.0),
         }
     }
 }

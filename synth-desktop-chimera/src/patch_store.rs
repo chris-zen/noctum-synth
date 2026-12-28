@@ -37,7 +37,7 @@ fn install_factory(library: &mut LibraryStore) -> Result<(), LibraryError> {
     for factory in &FACTORY_PATCHES {
         let path = LibraryPath::parse(&format!("{FACTORY_FOLDER}/{}", factory.path))?;
         if !library.exists(ItemKind::Patch, &path) {
-            library.write_factory(&path, &to_json(&PatchFile::from(&factory.patch))?)?;
+            library.write_factory(&path, &to_json(&PatchFile::from(&factory.program()))?)?;
         }
     }
     Ok(())
@@ -113,7 +113,7 @@ mod tests {
             let found = path(&format!("Factory/{}", factory.path));
             assert_eq!(
                 store.load_patch(found.as_str()),
-                Ok(factory.patch.into()),
+                Ok(factory.program()),
                 "{found}"
             );
             assert!(matches!(
@@ -133,7 +133,9 @@ mod tests {
         // A factory file changed by hand, and one removed.
         let changed = dir.path().join("patches/Factory/Bass/Round Bass.chimera");
         fs::write(&changed, "changed").unwrap();
-        let removed = dir.path().join("patches/Factory/Mallet/Marimba.chimera");
+        let removed = dir
+            .path()
+            .join("patches/Factory/Mallet/Marimba Phase.chimera");
         fs::remove_file(&removed).unwrap();
 
         let store = open_new(&dir);

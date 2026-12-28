@@ -78,6 +78,19 @@
     "sustain": 0.296875,
     "release": 0.3125
   },
+  "lfo2": {
+    "rate": 0.34375,
+    "wave": "Square",
+    "key_sync": false,
+    "clock_sync": true,
+    "sync_division": "Steps2"
+  },
+  "envelope2": {
+    "attack": 0.265625,
+    "decay": 0.28125,
+    "sustain": 0.296875,
+    "release": 0.3125
+  },
   "modulation": [
     {
       "source": "envelope",

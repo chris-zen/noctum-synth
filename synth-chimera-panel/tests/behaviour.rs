@@ -7,11 +7,11 @@ use synth_core::{ControlMessage, control::LayerTarget, midi::clock::MidiClockMod
 const PLAY: i8 = 2;
 const ENV: i8 = 3;
 const LFO: i8 = 4;
-const ARP: i8 = 5;
-const CLOCK: i8 = 6;
-const DELAY: i8 = 7;
-const REVERB: i8 = 8;
-const MISC: i8 = 9;
+const ARP: i8 = 7;
+const CLOCK: i8 = 8;
+const DELAY: i8 = 9;
+const REVERB: i8 = 10;
+const MISC: i8 = 11;
 
 #[test]
 fn the_model_key_lists_the_exciters_and_a_turn_takes_one() {

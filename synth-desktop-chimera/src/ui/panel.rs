@@ -101,55 +101,99 @@ fn sources(ui: &mut egui::Ui, controls: &mut Controls<'_>) {
     });
 }
 
+/// The parameters of one LFO and one envelope.
+struct ModulatorPair {
+    wave: ParamId,
+    rate: ParamId,
+    division: ParamId,
+    clock_sync: ParamId,
+    retrigger: ParamId,
+    envelope: [ParamId; 4],
+}
+
+const MODULATORS: [ModulatorPair; 2] = [
+    ModulatorPair {
+        wave: ParamId::LfoWave,
+        rate: ParamId::LfoRate,
+        division: ParamId::LfoSyncDivision,
+        clock_sync: ParamId::LfoClockSync,
+        retrigger: ParamId::LfoRetrigger,
+        envelope: [
+            ParamId::EnvelopeAttack,
+            ParamId::EnvelopeDecay,
+            ParamId::EnvelopeSustain,
+            ParamId::EnvelopeRelease,
+        ],
+    },
+    ModulatorPair {
+        wave: ParamId::Lfo2Wave,
+        rate: ParamId::Lfo2Rate,
+        division: ParamId::Lfo2SyncDivision,
+        clock_sync: ParamId::Lfo2ClockSync,
+        retrigger: ParamId::Lfo2Retrigger,
+        envelope: [
+            ParamId::Envelope2Attack,
+            ParamId::Envelope2Decay,
+            ParamId::Envelope2Sustain,
+            ParamId::Envelope2Release,
+        ],
+    },
+];
+
 fn modulators(ui: &mut egui::Ui, controls: &mut Controls<'_>, followed_bpm: Option<f32>) {
-    let titles = ["LFO", "Envelope"];
-    module_pair(ui, "chimera_modulators", titles, |index, part, ui| {
-        if matches!(part, ModulePanelPart::HeaderRight) {
-            return;
-        }
-        if index == 0 {
-            let bpm = followed_bpm.unwrap_or(controls.patch.clock.bpm);
-            lfo(ui, controls, bpm);
-        } else {
-            ui.spacing_mut().item_spacing.x = CONTROL_GAP;
-            ui.horizontal_top(|ui| {
-                for id in [
-                    ParamId::EnvelopeAttack,
-                    ParamId::EnvelopeDecay,
-                    ParamId::EnvelopeSustain,
-                    ParamId::EnvelopeRelease,
-                ] {
-                    control_cell(ui, |ui| controls.knob(ui, id));
-                }
-            });
-        }
-    });
+    let rows = [
+        ("chimera_modulators", ["LFO", "Envelope"]),
+        ("chimera_modulators_2", ["LFO 2", "Envelope 2"]),
+    ];
+    for ((id, titles), pair) in rows.into_iter().zip(&MODULATORS) {
+        module_pair(ui, id, titles, |index, part, ui| {
+            if matches!(part, ModulePanelPart::HeaderRight) {
+                return;
+            }
+            if index == 0 {
+                let bpm = followed_bpm.unwrap_or(controls.patch.clock.bpm);
+                lfo(ui, controls, pair, bpm);
+            } else {
+                ui.spacing_mut().item_spacing.x = CONTROL_GAP;
+                ui.horizontal_top(|ui| {
+                    for id in pair.envelope {
+                        control_cell(ui, |ui| controls.knob(ui, id));
+                    }
+                });
+            }
+        });
+    }
 }
 
 /// `bpm` is the tempo in use.
-fn lfo(ui: &mut egui::Ui, controls: &mut Controls<'_>, bpm: f32) {
+fn lfo(ui: &mut egui::Ui, controls: &mut Controls<'_>, pair: &ModulatorPair, bpm: f32) {
     ui.horizontal_top(|ui| {
-        ui.vertical(|ui| controls.shapes(ui, ParamId::LfoWave));
+        ui.vertical(|ui| controls.shapes(ui, pair.wave));
         ui.add_space(16.0);
         // Synced, the same knob steps through lengths in place of rates.
-        let synced = controls.patch.lfo.clock_sync;
+        let synced = controls.patch.param(pair.clock_sync) >= 0.5;
         control_cell(ui, |ui| {
             if synced {
-                controls.stepped(ui, ParamId::LfoSyncDivision);
+                controls.stepped(ui, pair.division);
             } else {
-                controls.knob(ui, ParamId::LfoRate);
+                controls.knob(ui, pair.rate);
             }
         });
         ui.add_space(16.0);
         ui.vertical(|ui| {
-            controls.toggle(ui, ParamId::LfoClockSync, LFO_TOGGLE_SIZE);
-            controls.toggle(ui, ParamId::LfoRetrigger, LFO_TOGGLE_SIZE);
+            controls.toggle(ui, pair.clock_sync, LFO_TOGGLE_SIZE);
+            controls.toggle(ui, pair.retrigger, LFO_TOGGLE_SIZE);
             if synced {
                 let patch = &controls.patch;
+                let lfo = if pair.rate == ParamId::LfoRate {
+                    patch.lfo
+                } else {
+                    patch.lfo2
+                };
                 let divide = patch.clock.divide;
-                let cycles = patch.lfo.sync_division.cycles_per_step();
+                let cycles = lfo.sync_division.cycles_per_step();
                 let quarters = 1.0 / (divide.steps_per_quarter() * cycles);
-                ui.weak(length_text(quarters, patch.lfo.hertz(bpm, divide)));
+                ui.weak(length_text(quarters, lfo.hertz(bpm, divide)));
             }
         });
     });
@@ -484,7 +528,10 @@ mod tests {
     #[test]
     fn a_synced_lfo_shows_what_its_length_comes_to() {
         let mut panel = Panel::new();
-        panel.click_text("Clk Sync");
+        // The first of the two LFOs.
+        let shown = panel.texts.iter().find(|shown| shown.text == "Clk Sync");
+        let at = shown.expect("a Clk Sync switch").rect.center();
+        panel.click(at);
         assert!(panel.engine.patch().lfo.clock_sync);
         // A step is an eighth at 120 BPM.
         panel.find("= 0.5 beats, 4.00 Hz");
@@ -634,6 +681,7 @@ mod tests {
                 }
             }
             self.patch.lfo.clock_sync = id == ParamId::LfoSyncDivision;
+            self.patch.lfo2.clock_sync = id == ParamId::Lfo2SyncDivision;
             self.engine.apply_patch(&self.patch);
             self.settle();
         }
@@ -649,7 +697,10 @@ mod tests {
                 ParamKind::Toggle => false,
                 ParamKind::Choice { .. } => matches!(
                     id,
-                    ParamId::ArpRange | ParamId::ArpRepeats | ParamId::LfoSyncDivision
+                    ParamId::ArpRange
+                        | ParamId::ArpRepeats
+                        | ParamId::LfoSyncDivision
+                        | ParamId::Lfo2SyncDivision
                 ),
                 _ => !is_amount(id),
             }

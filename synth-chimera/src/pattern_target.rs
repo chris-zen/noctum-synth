@@ -7,7 +7,7 @@ use crate::param::ParamId;
 /// The parameters that a pattern can move, in the order of a menu: the macros, and
 /// what sets the depth of the modulation and the effects. A step at full amount and
 /// value moves one by 1, which takes a knob from one end to the other.
-pub const PATTERN_TARGETS: [ParamId; 21] = [
+pub const PATTERN_TARGETS: [ParamId; 22] = [
     ParamId::ExciterColour,
     ParamId::ExciterShape,
     ParamId::ExciterContour,
@@ -19,6 +19,7 @@ pub const PATTERN_TARGETS: [ParamId; 21] = [
     ParamId::PlayGlide,
     ParamId::PlayDamper,
     ParamId::LfoRate,
+    ParamId::Lfo2Rate,
     ParamId::Mod1Amount,
     ParamId::Mod2Amount,
     ParamId::Mod3Amount,

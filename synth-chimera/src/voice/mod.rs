@@ -346,7 +346,7 @@ impl Voice {
         self.quiet_samples = 0;
         // An LFO that runs on would lose what has passed of the period, and drift
         // off the beat from note to note.
-        if !modulation::runs_on(&self.patch) {
+        if !modulation::runs_on(&self.patch.lfo) && !modulation::runs_on(&self.patch.lfo2) {
             self.until_control = self.control_period;
         }
         self.exciter.reset();

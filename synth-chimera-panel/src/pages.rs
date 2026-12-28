@@ -15,7 +15,7 @@ use synth_panel::{
 
 use crate::{graph::Picture, knobs::Special};
 
-const PAGE_COUNT: usize = 10;
+const PAGE_COUNT: usize = 12;
 /// Where shift and the fourth value encoder go.
 pub(crate) const MISC_TAB: usize = PAGE_COUNT - 1;
 const EXCITER_TAB: usize = 0;
@@ -126,6 +126,38 @@ pub(crate) const PAGES: [Page<Special, Picture>; PAGE_COUNT] = [
             [
                 value("Wave", ParamId::LfoWave),
                 special("Rate", Special::LfoRate),
+                None,
+                None,
+            ],
+        )
+    },
+    Page {
+        picture: Some(Picture::Envelope2),
+        ..page(
+            "ENV 2",
+            1,
+            [
+                param("Attack", ParamId::Envelope2Attack.index()),
+                param("Decay", ParamId::Envelope2Decay.index()),
+                param("Sustain", ParamId::Envelope2Sustain.index()),
+                param("Release", ParamId::Envelope2Release.index()),
+            ],
+        )
+    },
+    Page {
+        keys: [
+            switch("Retrig", ParamId::Lfo2Retrigger.index()),
+            switch("Clk Sync", ParamId::Lfo2ClockSync.index()),
+            None,
+            None,
+        ],
+        picture: Some(Picture::Lfo2),
+        ..page(
+            "LFO 2",
+            1,
+            [
+                value("Wave", ParamId::Lfo2Wave),
+                special("Rate", Special::Lfo2Rate),
                 None,
                 None,
             ],
@@ -340,7 +372,7 @@ mod tests {
         let settings = [
             SAW, NOISE, MALLET, FM, WAVETABLE, ADDITIVE, STRING, MODAL, FILTER, COMB, TUBE,
         ];
-        let knobs: [&Knobs<Special>; 21] = core::array::from_fn(|at| match PAGES.get(at) {
+        let knobs: [&Knobs<Special>; 23] = core::array::from_fn(|at| match PAGES.get(at) {
             Some(page) => &page.knobs,
             None => &settings[at - PAGES.len()],
         });
@@ -358,6 +390,9 @@ mod tests {
                     }
                     Control::Special(Special::LfoRate) => {
                         matches!(id, ParamId::LfoRate | ParamId::LfoSyncDivision)
+                    }
+                    Control::Special(Special::Lfo2Rate) => {
+                        matches!(id, ParamId::Lfo2Rate | ParamId::Lfo2SyncDivision)
                     }
                     Control::Special(Special::DelayTime) => {
                         matches!(id, ParamId::DelayTime | ParamId::DelaySync)

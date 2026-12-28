@@ -384,11 +384,11 @@ mod tests {
         for _ in 0..3 {
             assert!(programs.contains(latest));
             assert_eq!(programs.patch(latest), Some(FACTORY_PATCHES[2].patch));
-            assert_eq!(programs.name(latest).unwrap(), "Glide Lead");
+            assert_eq!(programs.name(latest).unwrap(), "Acid Line");
             programs.store_next(Some(&mut store));
         }
         assert_eq!(programs.unfinished_saves(), 0);
-        assert_eq!(store.load(0).unwrap().unwrap().name, "Glide Lead");
+        assert_eq!(store.load(0).unwrap().unwrap().name, "Acid Line");
     }
 
     #[test]

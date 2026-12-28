@@ -43,6 +43,8 @@ pub enum Special {
     Value(ParamIndex),
     /// The rate of the LFO, or its length in steps while it follows the clock.
     LfoRate,
+    /// The same of the second LFO.
+    Lfo2Rate,
     /// The time of the delay, or a note value while it follows the clock.
     DelayTime,
     ClockSource,
@@ -115,6 +117,7 @@ impl SpecialKnobs {
         match special {
             Special::Macro(id, _) | Special::Value(id) => values.turn(id, turn),
             Special::LfoRate => values.turn(lfo_rate_id(values), turn),
+            Special::Lfo2Rate => values.turn(lfo2_rate_id(values), turn),
             Special::DelayTime => match values.choice(ParamId::DelaySync) {
                 0 => values.turn(ParamId::DelayTime, turn),
                 // The list of notes does not have Off.
@@ -193,14 +196,25 @@ impl SpecialKnobs {
                 };
                 big(label, text, selected, count)
             }
-            Special::LfoRate => {
-                if values.is_on(ParamId::LfoClockSync) {
-                    let id = ParamId::LfoSyncDivision;
-                    parameter(cell, "Length", id, values, rows, format::parameter)
+            Special::LfoRate | Special::Lfo2Rate => {
+                let (synced, rate, division) = if matches!(special, Special::LfoRate) {
+                    (
+                        ParamId::LfoClockSync,
+                        ParamId::LfoRate,
+                        ParamId::LfoSyncDivision,
+                    )
                 } else {
-                    let id = ParamId::LfoRate;
-                    knob(cell, label, values.position(id), false, |text| {
-                        format::decimal(text, lfo_rate_hz(values.get(id)), 2, " Hz");
+                    (
+                        ParamId::Lfo2ClockSync,
+                        ParamId::Lfo2Rate,
+                        ParamId::Lfo2SyncDivision,
+                    )
+                };
+                if values.is_on(synced) {
+                    parameter(cell, "Length", division, values, rows, format::parameter)
+                } else {
+                    knob(cell, label, values.position(rate), false, |text| {
+                        format::decimal(text, lfo_rate_hz(values.get(rate)), 2, " Hz");
                     })
                 }
             }
@@ -277,7 +291,12 @@ pub(crate) fn format_parameter(text: &mut Text, spec: &ParamSpec, value: f32) {
     };
     match id {
         ParamId::PlayGlide => seconds(text, glide_seconds(value)),
-        ParamId::EnvelopeAttack | ParamId::EnvelopeDecay | ParamId::EnvelopeRelease => {
+        ParamId::EnvelopeAttack
+        | ParamId::EnvelopeDecay
+        | ParamId::EnvelopeRelease
+        | ParamId::Envelope2Attack
+        | ParamId::Envelope2Decay
+        | ParamId::Envelope2Release => {
             seconds(text, envelope_seconds(value));
         }
         ParamId::DelayTone => kilohertz(text, delay_tone_hz(value)),
@@ -316,6 +335,14 @@ fn lfo_rate_id(values: &Values) -> ParamId {
         ParamId::LfoSyncDivision
     } else {
         ParamId::LfoRate
+    }
+}
+
+fn lfo2_rate_id(values: &Values) -> ParamId {
+    if values.is_on(ParamId::Lfo2ClockSync) {
+        ParamId::Lfo2SyncDivision
+    } else {
+        ParamId::Lfo2Rate
     }
 }
 

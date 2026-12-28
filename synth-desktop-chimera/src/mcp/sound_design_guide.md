@@ -11,13 +11,13 @@ new_buffer takes the path of a patch. These show what the engines do together:
 | Sound | Patch | What makes it |
 | --- | --- | --- |
 | Bass | `Factory/Bass/Round Bass` | Saw into String, short, not too bright |
-| Bass | `Factory/Bass/Rubber Bass` | FM into Filter, the envelope on the colour |
+| Bass | `Factory/Bass/Rubber Bass` | FM into Filter, the envelopes on the colour and the brightness |
 | Lead | `Factory/Lead/Glide Lead` | Saw that lasts into Filter, legato with glide, a light vibrato |
 | Wind | `Factory/Wind/Breath Flute` | Noise that lasts into Tube |
-| Organ | `Factory/Keys/Soft Organ` | Additive that lasts, Dry |
+| Organ | `Factory/Keys/Drift Organ` | Additive that lasts into Comb, two LFOs |
 | Keys | `Factory/Keys/Stiff Piano` | Additive into a String that is a little stiff |
-| Pluck | `Factory/Pluck/Nylon Pluck` | a short Noise into String |
-| Bar | `Factory/Mallet/Marimba` | Mallet into Modal, `resonator_structure` at a third |
+| Pluck | `Factory/Pluck/Nylon Run` | a short Noise into String |
+| Bar | `Factory/Mallet/Marimba Phase` | Mallet into Modal, `resonator_structure` at a third |
 | Bell | `Factory/Mallet/Temple Bell` | Mallet into Modal near a plate, hardly damped |
 | Pad | `Factory/Pad/Bowed Glass` | Wavetable that lasts into Modal, the envelope on the level |
 | Arpeggio | `Factory/Arp/String Run` | two octaves up in sixteenths, a dotted echo |

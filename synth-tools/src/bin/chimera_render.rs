@@ -15,7 +15,12 @@ use synth_chimera::{
     ModDestination, ModEnvelopePatch, ModSlot, ModSource, PARAMS, ParamId, Patch, ResonatorEngine,
     ResonatorPatch, ReverbPatch, SynthEngine, delay_memory_len,
 };
-use synth_core::param::ParamKind;
+use synth_core::{
+    ControlMessage,
+    control::{LayerTarget, TransportCommand},
+    param::ParamKind,
+    sequencer::{PatternBank, RunMode},
+};
 
 const SAMPLE_RATE: u32 = 48_000;
 
@@ -40,6 +45,9 @@ struct Args {
     /// Render the factory patches into `factory/` under `--out`.
     #[arg(long, conflicts_with_all = ["exciter", "resonator", "route", "set", "sweep"])]
     factory: bool,
+    /// Render four bars of each factory sequence into `sequences/` under `--out`.
+    #[arg(long, conflicts_with_all = ["exciter", "resonator", "route", "set", "sweep", "factory"])]
+    sequences: bool,
     #[arg(long)]
     exciter: Option<Exciter>,
     #[arg(long)]
@@ -106,6 +114,9 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     if args.factory {
         return render_factory(&args);
+    }
+    if args.sequences {
+        return render_sequences(&args);
     }
     if args.exciter.is_some()
         || args.resonator.is_some()
@@ -1010,6 +1021,56 @@ fn render_factory(args: &Args) -> Result<(), Box<dyn Error>> {
         println!("{}", path.display());
     }
     Ok(())
+}
+
+/// Each factory patch playing its sequence for four bars. Those that keys start get
+/// a chord held.
+fn render_sequences(args: &Args) -> Result<(), Box<dyn Error>> {
+    for factory in &FACTORY_PATCHES {
+        let path = args
+            .out
+            .join("sequences")
+            .join(format!("{}.wav", factory.path));
+        let memory = vec![0.0; delay_memory_len(SAMPLE_RATE as f32)];
+        let mut engine =
+            SynthEngine::<Vec<f32>, Box<PatternBank>>::with_patterns(SAMPLE_RATE as f32, memory)
+                .map_err(|error| format!("delay memory: {error:?}"))?;
+        engine.apply_patch(&factory.patch);
+        engine.set_patterns(Some(Box::new(factory.program().patterns)));
+        let free = factory.sequence.run == RunMode::Free;
+        if free {
+            run(&mut engine, TransportCommand::Start);
+        } else {
+            for note in CHORDS[0] {
+                engine.note_on(note, 0.9);
+            }
+        }
+        let seconds = |time: f32| (time * SAMPLE_RATE as f32) as usize;
+        let mut samples = vec![0.0; seconds(16.0 * 60.0 / factory.patch.clock.bpm)];
+        engine.process_interleaved(&mut samples, 1);
+        run(&mut engine, TransportCommand::Stop);
+        for note in CHORDS[0] {
+            engine.note_off(note);
+        }
+        let mut tail = 0;
+        while engine.is_sounding() && tail < seconds(MOST_TAIL_SECONDS) {
+            let mut block = vec![0.0; seconds(0.1)];
+            engine.process_interleaved(&mut block, 1);
+            tail += block.len();
+            samples.extend_from_slice(&block);
+        }
+        fs::create_dir_all(path.parent().expect("under --out"))?;
+        write_wav(&path, &samples)?;
+        println!("{}", path.display());
+    }
+    Ok(())
+}
+
+fn run(engine: &mut SynthEngine<Vec<f32>, Box<PatternBank>>, command: TransportCommand) {
+    engine.handle_control(ControlMessage::RunSequencer {
+        target: LayerTarget::Edit,
+        command,
+    });
 }
 
 fn render(args: &Args, samples: &mut Vec<f32>, patch: Patch, sweep: Option<Sweep>) {

@@ -39,6 +39,9 @@ pub struct Patch {
     pub play: PlayPatch,
     pub lfo: LfoPatch,
     pub envelope: ModEnvelopePatch,
+    /// A second LFO and envelope, sources of the matrix as the first are.
+    pub lfo2: LfoPatch,
+    pub envelope2: ModEnvelopePatch,
     pub modulation: [ModSlot; MOD_SLOTS],
     pub arp: ArpPatch,
     pub clock: ClockPatch,
@@ -60,6 +63,8 @@ impl Patch {
         play: PlayPatch::DEFAULT,
         lfo: LfoPatch::DEFAULT,
         envelope: ModEnvelopePatch::DEFAULT,
+        lfo2: LfoPatch::DEFAULT,
+        envelope2: ModEnvelopePatch::DEFAULT,
         modulation: [ModSlot::DEFAULT; MOD_SLOTS],
         arp: ArpPatch::DEFAULT,
         clock: ClockPatch::DEFAULT,
@@ -75,6 +80,8 @@ impl Patch {
             play,
             lfo,
             envelope,
+            lfo2,
+            envelope2,
             modulation,
             arp,
             clock,
@@ -116,6 +123,15 @@ impl Patch {
             ParamId::EnvelopeDecay => envelope.decay,
             ParamId::EnvelopeSustain => envelope.sustain,
             ParamId::EnvelopeRelease => envelope.release,
+            ParamId::Lfo2Rate => lfo2.rate,
+            ParamId::Lfo2Wave => lfo2.wave.index() as f32,
+            ParamId::Lfo2Retrigger => f32::from(u8::from(lfo2.key_sync)),
+            ParamId::Lfo2ClockSync => f32::from(u8::from(lfo2.clock_sync)),
+            ParamId::Lfo2SyncDivision => lfo2.sync_division.index() as f32,
+            ParamId::Envelope2Attack => envelope2.attack,
+            ParamId::Envelope2Decay => envelope2.decay,
+            ParamId::Envelope2Sustain => envelope2.sustain,
+            ParamId::Envelope2Release => envelope2.release,
             ParamId::ArpEnabled => f32::from(u8::from(arp.enabled)),
             ParamId::ArpMode => arp.mode.index() as f32,
             ParamId::ArpRange => f32::from(arp.range.saturating_sub(1)),
@@ -151,6 +167,8 @@ impl Patch {
             play,
             lfo,
             envelope,
+            lfo2,
+            envelope2,
             modulation,
             arp,
             clock,
@@ -191,6 +209,17 @@ impl Patch {
             ParamId::EnvelopeDecay => envelope.decay = value,
             ParamId::EnvelopeSustain => envelope.sustain = value,
             ParamId::EnvelopeRelease => envelope.release = value,
+            ParamId::Lfo2Rate => lfo2.rate = value,
+            ParamId::Lfo2Wave => lfo2.wave = LfoWaveform::from_index(value as usize),
+            ParamId::Lfo2Retrigger => lfo2.key_sync = value >= 0.5,
+            ParamId::Lfo2ClockSync => lfo2.clock_sync = value >= 0.5,
+            ParamId::Lfo2SyncDivision => {
+                lfo2.sync_division = LfoSyncDivision::from_index(value as usize);
+            }
+            ParamId::Envelope2Attack => envelope2.attack = value,
+            ParamId::Envelope2Decay => envelope2.decay = value,
+            ParamId::Envelope2Sustain => envelope2.sustain = value,
+            ParamId::Envelope2Release => envelope2.release = value,
             ParamId::ArpEnabled => arp.enabled = value >= 0.5,
             ParamId::ArpMode => arp.mode = ArpMode::from_index(value as usize),
             ParamId::ArpRange => arp.range = value as u8 + 1,
@@ -428,17 +457,25 @@ pub enum ModSource {
     ModWheel,
     /// Channel or polyphonic key pressure, from 0 to 1.
     Aftertouch,
+    /// The second LFO, as [`Self::Lfo`].
+    #[cfg_attr(feature = "serde", serde(rename = "lfo_2"))]
+    Lfo2,
+    /// The second envelope, as [`Self::Envelope`].
+    #[cfg_attr(feature = "serde", serde(rename = "envelope_2"))]
+    Envelope2,
 }
 
 impl ModSource {
     /// A new source goes at the end: a parameter value is a place in this list.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
         Self::Off,
         Self::Lfo,
         Self::Envelope,
         Self::Velocity,
         Self::ModWheel,
         Self::Aftertouch,
+        Self::Lfo2,
+        Self::Envelope2,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -449,6 +486,8 @@ impl ModSource {
             Self::Velocity => "Velocity",
             Self::ModWheel => "Mod Wheel",
             Self::Aftertouch => "Aftertouch",
+            Self::Lfo2 => "LFO 2",
+            Self::Envelope2 => "Envelope 2",
         }
     }
 }
@@ -808,6 +847,10 @@ pub struct PatchFile {
     lfo: LfoPatch,
     #[serde(default)]
     envelope: ModEnvelopePatch,
+    #[serde(default)]
+    lfo2: LfoPatch,
+    #[serde(default)]
+    envelope2: ModEnvelopePatch,
     #[serde(default, deserialize_with = "slots")]
     modulation: [ModSlot; MOD_SLOTS],
     #[serde(default)]
@@ -865,6 +908,8 @@ impl From<&Patch> for PatchFile {
             play: patch.play,
             lfo: patch.lfo,
             envelope: patch.envelope,
+            lfo2: patch.lfo2,
+            envelope2: patch.envelope2,
             modulation: patch.modulation,
             arp: patch.arp,
             clock: patch.clock,
@@ -904,6 +949,8 @@ impl PatchFile {
             play,
             lfo,
             envelope,
+            lfo2,
+            envelope2,
             modulation,
             arp,
             clock,
@@ -925,6 +972,8 @@ impl PatchFile {
                 play,
                 lfo,
                 envelope,
+                lfo2,
+                envelope2,
                 modulation,
                 arp,
                 clock,

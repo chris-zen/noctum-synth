@@ -12,7 +12,7 @@ use synth_placement::control_rate;
 
 use crate::{
     macros::{ModOffsets, envelope_seconds, pitch_mod_semitones},
-    patch::{ModDestination, ModSlot, ModSource, Patch},
+    patch::{LfoPatch, ModDestination, ModEnvelopePatch, ModSlot, ModSource, Patch},
 };
 
 /// Rounds off the steps of a MIDI wheel and of pressure.
@@ -24,6 +24,29 @@ const REROUTE_SECONDS: f32 = 0.005;
 const SETTLED: f32 = 1e-4;
 /// Tells the random wave of the LFO apart from the noise of the exciters.
 const LFO_RANDOM_ROLE: usize = 7;
+const LFO2_RANDOM_ROLE: usize = 8;
+
+/// Which of the second pair a route takes.
+#[derive(Clone, Copy, Default)]
+struct Second {
+    lfo: bool,
+    envelope: bool,
+}
+
+impl Second {
+    fn of(patch: &Patch) -> Self {
+        let takes = |source| {
+            patch
+                .modulation
+                .iter()
+                .any(|slot| slot.is_active() && slot.source == source)
+        };
+        Self {
+            lfo: takes(ModSource::Lfo2),
+            envelope: takes(ModSource::Envelope2),
+        }
+    }
+}
 
 pub(super) struct Modulator {
     lfo: Lfo<1>,
@@ -31,6 +54,12 @@ pub(super) struct Modulator {
     tempo_bpm: f32,
     envelope: DadsrEnvelope<1>,
     envelope_value: f32,
+    /// The second pair, which only runs while a route takes it.
+    lfo2: Lfo<1>,
+    lfo2_value: f32,
+    envelope2: DadsrEnvelope<1>,
+    envelope2_value: f32,
+    second: Second,
     wheel: ParameterSmoother,
     wheel_target: f32,
     pressure: ParameterSmoother,
@@ -51,12 +80,19 @@ impl Modulator {
         let smoother = || ParameterSmoother::new(0.0, control_rate, CONTROLLER_SMOOTHING_SECONDS);
         let mut lfo = Lfo::new_seeded(control_rate, voice, LFO_RANDOM_ROLE);
         lfo.set_depth(1.0);
+        let mut lfo2 = Lfo::new_seeded(control_rate, voice, LFO2_RANDOM_ROLE);
+        lfo2.set_depth(1.0);
         let mut modulator = Self {
             lfo,
             lfo_value: 0.0,
             tempo_bpm: patch.clock.bpm,
             envelope: DadsrEnvelope::analog(control_rate),
             envelope_value: 0.0,
+            lfo2,
+            lfo2_value: 0.0,
+            envelope2: DadsrEnvelope::analog(control_rate),
+            envelope2_value: 0.0,
+            second: Second::of(patch),
             wheel: smoother(),
             wheel_target: 0.0,
             pressure: smoother(),
@@ -69,12 +105,16 @@ impl Modulator {
         };
         modulator.set_lfo(patch);
         modulator.set_envelope(patch);
+        modulator.set_lfo2(patch);
+        set_envelope(&mut modulator.envelope2, &patch.envelope2);
         modulator
     }
 
     pub(super) fn set_control_rate(&mut self, control_rate: f32) {
         self.lfo.set_sample_rate(control_rate);
         self.envelope.set_sample_rate(control_rate);
+        self.lfo2.set_sample_rate(control_rate);
+        self.envelope2.set_sample_rate(control_rate);
         self.wheel.set_sample_rate(control_rate);
         self.pressure.set_sample_rate(control_rate);
         self.residue_fall = residue_fall(control_rate);
@@ -83,6 +123,7 @@ impl Modulator {
     pub(super) fn set_patch(&mut self, old: &Patch, new: &Patch) {
         if old.modulation != new.modulation {
             self.routed = is_routed(new);
+            self.second = Second::of(new);
         }
         if old.lfo != new.lfo || old.clock.divide != new.clock.divide {
             self.set_lfo(new);
@@ -90,22 +131,34 @@ impl Modulator {
         if old.envelope != new.envelope {
             self.set_envelope(new);
         }
+        if old.lfo2 != new.lfo2 || old.clock.divide != new.clock.divide {
+            self.set_lfo2(new);
+        }
+        if old.envelope2 != new.envelope2 {
+            set_envelope(&mut self.envelope2, &new.envelope2);
+        }
         self.changed |= old.modulation != new.modulation
             || old.envelope != new.envelope
-            || old.lfo.wave != new.lfo.wave;
+            || old.envelope2 != new.envelope2
+            || old.lfo.wave != new.lfo.wave
+            || old.lfo2.wave != new.lfo2.wave;
     }
 
     /// Sets the tempo of a clock-synced LFO: the patch's, or MIDI clock's.
     pub(super) fn set_tempo(&mut self, patch: &Patch, bpm: f32) {
         self.tempo_bpm = bpm;
         self.set_lfo(patch);
+        self.set_lfo2(patch);
     }
 
     /// Advances by one control period of a silent voice.
     pub(super) fn rest(&mut self, patch: &Patch) {
-        if runs_on(patch) {
-            // A note that starts now finds it where it is.
+        // A note that starts now finds them where they are.
+        if runs_on(&patch.lfo) {
             self.lfo_value = self.lfo.render_audio().lane(0);
+        }
+        if self.second.lfo && runs_on(&patch.lfo2) {
+            self.lfo2_value = self.lfo2.render_audio().lane(0);
         }
     }
 
@@ -125,6 +178,12 @@ impl Modulator {
         }
         self.envelope.reset_lane(0);
         self.envelope_value = 0.0;
+        if patch.lfo2.key_sync {
+            self.lfo2.reset_lane(0);
+            self.lfo2_value = 0.0;
+        }
+        self.envelope2.reset_lane(0);
+        self.envelope2_value = 0.0;
         self.wheel.snap(self.wheel_target);
         self.pressure.snap(self.pressure_target);
         // Without a route no strike writes them anew.
@@ -143,17 +202,26 @@ impl Modulator {
             self.lfo_value = 0.0;
         }
         self.envelope.trigger_lane(0);
+        if patch.lfo2.key_sync {
+            self.lfo2.reset_lane(0);
+            self.lfo2_value = 0.0;
+        }
+        self.envelope2.trigger_lane(0);
         // Without a route a note need not wait for any of the rest.
         if !self.routed {
             return;
         }
         // The first step of the attack, so that a short one starts at its top.
         self.envelope_value = self.envelope.render_audio().lane(0);
+        if self.second.envelope {
+            self.envelope2_value = self.envelope2.render_audio().lane(0);
+        }
         self.combine(patch, velocity);
     }
 
     pub(super) fn release(&mut self) {
         self.envelope.release_lane(0);
+        self.envelope2.release_lane(0);
     }
 
     /// Advances by one control period.
@@ -162,6 +230,12 @@ impl Modulator {
     pub(super) fn advance(&mut self, patch: &Patch, velocity: f32) {
         self.lfo_value = self.lfo.render_audio().lane(0);
         self.envelope_value = self.envelope.render_audio().lane(0);
+        if self.second.lfo {
+            self.lfo2_value = self.lfo2.render_audio().lane(0);
+        }
+        if self.second.envelope {
+            self.envelope2_value = self.envelope2.render_audio().lane(0);
+        }
         self.wheel.next_toward(self.wheel_target);
         self.pressure.next_toward(self.pressure_target);
         for residue in &mut self.residue {
@@ -211,14 +285,19 @@ impl Modulator {
                 ModSource::Velocity => velocity,
                 ModSource::ModWheel => self.wheel.value(),
                 ModSource::Aftertouch => self.pressure.value(),
+                ModSource::Lfo2 => self.lfo2_value,
+                ModSource::Envelope2 => self.envelope2_value,
             };
             match slot.destination {
                 ModDestination::Level => {
-                    let both_ways = slot.source == ModSource::Lfo
-                        && matches!(
-                            patch.lfo.wave,
-                            LfoWaveform::Triangle | LfoWaveform::SampleAndHold
-                        );
+                    let both_ways = match slot.source {
+                        ModSource::Lfo => Some(patch.lfo.wave),
+                        ModSource::Lfo2 => Some(patch.lfo2.wave),
+                        _ => None,
+                    }
+                    .is_some_and(|wave| {
+                        matches!(wave, LfoWaveform::Triangle | LfoWaveform::SampleAndHold)
+                    });
                     let open = if both_ways { 0.5 + 0.5 * value } else { value };
                     let below = if slot.amount > 0.0 { 1.0 - open } else { open };
                     gain *= 1.0 - slot.amount.abs() * below.clamp(0.0, 1.0);
@@ -235,28 +314,35 @@ impl Modulator {
     }
 
     fn set_lfo(&mut self, patch: &Patch) {
-        self.lfo
-            .set_rate_hz(patch.lfo.hertz(self.tempo_bpm, patch.clock.divide));
-        self.lfo.set_waveform(patch.lfo.wave);
-        self.lfo.set_key_sync(patch.lfo.key_sync);
+        set_lfo(&mut self.lfo, &patch.lfo, patch, self.tempo_bpm);
+    }
+
+    fn set_lfo2(&mut self, patch: &Patch) {
+        set_lfo(&mut self.lfo2, &patch.lfo2, patch, self.tempo_bpm);
     }
 
     fn set_envelope(&mut self, patch: &Patch) {
-        let envelope = &patch.envelope;
-        self.envelope
-            .set_attack_seconds(envelope_seconds(envelope.attack));
-        self.envelope
-            .set_decay_seconds(envelope_seconds(envelope.decay));
-        self.envelope.set_sustain_level(envelope.sustain);
-        self.envelope
-            .set_release_seconds(envelope_seconds(envelope.release));
+        set_envelope(&mut self.envelope, &patch.envelope);
     }
 }
 
-/// Whether the LFO goes on from note to note, through silence: a clock-synced one
+fn set_lfo(lfo: &mut Lfo<1>, settings: &LfoPatch, patch: &Patch, tempo_bpm: f32) {
+    lfo.set_rate_hz(settings.hertz(tempo_bpm, patch.clock.divide));
+    lfo.set_waveform(settings.wave);
+    lfo.set_key_sync(settings.key_sync);
+}
+
+fn set_envelope(envelope: &mut DadsrEnvelope<1>, settings: &ModEnvelopePatch) {
+    envelope.set_attack_seconds(envelope_seconds(settings.attack));
+    envelope.set_decay_seconds(envelope_seconds(settings.decay));
+    envelope.set_sustain_level(settings.sustain);
+    envelope.set_release_seconds(envelope_seconds(settings.release));
+}
+
+/// Whether an LFO goes on from note to note, through silence: a clock-synced one
 /// keeps its place in the beat, unless the keys start it.
-pub(super) fn runs_on(patch: &Patch) -> bool {
-    patch.lfo.clock_sync && !patch.lfo.key_sync
+pub(super) fn runs_on(lfo: &LfoPatch) -> bool {
+    lfo.clock_sync && !lfo.key_sync
 }
 
 fn is_routed(patch: &Patch) -> bool {
@@ -276,7 +362,9 @@ mod tests {
 
     const CONTROL_RATE: f32 = 1_500.0;
     /// The sources that a slot can take.
-    const SOURCES: [ModSource; 5] = [
+    const SOURCES: [ModSource; 7] = [
+        ModSource::Lfo2,
+        ModSource::Envelope2,
         ModSource::Lfo,
         ModSource::Envelope,
         ModSource::Velocity,
@@ -501,6 +589,8 @@ mod tests {
         let mut patch = Patch::default();
         patch.lfo.wave = LfoWaveform::Square;
         patch.envelope.sustain = 1.0;
+        patch.lfo2.wave = LfoWaveform::Square;
+        patch.envelope2.sustain = 1.0;
         patch.modulation[0] = slot(source, destination, amount);
         patch
     }
@@ -510,6 +600,9 @@ mod tests {
         let mut patch = *patch;
         if patch.lfo.wave == LfoWaveform::Square {
             patch.lfo.rate = 0.0;
+        }
+        if patch.lfo2.wave == LfoWaveform::Square {
+            patch.lfo2.rate = 0.0;
         }
         let mut modulator = Modulator::new(CONTROL_RATE, 0, &patch);
         modulator.set_mod_wheel(1.0);

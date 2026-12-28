@@ -50,7 +50,7 @@ mod record;
 mod voice;
 
 pub use engine::{CONTROL_PERIOD, EngineInitError, MIN_SAMPLE_RATE, SynthEngine, delay_memory_len};
-pub use factory::{FACTORY_PATCHES, FactoryPatch};
+pub use factory::{FACTORY_PATCHES, FactoryPatch, sequence};
 pub use global_param::{GLOBAL_PARAMS, GlobalParam};
 pub use macros::{
     comb_tuning_semitones, delay_feedback, delay_time_seconds, delay_tone_hz, envelope_seconds,

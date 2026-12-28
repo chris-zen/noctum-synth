@@ -248,14 +248,17 @@ pub fn label(id: ParamId) -> &'static str {
     let spec = id.spec();
     match id {
         ParamId::ExciterLevel | ParamId::ResonatorLevel => "Level",
-        ParamId::LfoRate | ParamId::LfoSyncDivision => "Freq",
-        ParamId::LfoClockSync => "Clk Sync",
+        ParamId::LfoRate
+        | ParamId::LfoSyncDivision
+        | ParamId::Lfo2Rate
+        | ParamId::Lfo2SyncDivision => "Freq",
+        ParamId::LfoClockSync | ParamId::Lfo2ClockSync => "Clk Sync",
         // The name that other instruments have for it.
-        ParamId::LfoRetrigger => "Key Sync",
-        ParamId::EnvelopeAttack => "Attack",
-        ParamId::EnvelopeDecay => "Decay",
-        ParamId::EnvelopeSustain => "Sustain",
-        ParamId::EnvelopeRelease => "Release",
+        ParamId::LfoRetrigger | ParamId::Lfo2Retrigger => "Key Sync",
+        ParamId::EnvelopeAttack | ParamId::Envelope2Attack => "Attack",
+        ParamId::EnvelopeDecay | ParamId::Envelope2Decay => "Decay",
+        ParamId::EnvelopeSustain | ParamId::Envelope2Sustain => "Sustain",
+        ParamId::EnvelopeRelease | ParamId::Envelope2Release => "Release",
         ParamId::ArpEnabled => "On",
         ParamId::ArpRange => "Range",
         ParamId::ArpRepeats => "Repeats",
@@ -349,13 +352,16 @@ const WAVETABLE_DETUNE: Law = Law {
 impl Law {
     fn of(id: ParamId) -> Option<&'static Self> {
         Some(match id {
-            ParamId::LfoRate => &LFO_RATE,
+            ParamId::LfoRate | ParamId::Lfo2Rate => &LFO_RATE,
             ParamId::PlayGlide => &GLIDE_TIME,
             ParamId::DelayTone => &DELAY_TONE,
             ParamId::ReverbTone => &REVERB_TONE,
-            ParamId::EnvelopeAttack | ParamId::EnvelopeDecay | ParamId::EnvelopeRelease => {
-                &ENVELOPE_TIME
-            }
+            ParamId::EnvelopeAttack
+            | ParamId::EnvelopeDecay
+            | ParamId::EnvelopeRelease
+            | ParamId::Envelope2Attack
+            | ParamId::Envelope2Decay
+            | ParamId::Envelope2Release => &ENVELOPE_TIME,
             ParamId::DelayTime => &DELAY_TIME,
             ParamId::ReverbDecay => &REVERB_DECAY,
             ParamId::FmFine => &FM_FINE,

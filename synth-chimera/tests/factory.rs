@@ -98,7 +98,7 @@ fn every_exciter_and_resonator_has_a_patch_and_some_use_the_rest() {
 
 #[test]
 fn every_patch_has_a_name_of_its_own_and_values_in_range() {
-    for (index, FactoryPatch { path, patch }) in FACTORY_PATCHES.iter().enumerate() {
+    for (index, FactoryPatch { path, patch, .. }) in FACTORY_PATCHES.iter().enumerate() {
         let (folder, name) = path.split_once('/').expect("a folder and a name");
         assert!(!folder.is_empty() && !name.is_empty() && !name.contains('/'));
         for other in &FACTORY_PATCHES[..index] {
@@ -121,7 +121,7 @@ fn every_patch_has_a_name_of_its_own_and_values_in_range() {
 #[test]
 fn every_patch_sounds_about_as_loud_as_the_others() {
     let mut levels = Vec::new();
-    for FactoryPatch { path, patch } in &FACTORY_PATCHES {
+    for FactoryPatch { path, patch, .. } in &FACTORY_PATCHES {
         let notes = NOTES.map(|note| loudness(patch, note));
         // The mean over the notes: a resonator rings some louder than others.
         let level = notes.iter().sum::<f64>() / notes.len() as f64;
@@ -142,7 +142,7 @@ fn every_patch_sounds_about_as_loud_as_the_others() {
 #[test]
 fn no_patch_clips_or_blows_up() {
     let mut highest = 0.0_f32;
-    for FactoryPatch { path, patch } in &FACTORY_PATCHES {
+    for FactoryPatch { path, patch, .. } in &FACTORY_PATCHES {
         let mut of_patch = 0.0_f32;
         for note in [24, 31, 36, 43, 48, 55, 60, 67, 72, 79, 84, 96] {
             for (velocity, controllers) in [(1.0, 0.0), (1.0, 1.0), (0.2, 0.0)] {
@@ -174,7 +174,7 @@ fn render_stereo(engine: &mut TestEngine, seconds: f32) -> Vec<f32> {
 /// which pads have run into the limiter.
 #[test]
 fn no_held_key_builds_up_into_the_limiter() {
-    for FactoryPatch { path, patch } in &FACTORY_PATCHES {
+    for FactoryPatch { path, patch, .. } in &FACTORY_PATCHES {
         for note in [33, 48, 59, 85] {
             let mut engine = engine(RATE, patch);
             press(&mut engine, patch, note, 1.0);
@@ -205,7 +205,7 @@ fn a_bass_is_heard_at_the_pitch_of_its_key() {
     let basses = FACTORY_PATCHES
         .iter()
         .filter(|f| f.path.starts_with("Bass/"));
-    for FactoryPatch { path, patch } in basses {
+    for FactoryPatch { path, patch, .. } in basses {
         for note in [33, 40] {
             let hertz = 440.0 * ((f64::from(note) - 69.0) / 12.0).exp2();
             for velocity in [0.2, 0.6, 0.8, 1.0] {
@@ -225,7 +225,7 @@ fn a_bass_is_heard_at_the_pitch_of_its_key() {
 /// it puts the instrument out of tune for as long as it is up.
 #[test]
 fn no_controller_detunes_a_patch() {
-    for FactoryPatch { path, patch } in &FACTORY_PATCHES {
+    for FactoryPatch { path, patch, .. } in &FACTORY_PATCHES {
         for route in patch.modulation {
             let held_by_hand = matches!(
                 route.source,
@@ -241,7 +241,7 @@ fn no_controller_detunes_a_patch() {
 
 #[test]
 fn every_patch_falls_silent_after_its_keys() {
-    for FactoryPatch { path, patch } in &FACTORY_PATCHES {
+    for FactoryPatch { path, patch, .. } in &FACTORY_PATCHES {
         for note in [36, 60] {
             let mut engine = engine(RATE, patch);
             press(&mut engine, patch, note, 1.0);
@@ -269,7 +269,7 @@ fn every_route_of_a_patch_changes_its_sound() {
         press(&mut engine, patch, 48, 0.6);
         render(&mut engine, 1.0)
     };
-    for FactoryPatch { path, patch } in &FACTORY_PATCHES {
+    for FactoryPatch { path, patch, .. } in &FACTORY_PATCHES {
         let with = played(patch);
         for (slot, route) in patch.modulation.iter().enumerate() {
             if route.source == ModSource::Off {
@@ -284,7 +284,7 @@ fn every_route_of_a_patch_changes_its_sound() {
 
 #[test]
 fn every_patch_plays_at_the_other_sample_rates() {
-    for FactoryPatch { path, patch } in &FACTORY_PATCHES {
+    for FactoryPatch { path, patch, .. } in &FACTORY_PATCHES {
         for rate in [44_100.0, 96_000.0] {
             let mut engine = engine(rate, patch);
             press(&mut engine, patch, 48, 1.0);

@@ -27,12 +27,14 @@ const PICTURES: &str = "../target/chimera-screens";
 const SHEET_COLUMNS: usize = 4;
 const SHEET_ROWS: usize = 4;
 const GAP: usize = 6;
-const TABS: [&str; 10] = [
+const TABS: [&str; 12] = [
     "exciter",
     "resonator",
     "play",
     "env",
     "lfo",
+    "env2",
+    "lfo2",
     "arp",
     "clock",
     "delay",

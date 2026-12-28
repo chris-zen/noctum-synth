@@ -3,15 +3,15 @@
 > describe_synth {"groups":["Clock"]}
   {"instrument":"Chimera","other_instruments":["Prophet Rev2"],"parameters":{"clock":[{"about":"Tempo of the arpeggiator, a synced LFO and a synced delay. While the instrument follows MIDI clock, that sets the tempo.","default":120.0,"key":"bpm","range":[30.0,250.0],"unit":"BPM"},{"about":"Length of a clock step relative to the beat: a step of the arpeggiator, and what the length of a synced LFO counts in.","choices":["1/2","1/4","1/8","1/8 Half","1/8 Swing","1/8 Trip","1/16","1/16 Half","1/16 Swing","1/16 Trip","1/32","1/32 Trip","1/64 Trip"],"default":"1/8","key":"clock_divide"}]},"start_here":"Chimera is a mono synth of an exciter that sets a resonator in motion, with one patch for the whole sound. Read `semantics` before setting values: it says what the macros do in each engine and how far a modulation route goes. The parameter names, depths and layers in the descriptions of the tools are examples from another synth; what is said here counts. Call describe_synth without groups to get it all. Recipes are in synth://guide/sound-design."}
 > describe_synth {"groups":["filter"]}
-  failed Unknown group "filter"; options are exciter, resonator, play, lfo, envelope, arpeggiator, clock, delay, reverb, modulation
+  failed Unknown group "filter"; options are exciter, resonator, play, lfo, envelope, arpeggiator, clock, delay, reverb, modulation, lfo_2, envelope_2
 > get_patch {}
-  {"master_volume":1.0,"modified":false,"modulation":[],"name":"","params":{"additive_odd_even":0.0,"additive_partials":1.0,"arp_enabled":false,"arp_hold":false,"arp_mode":"Up","arp_range":"1 Oct","arp_relatch":false,"arp_repeats":"1x","bpm":120.0,"clock_divide":"1/8","comb_polarity":"Positive","comb_tuning":0.0,"delay_feedback":0.4,"delay_mix":0.0,"delay_sync":"Off","delay_time":0.6,"delay_tone":0.6,"env_attack":0.0,"env_decay":0.6,"env_release":0.5,"env_sustain":0.0,"exciter_colour":0.7,"exciter_contour":0.1,"exciter_engine":"Noise","exciter_level":1.0,"exciter_shape":1.0,"filter_drive":0.0,"filter_mode":"Low","fm_feedback":0.0,"fm_fine":0.0,"lfo_clock_sync":false,"lfo_rate":0.7,"lfo_retrigger":true,"lfo_sync_division":"1 Step","lfo_wave":"Triangle","mallet_weight":0.0,"mod1_amount":0.0,"mod1_destination":"Colour","mod1_source":"Off","mod2_amount":0.0,"mod2_destination":"Colour","mod2_source":"Off","mod3_amount":0.0,"mod3_destination":"Colour","mod3_source":"Off","mod4_amount":0.0,"mod4_destination":"Colour","mod4_source":"Off","mod5_amount":0.0,"mod5_destination":"Colour","mod5_source":"Off","mod6_amount":0.0,"mod6_destination":"Colour","mod6_source":"Off","mod7_amount":0.0,"mod7_destination":"Colour","mod7_source":"Off","mod8_amount":0.0,"mod8_destination":"Colour","mod8_source":"Off","modal_pickup":0.0,"modal_strike":0.0,"noise_density":1.0,"play_damper":0.62,"play_glide":0.0,"play_legato":false,"resonator_brightness":0.6,"resonator_damping":0.35,"resonator_engine":"String","resonator_level":1.0,"resonator_structure":0.0,"reverb_decay":0.5,"reverb_mix":0.0,"reverb_tone":0.56,"saw_scrape":0.0,"saw_width":0.0,"string_pickup":0.0,"string_strike":0.0,"tube_breath":0.0,"tube_reed":0.0,"wavetable_bank":"Mixed","wavetable_detune":0.0}}
+  {"master_volume":1.0,"modified":false,"modulation":[],"name":"","params":{"additive_odd_even":0.0,"additive_partials":1.0,"arp_enabled":false,"arp_hold":false,"arp_mode":"Up","arp_range":"1 Oct","arp_relatch":false,"arp_repeats":"1x","bpm":120.0,"clock_divide":"1/8","comb_polarity":"Positive","comb_tuning":0.0,"delay_feedback":0.4,"delay_mix":0.0,"delay_sync":"Off","delay_time":0.6,"delay_tone":0.6,"env2_attack":0.0,"env2_decay":0.6,"env2_release":0.5,"env2_sustain":0.0,"env_attack":0.0,"env_decay":0.6,"env_release":0.5,"env_sustain":0.0,"exciter_colour":0.7,"exciter_contour":0.1,"exciter_engine":"Noise","exciter_level":1.0,"exciter_shape":1.0,"filter_drive":0.0,"filter_mode":"Low","fm_feedback":0.0,"fm_fine":0.0,"lfo2_clock_sync":false,"lfo2_rate":0.7,"lfo2_retrigger":true,"lfo2_sync_division":"1 Step","lfo2_wave":"Triangle","lfo_clock_sync":false,"lfo_rate":0.7,"lfo_retrigger":true,"lfo_sync_division":"1 Step","lfo_wave":"Triangle","mallet_weight":0.0,"mod1_amount":0.0,"mod1_destination":"Colour","mod1_source":"Off","mod2_amount":0.0,"mod2_destination":"Colour","mod2_source":"Off","mod3_amount":0.0,"mod3_destination":"Colour","mod3_source":"Off","mod4_amount":0.0,"mod4_destination":"Colour","mod4_source":"Off","mod5_amount":0.0,"mod5_destination":"Colour","mod5_source":"Off","mod6_amount":0.0,"mod6_destination":"Colour","mod6_source":"Off","mod7_amount":0.0,"mod7_destination":"Colour","mod7_source":"Off","mod8_amount":0.0,"mod8_destination":"Colour","mod8_source":"Off","modal_pickup":0.0,"modal_strike":0.0,"noise_density":1.0,"play_damper":0.62,"play_glide":0.0,"play_legato":false,"resonator_brightness":0.6,"resonator_damping":0.35,"resonator_engine":"String","resonator_level":1.0,"resonator_structure":0.0,"reverb_decay":0.5,"reverb_mix":0.0,"reverb_tone":0.56,"saw_scrape":0.0,"saw_width":0.0,"string_pickup":0.0,"string_strike":0.0,"tube_breath":0.0,"tube_reed":0.0,"wavetable_bank":"Mixed","wavetable_detune":0.0}}
 > get_patch {"groups":["resonator"]}
   {"master_volume":1.0,"modified":false,"name":"","params":{"comb_polarity":"Positive","comb_tuning":0.0,"filter_drive":0.0,"filter_mode":"Low","modal_pickup":0.0,"modal_strike":0.0,"resonator_brightness":0.6,"resonator_damping":0.35,"resonator_engine":"String","resonator_level":1.0,"resonator_structure":0.0,"string_pickup":0.0,"string_strike":0.0,"tube_breath":0.0,"tube_reed":0.0}}
 > get_patch {"layer":"B"}
   failed Chimera has no layers: one patch is the whole sound. Leave out layer, mode, split_point and edit_layer.
 > get_patch {"groups":["none"]}
-  failed Unknown group "none"; options are exciter, resonator, play, lfo, envelope, arpeggiator, clock, delay, reverb, modulation
+  failed Unknown group "none"; options are exciter, resonator, play, lfo, envelope, arpeggiator, clock, delay, reverb, modulation, lfo_2, envelope_2
 > set_params {"params":{"bpm":"98.5","play_legato":true,"resonator_brightness":0.9,"resonator_engine":"modal"}}
   {"applied":{"bpm":98.5,"play_legato":true,"resonator_brightness":0.9,"resonator_engine":"Modal"}}
 > set_params {"params":{"exciter_colour":7,"exciter_shape":-1}}
@@ -27,13 +27,13 @@
 > set_modulation {"amount":-3,"destination":"brightness","slot":"8","source":"mod wheel"}
   {"enabled":true,"routes":[{"amount":0.2,"destination":"Pitch","slot":1,"source":"LFO"},{"amount":-1.0,"destination":"Brightness","slot":8,"source":"Mod Wheel"}],"slot":8}
 > set_modulation {"amount":0.5,"destination":"Brightness","slot":"mod_wheel"}
-  failed source is missing; options are Off, LFO, Envelope, Velocity, Mod Wheel, Aftertouch
+  failed source is missing; options are Off, LFO, Envelope, Velocity, Mod Wheel, Aftertouch, LFO 2, Envelope 2
 > set_modulation {"amount":0.2,"destination":"Pitch","slot":9,"source":"LFO"}
-  failed slot must be 1-8, got 9. Chimera has no slots with a fixed source: take a free one and name its source, Off, LFO, Envelope, Velocity, Mod Wheel, Aftertouch
+  failed slot must be 1-8, got 9. Chimera has no slots with a fixed source: take a free one and name its source, Off, LFO, Envelope, Velocity, Mod Wheel, Aftertouch, LFO 2, Envelope 2
 > set_modulation {"amount":0.2,"destination":"Pitch","slot":2}
-  failed source is missing; options are Off, LFO, Envelope, Velocity, Mod Wheel, Aftertouch
+  failed source is missing; options are Off, LFO, Envelope, Velocity, Mod Wheel, Aftertouch, LFO 2, Envelope 2
 > set_modulation {"amount":0.2,"destination":"Pitch","slot":2,"source":"LFO 1"}
-  failed Unknown modulation source "LFO 1"; options are Off, LFO, Envelope, Velocity, Mod Wheel, Aftertouch
+  failed Unknown modulation source "LFO 1"; options are Off, LFO, Envelope, Velocity, Mod Wheel, Aftertouch, LFO 2, Envelope 2
 > set_modulation {"amount":0.2,"destination":"Filter Cutoff","slot":2,"source":"LFO"}
   failed Unknown modulation destination "Filter Cutoff"; options are Colour, Shape, Contour, Structure, Brightness, Damping, Pitch, Level. clear_modulation turns a slot off
 > get_modulation {}
@@ -43,7 +43,7 @@
 > clear_modulation {"slot":8}
   {"enabled":false,"routes":[{"amount":0.2,"destination":"Pitch","slot":1,"source":"LFO"}],"slot":8}
 > clear_modulation {"slot":"breath"}
-  failed slot must be 1-8, got "breath". Chimera has no slots with a fixed source: take a free one and name its source, Off, LFO, Envelope, Velocity, Mod Wheel, Aftertouch
+  failed slot must be 1-8, got "breath". Chimera has no slots with a fixed source: take a free one and name its source, Off, LFO, Envelope, Velocity, Mod Wheel, Aftertouch, LFO 2, Envelope 2
 > set_arpeggiator {"bpm":98.5,"clock_divide":"1/8","enabled":true,"hold":false,"mode":"Up/Down","octaves":2,"repeats":3}
   {"applied":{"arp_enabled":true,"arp_hold":false,"arp_mode":"Up-Down","arp_range":"2 Oct","arp_repeats":"3x","bpm":98.5,"clock_divide":"1/8"}}
 > set_arpeggiator {"mode":"sideways"}
@@ -61,7 +61,7 @@
 > set_sequence {"bpm":111,"steps":[{"notes":["E2"]}]}
   {"bpm":111.0,"clock_divide":"1/8","length":1,"pattern":1,"patterns":1,"steps":[{"notes":[{"name":"E2","note":52,"velocity":100}]}],"tracks":[]}
 > set_gated_sequence {"tracks":[{"destination":"Pan","steps":[1],"track":1}]}
-  failed Track 1: Chimera's patterns cannot move "Pan"; options are Off, exciter_colour, exciter_shape, exciter_contour, exciter_level, resonator_structure, resonator_brightness, resonator_damping, resonator_level, play_glide, play_damper, lfo_rate, mod1_amount, mod2_amount, mod3_amount, mod4_amount, mod5_amount, mod6_amount, mod7_amount, mod8_amount, delay_mix, reverb_mix
+  failed Track 1: Chimera's patterns cannot move "Pan"; options are Off, exciter_colour, exciter_shape, exciter_contour, exciter_level, resonator_structure, resonator_brightness, resonator_damping, resonator_level, play_glide, play_damper, lfo_rate, lfo2_rate, mod1_amount, mod2_amount, mod3_amount, mod4_amount, mod5_amount, mod6_amount, mod7_amount, mod8_amount, delay_mix, reverb_mix
 > get_sequence {}
   {"bpm":111.0,"clock_divide":"1/8","length":1,"pattern":1,"patterns":1,"steps":[{"notes":[{"name":"E2","note":52,"velocity":100}]}],"tracks":[]}
 > clear_sequence {"sequencer":"both"}
@@ -114,9 +114,9 @@
 > load_patch {"name":"Nobody"}
   failed No patch named "Nobody"; use list_patches to see what is stored
 > list_patches {}
-  {"factory_patches":22,"folders":[{"patches":22,"path":"Factory"},{"patches":4,"path":"Factory/Arp"},{"patches":2,"path":"Factory/Bass"},{"patches":4,"path":"Factory/Keys"},{"patches":2,"path":"Factory/Lead"},{"patches":4,"path":"Factory/Mallet"},{"patches":2,"path":"Factory/Pad"},{"patches":2,"path":"Factory/Pluck"},{"patches":2,"path":"Factory/Wind"},{"patches":2,"path":"Folder"}],"loaded":"Factory/Bass/Round Bass","names":["Factory/Arp/Comb Pulse","Factory/Arp/Glass Steps","Factory/Arp/Random Drops","Factory/Arp/String Run","Factory/Bass/Round Bass","Factory/Bass/Rubber Bass","Factory/Keys/Pulse Clav","Factory/Keys/Soft Organ","Factory/Keys/Stiff Piano","Factory/Keys/Tine Keys","Factory/Lead/Glide Lead","Factory/Lead/Vowel Lead","Factory/Mallet/Marimba","Factory/Mallet/Octave Pan","Factory/Mallet/Rolled Bar","Factory/Mallet/Temple Bell","Factory/Pad/Bowed Glass","Factory/Pad/Slow Sweep","Factory/Pluck/Chorus Harp","Factory/Pluck/Nylon Pluck","Factory/Wind/Breath Flute","Factory/Wind/Hollow Reed","Folder/Saved","Folder/Tone","Mine","Users"],"total":26,"truncated":false,"user_patches":4}
+  {"factory_patches":33,"folders":[{"patches":33,"path":"Factory"},{"patches":4,"path":"Factory/Arp"},{"patches":6,"path":"Factory/Bass"},{"patches":4,"path":"Factory/Keys"},{"patches":5,"path":"Factory/Lead"},{"patches":4,"path":"Factory/Mallet"},{"patches":3,"path":"Factory/Pad"},{"patches":4,"path":"Factory/Pluck"},{"patches":3,"path":"Factory/Wind"},{"patches":2,"path":"Folder"}],"loaded":"Factory/Bass/Round Bass","names":["Factory/Arp/Comb Pulse","Factory/Arp/Glass Steps","Factory/Arp/Random Drops","Factory/Arp/String Run","Factory/Bass/Acid Line","Factory/Bass/Growl","Factory/Bass/Knock Bass","Factory/Bass/Round Bass","Factory/Bass/Rubber Bass","Factory/Bass/Sub Pulse","Factory/Keys/Drift Organ","Factory/Keys/Glass Clav","Factory/Keys/Stiff Piano","Factory/Keys/Tine Keys","Factory/Lead/Glide Lead","Factory/Lead/Step Voltage","Factory/Lead/Sync Scream","Factory/Lead/Vowel Talk","Factory/Lead/Whistler","Factory/Mallet/Marimba Phase","Factory/Mallet/Rolled Bar","Factory/Mallet/Temple Bell","Factory/Mallet/Tom Circle","Factory/Pad/Bowed Glass","Factory/Pad/Slow Sweep","Factory/Pad/Tide Choir","Factory/Pluck/Chorus Harp","Factory/Pluck/Koto Bend","Factory/Pluck/Nylon Run","Factory/Pluck/Rain Wire","Factory/Wind/Breath Flute","Factory/Wind/Hollow Reed","Factory/Wind/Overblow","Folder/Saved","Folder/Tone","Mine","Users"],"total":37,"truncated":false,"user_patches":4}
 > list_patches {"filter":"bass"}
-  {"factory_patches":2,"folders":[{"patches":22,"path":"Factory"},{"patches":4,"path":"Factory/Arp"},{"patches":2,"path":"Factory/Bass"},{"patches":4,"path":"Factory/Keys"},{"patches":2,"path":"Factory/Lead"},{"patches":4,"path":"Factory/Mallet"},{"patches":2,"path":"Factory/Pad"},{"patches":2,"path":"Factory/Pluck"},{"patches":2,"path":"Factory/Wind"},{"patches":2,"path":"Folder"}],"loaded":"Factory/Bass/Round Bass","names":["Factory/Bass/Round Bass","Factory/Bass/Rubber Bass"],"total":2,"truncated":false,"user_patches":0}
+  {"factory_patches":6,"folders":[{"patches":33,"path":"Factory"},{"patches":4,"path":"Factory/Arp"},{"patches":6,"path":"Factory/Bass"},{"patches":4,"path":"Factory/Keys"},{"patches":5,"path":"Factory/Lead"},{"patches":4,"path":"Factory/Mallet"},{"patches":3,"path":"Factory/Pad"},{"patches":4,"path":"Factory/Pluck"},{"patches":3,"path":"Factory/Wind"},{"patches":2,"path":"Folder"}],"loaded":"Factory/Bass/Round Bass","names":["Factory/Bass/Acid Line","Factory/Bass/Growl","Factory/Bass/Knock Bass","Factory/Bass/Round Bass","Factory/Bass/Rubber Bass","Factory/Bass/Sub Pulse"],"total":6,"truncated":false,"user_patches":0}
 > create_folder {"path":"Winds/Low"}
   {"folder":"Winds/Low"}
 > move_patch {"from":"Mine","to":"Winds/"}
@@ -134,11 +134,11 @@
 > set_params {"buffer":"buf1","params":{"env_attack":0.4}}
   {"applied":{"env_attack":0.4},"buffer":"buf1"}
 > set_modulation {"amount":1,"buffer":"buf1","destination":"Level","slot":1,"source":"Envelope"}
-  {"buffer":"buf1","enabled":true,"routes":[{"amount":1.0,"destination":"Level","slot":1,"source":"Envelope"}],"slot":1}
+  {"buffer":"buf1","enabled":true,"routes":[{"amount":1.0,"destination":"Level","slot":1,"source":"Envelope"},{"amount":0.3,"destination":"Colour","slot":2,"source":"Envelope"},{"amount":0.15,"destination":"Structure","slot":3,"source":"LFO 2"},{"amount":-0.3,"destination":"Damping","slot":4,"source":"Mod Wheel"}],"slot":1}
 > get_modulation {"buffer":"buf1"}
-  {"buffer":"buf1","routes":[{"amount":1.0,"destination":"Level","slot":1,"source":"Envelope"}]}
+  {"buffer":"buf1","routes":[{"amount":1.0,"destination":"Level","slot":1,"source":"Envelope"},{"amount":0.3,"destination":"Colour","slot":2,"source":"Envelope"},{"amount":0.15,"destination":"Structure","slot":3,"source":"LFO 2"},{"amount":-0.3,"destination":"Damping","slot":4,"source":"Mod Wheel"}]}
 > clear_modulation {"buffer":"buf1","slot":1}
-  {"buffer":"buf1","enabled":false,"routes":[],"slot":1}
+  {"buffer":"buf1","enabled":false,"routes":[{"amount":0.3,"destination":"Colour","slot":2,"source":"Envelope"},{"amount":0.15,"destination":"Structure","slot":3,"source":"LFO 2"},{"amount":-0.3,"destination":"Damping","slot":4,"source":"Mod Wheel"}],"slot":1}
 > set_arpeggiator {"buffer":"buf1","enabled":true}
   {"applied":{"arp_enabled":true},"buffer":"buf1"}
 > set_layer_setup {"buffer":"buf1","master_volume":0.25}
@@ -146,9 +146,9 @@
 > set_layer_setup {"buffer":"buf1","mode":"stack"}
   failed Chimera has no layers: one patch is the whole sound. Leave out layer, mode, split_point and edit_layer. master_volume can be set.
 > set_sequence {"bpm":88,"buffer":"buf1","steps":[{"notes":["A1"]}]}
-  {"bpm":88.0,"buffer":"buf1","clock_divide":"1/8","length":1,"pattern":1,"patterns":1,"steps":[{"notes":[{"name":"A1","note":45,"velocity":100}]}],"tracks":[]}
+  {"bpm":88.0,"buffer":"buf1","clock_divide":"1/16","length":1,"pattern":2,"patterns":2,"steps":[{"notes":[{"name":"A1","note":45,"velocity":100}]}],"tracks":[]}
 > get_patch {"buffer":"buf1","groups":["envelope","arpeggiator"]}
-  {"buffer":"buf1","name":"Factory/Bass/Round Bass","params":{"arp_enabled":true,"arp_hold":false,"arp_mode":"Up","arp_range":"1 Oct","arp_relatch":false,"arp_repeats":"1x","env_attack":0.4,"env_decay":0.6,"env_release":0.5,"env_sustain":0.0}}
+  {"buffer":"buf1","name":"Factory/Bass/Round Bass","params":{"arp_enabled":true,"arp_hold":false,"arp_mode":"Up","arp_range":"1 Oct","arp_relatch":false,"arp_repeats":"1x","env_attack":0.4,"env_decay":0.599,"env_release":0.575,"env_sustain":0.0}}
 > get_patch {"buffer":"buf3","groups":["arpeggiator"]}
   {"buffer":"buf3","name":"Factory/Arp/String Run","params":{"arp_enabled":false,"arp_hold":false,"arp_mode":"Up","arp_range":"2 Oct","arp_relatch":false,"arp_repeats":"1x"}}
 > save_patch {"buffer":"buf1"}
@@ -203,32 +203,43 @@ history
   {"Ai":"clear_sequence"} "patterns.list[0].rows: ... -> ..." ""
   {"Ai":"new_patch"} "arp.enabled, arp.mode, arp.range and 12 more" "Folder/Tone"
   {"Ai":"set_params"} "exciter.level: 1 -> 0.5" "Folder/Saved"
-  {"Ai":"load_patch"} "exciter.colour, exciter.engine, exciter.level and 8 more" "Factory/Bass/Round Bass"
+  {"Ai":"load_patch"} "Program replaced" "Factory/Bass/Round Bass"
   {"Ai":"apply_buffer"} "slower" "Factory/Bass/Round Bass"
-  {"Ai":"init_patch"} "arp.enabled, clock.bpm, envelope.attack and 9 more" "Factory/Bass/Round Bass"
+  {"Ai":"init_patch"} "Program replaced" "Factory/Bass/Round Bass"
 library
   patches/Factory/Arp/Comb Pulse.chimera
   patches/Factory/Arp/Glass Steps.chimera
   patches/Factory/Arp/Random Drops.chimera
   patches/Factory/Arp/String Run.chimera
+  patches/Factory/Bass/Acid Line.chimera
+  patches/Factory/Bass/Growl.chimera
+  patches/Factory/Bass/Knock Bass.chimera
   patches/Factory/Bass/Round Bass.chimera
   patches/Factory/Bass/Rubber Bass.chimera
-  patches/Factory/Keys/Pulse Clav.chimera
-  patches/Factory/Keys/Soft Organ.chimera
+  patches/Factory/Bass/Sub Pulse.chimera
+  patches/Factory/Keys/Drift Organ.chimera
+  patches/Factory/Keys/Glass Clav.chimera
   patches/Factory/Keys/Stiff Piano.chimera
   patches/Factory/Keys/Tine Keys.chimera
   patches/Factory/Lead/Glide Lead.chimera
-  patches/Factory/Lead/Vowel Lead.chimera
-  patches/Factory/Mallet/Marimba.chimera
-  patches/Factory/Mallet/Octave Pan.chimera
+  patches/Factory/Lead/Step Voltage.chimera
+  patches/Factory/Lead/Sync Scream.chimera
+  patches/Factory/Lead/Vowel Talk.chimera
+  patches/Factory/Lead/Whistler.chimera
+  patches/Factory/Mallet/Marimba Phase.chimera
   patches/Factory/Mallet/Rolled Bar.chimera
   patches/Factory/Mallet/Temple Bell.chimera
+  patches/Factory/Mallet/Tom Circle.chimera
   patches/Factory/Pad/Bowed Glass.chimera
   patches/Factory/Pad/Slow Sweep.chimera
+  patches/Factory/Pad/Tide Choir.chimera
   patches/Factory/Pluck/Chorus Harp.chimera
-  patches/Factory/Pluck/Nylon Pluck.chimera
+  patches/Factory/Pluck/Koto Bend.chimera
+  patches/Factory/Pluck/Nylon Run.chimera
+  patches/Factory/Pluck/Rain Wire.chimera
   patches/Factory/Wind/Breath Flute.chimera
   patches/Factory/Wind/Hollow Reed.chimera
+  patches/Factory/Wind/Overblow.chimera
   patches/Folder/From buffer.chimera
   patches/Folder/Saved.chimera
   patches/Folder/Tone.chimera

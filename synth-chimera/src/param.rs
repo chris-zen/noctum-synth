@@ -100,6 +100,15 @@ pub enum ParamId {
     CombTuning,
     TubeBreath,
     TubeReed,
+    Lfo2Rate,
+    Lfo2Wave,
+    Lfo2Retrigger,
+    Lfo2ClockSync,
+    Lfo2SyncDivision,
+    Envelope2Attack,
+    Envelope2Decay,
+    Envelope2Sustain,
+    Envelope2Release,
 }
 
 /// The source, destination and amount of each route of the matrix.
@@ -115,7 +124,7 @@ pub const MOD_SLOT_PARAMS: [[ParamId; 3]; MOD_SLOTS] = {
 
 impl ParamId {
     /// Every parameter in index order.
-    pub const ALL: [Self; 82] = [
+    pub const ALL: [Self; 91] = [
         Self::ExciterEngine,
         Self::ExciterColour,
         Self::ExciterShape,
@@ -198,6 +207,15 @@ impl ParamId {
         Self::CombTuning,
         Self::TubeBreath,
         Self::TubeReed,
+        Self::Lfo2Rate,
+        Self::Lfo2Wave,
+        Self::Lfo2Retrigger,
+        Self::Lfo2ClockSync,
+        Self::Lfo2SyncDivision,
+        Self::Envelope2Attack,
+        Self::Envelope2Decay,
+        Self::Envelope2Sustain,
+        Self::Envelope2Release,
     ];
 
     /// The route of the matrix that the parameter is of, from 0, and which of
@@ -679,9 +697,79 @@ const LAST_SPECS: [ParamSpec; ParamId::ALL.len() - ParamId::LfoClockSync as usiz
         RESONATOR,
         "Tube resonator only. Stiffness of the reed: -1 soft, speaks with little breath, reedy and loud; 1 stiff, needs more breath and is pure, almost a sine. Heard with a long noise (exciter_contour above 0.5), which is what blows the reed.",
     ),
+    amount(
+        ParamId::Lfo2Rate,
+        "lfo2_rate",
+        "LFO 2 Rate",
+        LFO2,
+        "Speed of the second LFO, from 0.05 to 30 Hz by equal ratios. Used when lfo2_clock_sync is off.",
+    ),
+    choice(
+        ParamId::Lfo2Wave,
+        "lfo2_wave",
+        "LFO 2 Wave",
+        LFO2,
+        5,
+        |index| lfo_wave_name(LfoWaveform::from_index(index)),
+        "Shape of the second LFO. Triangle and Random swing both ways, the others from 0 up.",
+    ),
+    ParamSpec {
+        kind: ParamKind::Toggle,
+        ..amount(
+            ParamId::Lfo2Retrigger,
+            "lfo2_retrigger",
+            "LFO 2 Retrigger",
+            LFO2,
+            "On: every strike starts the second LFO anew. Off: it runs on from note to note.",
+        )
+    },
+    toggle(
+        ParamId::Lfo2ClockSync,
+        "lfo2_clock_sync",
+        "LFO 2 Clock Sync",
+        LFO2,
+        "On: lfo2_sync_division at the tempo takes the place of lfo2_rate.",
+    ),
+    choice(
+        ParamId::Lfo2SyncDivision,
+        "lfo2_sync_division",
+        "LFO 2 Division",
+        LFO2,
+        LfoSyncDivision::ALL.len(),
+        |index| LfoSyncDivision::from_index(index).name(),
+        "Length of a cycle of the second LFO in steps of clock_divide, when it is synced.",
+    ),
+    amount(
+        ParamId::Envelope2Attack,
+        "env2_attack",
+        "Env 2 Attack",
+        ENVELOPE2,
+        "Attack of the second modulation envelope, from 1 ms to 10 s by equal ratios.",
+    ),
+    amount(
+        ParamId::Envelope2Decay,
+        "env2_decay",
+        "Env 2 Decay",
+        ENVELOPE2,
+        "Decay of the second envelope to its sustain, from 1 ms to 10 s.",
+    ),
+    amount(
+        ParamId::Envelope2Sustain,
+        "env2_sustain",
+        "Env 2 Sustain",
+        ENVELOPE2,
+        "Where the second envelope stays while the key is held.",
+    ),
+    amount(
+        ParamId::Envelope2Release,
+        "env2_release",
+        "Env 2 Release",
+        ENVELOPE2,
+        "Release of the second envelope after the key, from 1 ms to 10 s.",
+    ),
 ];
 
-const SOURCE_DESCRIPTION: &str = "What moves the destination of this route; Off turns the route off. LFO, the modulation Envelope, the key's Velocity, the Mod Wheel (CC 1) or Aftertouch.";
+const SOURCE_DESCRIPTION: &str = "What moves the destination of this route; Off turns the route off. LFO, the modulation Envelope, the key's Velocity, the Mod Wheel (CC 1), Aftertouch, or the second LFO or envelope.";
 const DESTINATION_DESCRIPTION: &str = "What this route moves: a macro of the exciter (Colour, Shape, Contour) or the resonator (Structure, Brightness, Damping), the Pitch or the Level.";
 const AMOUNT_DESCRIPTION: &str = "How far, from -1 to 1. To a macro: the share of its range that a full source adds. To the pitch: 24 semitones times the cube, so 0.35 is about a semitone and 0.2 a gentle vibrato. To the level: a depth below Resonator Level; above 0 the source opens it from 1 minus the amount up to full, below 0 the source turns it down.";
 
@@ -761,6 +849,8 @@ const RESONATOR: &str = "resonator";
 const PLAY: &str = "play";
 const LFO: &str = "lfo";
 const ENVELOPE: &str = "envelope";
+const LFO2: &str = "lfo_2";
+const ENVELOPE2: &str = "envelope_2";
 const MODULATION: &str = "modulation";
 const ARPEGGIATOR: &str = "arpeggiator";
 const CLOCK: &str = "clock";

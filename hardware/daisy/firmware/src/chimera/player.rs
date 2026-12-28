@@ -142,7 +142,7 @@ mod tests {
     const SAMPLE_RATE: f32 = 48_000.0;
     const BLOCKS_PER_SECOND: usize = 1_500;
     /// "Arp/String Run".
-    const ARP_PROGRAM: u8 = 18;
+    const ARP_PROGRAM: u8 = 29;
 
     #[test]
     fn a_program_change_plays_that_factory_patch() {

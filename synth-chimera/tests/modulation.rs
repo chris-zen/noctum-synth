@@ -324,13 +324,13 @@ fn messages_set_routes_by_number_and_bad_ones_are_ignored() {
 
     for ignored in [
         set(8, route(true, 1, 1, 0.5)),
-        set(2, route(true, 6, 1, 0.5)),
+        set(2, route(true, 8, 1, 0.5)),
         set(2, route(true, 1, 8, 0.5)),
         set(2, route(true, 1, 1, f32::NAN)),
         ControlMessage::SetModulationSource {
             target,
             slot: 2,
-            source: ModSourceIndex(6),
+            source: ModSourceIndex(8),
         },
         ControlMessage::SetModulationDestination {
             target,

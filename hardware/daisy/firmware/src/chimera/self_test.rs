@@ -49,12 +49,12 @@ const QUIETEST_PEAK: f32 = 0.01;
 /// Share of the stack that is to stay free, in percent.
 const FREE_STACK_PERCENT: usize = 25;
 /// "Arp/String Run".
-const ARP_PROGRAM: u8 = 18;
+const ARP_PROGRAM: u8 = 29;
 /// "Mallet/Temple Bell", which rings for long.
-const RINGING_PROGRAM: u8 = 14;
-/// "Arp/Glass Steps", one of the two that cost most.
-const HEAVY_PROGRAM: u8 = 19;
-/// "Bass/Rubber Bass", the one that costs least.
+const RINGING_PROGRAM: u8 = 20;
+/// "Arp/Glass Steps", a modal resonator that the modulation keeps moving.
+const HEAVY_PROGRAM: u8 = 30;
+/// "Bass/Rubber Bass", a cheap one: FM into the filter.
 const LIGHT_PROGRAM: u8 = 1;
 /// More than there are sectors, so that the last ones have to erase.
 const SAVES: u8 = 150;

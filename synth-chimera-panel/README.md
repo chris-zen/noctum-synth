@@ -6,7 +6,7 @@ out what it asks through `Host`, and draws the frames it gives.
 
 ## Screens
 
-- **Parameters**: EXCITER, RESONATOR, PLAY, ENV, LFO, ARP, CLOCK, DELAY, REVERB,
+- **Parameters**: EXCITER, RESONATOR, PLAY, ENV, LFO, ENV 2, LFO 2, ARP, CLOCK, DELAY, REVERB,
   MISC. The first two show the model's name and picture. Their Model key (or a
   click of the control encoder, or shift with the first value encoder) chooses the
   model, and More gives the knobs of the chosen one. A thin arc outside a knob

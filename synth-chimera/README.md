@@ -9,10 +9,10 @@ swapped. `#![no_std]`.
 [ Exciter ] -> [ Resonator ] -> [ Amp ] -> [ Delay ] -> [ Reverb ]
 ```
 
-An LFO, an envelope, velocity, the mod wheel and aftertouch [modulate](#modulation)
+Two LFOs, two envelopes, velocity, the mod wheel and aftertouch [modulate](#modulation)
 the macros, the pitch and the level. An
 [arpeggiator](#arpeggiator) plays the held keys, and a [sequencer](#sequencer) plays
-patterns. They share one [clock](#clock) with the LFO and the delay, and the [delay and reverb](#effects) are off until a
+patterns. They share one [clock](#clock) with the LFOs and the delay, and the [delay and reverb](#effects) are off until a
 patch turns them up.
 
 [`synth-desktop-chimera`](../synth-desktop-chimera) is its desktop app, and
@@ -199,6 +199,7 @@ Eight routes, each a source, a destination and an amount from -1 to 1.
 | --- | --- |
 | LFO | Triangle and Random from -1 to 1; Saw, Reverse Saw and Square from 0 to 1. 0.05 to 30 Hz, or a length [at the tempo](#clock); with Retrigger every strike starts it anew |
 | Envelope | 0 to 1: an ADSR of its own, times from 1 ms to 10 s, started by every strike (not by a legato key) |
+| LFO 2, Envelope 2 | A second of each, with settings of its own (`lfo2_`, `env2_`). They run only while a route takes them |
 | Velocity | 0 to 1, of the key |
 | Mod Wheel | 0 to 1, CC 1 |
 | Aftertouch | 0 to 1. The synth is mono, so polyphonic aftertouch counts as the channel's |
@@ -216,7 +217,7 @@ and the level is smoothed per sample. A change of a route or of the envelope
 takes 5 ms, so that it does not click. Without a route from them the wheel and
 aftertouch change nothing, so patches from before sound the same, bit for bit.
 
-There is one source per route: the wheel cannot scale the depth of the LFO.
+There is one source per route: the wheel cannot scale the depth of an LFO.
 
 ## Clock
 
@@ -270,7 +271,7 @@ that starts sounds, and after it a held key sounds again.
 - **Patterns are apart from the patch.** `SynthEngine::set_patterns` hands over a
   `PatternBank`, `apply_patch` leaves it alone, and `take_used_patterns` gives the old
   ones back, so the audio thread frees nothing.
-- **What a row can move**: the ten knobs, the LFO's rate, the amounts of the eight
+- **What a row can move**: the ten knobs, the rates of the two LFOs, the amounts of the eight
   routes and the mixes of the delay and the reverb (`PATTERN_TARGETS`), besides the
   pattern's own glide. A row holds its target by the number of the parameter. A step at
   100% with the row at 100% moves it by its whole range; rows on the same one add up.
@@ -505,22 +506,31 @@ cargo run --release -p synth-tools --bin chimera_loudness -- --max-spread 25
 
 ## Factory patches
 
-`FACTORY_PATCHES` are 22 patches in the folders Bass, Lead, Wind, Keys, Pluck,
+`FACTORY_PATCHES` are 33 patches in the folders Bass, Lead, Wind, Keys, Pluck,
 Mallet, Pad and Arp, with every exciter and every resonator in at least one. They are
 constants of the crate, so a host needs neither files nor `serde` to have them;
 the desktop app writes them into its library's read-only `Factory` folder.
+
+Each comes with a [`Sequence`](src/factory/sequence.rs): notes and rows that move
+parameters, in steps of their own length so that they drift against each other.
+`FactoryPatch::program` gives the patch with it as a pattern. Most run free: Play
+starts them, keys transpose them, and while stopped the keys play the sound. The
+arpeggiated ones have rows that keys start.
 
 `tests/factory.rs` checks that each one stays finite and under 0.9 of full
 scale (held keys too, for 10 s at the keys where pads build up), falls silent
 after its keys, that no controller detunes it, that a bass is heard at the
 pitch of its key, and that they are within 7 dB of each other
-(5.7 dB now: loudest 100 ms, K-weighted, mean of notes 36, 48 and 60, velocity
+(6.8 dB now: loudest 100 ms, K-weighted, mean of notes 36, 48 and 60, velocity
 0.8). After a change of an engine, a macro law or a patch, run it with
 `--nocapture` for the levels, and listen:
 
 ```bash
 cargo run --release -p synth-tools --bin chimera_render -- --factory
+cargo run --release -p synth-tools --bin chimera_render -- --sequences
 ```
+
+`tests/factory_sequences.rs` plays every sequence: heard, under 0.9, silent after Stop.
 
 ## Frozen format
 
@@ -545,7 +555,7 @@ choice that the build does not know: unknown fields are passed over, an unknown
 choice fails the load. Anything else, such as another meaning, range or default
 of a parameter, takes a new `schema_version` and code that reads version 1.
 
-A host without files stores a `NamedPatch`: `encode` makes 356 bytes of the name
+A host without files stores a `NamedPatch`: `encode` makes 392 bytes of the name
 and every parameter in the order of `ParamId`, and `decode` reads them back by the
 same rules. The layout is in [`src/record.rs`](src/record.rs) and is frozen too; the
 Daisy firmware keeps its user patches so.
