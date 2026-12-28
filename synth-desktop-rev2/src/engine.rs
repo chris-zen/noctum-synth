@@ -91,6 +91,8 @@ pub enum FeedbackMessage {
     },
     /// Patterns that the audio thread is done with, sent back to be freed here.
     UsedPatterns(Box<ProgramPatterns>),
+    /// The messages of an [`AudioCommand::Changes`], sent back likewise.
+    UsedChanges(Box<[ControlMessage]>),
 }
 
 pub struct SynthEngineFeedback {
@@ -119,9 +121,16 @@ impl SynthEngineFeedback {
 
     /// Leaves the freeing of `patterns` to the thread that reads the feedback.
     pub fn return_patterns(&mut self, patterns: Box<ProgramPatterns>) {
-        if let Err(PushError::Full(message)) =
-            self.sender.push(FeedbackMessage::UsedPatterns(patterns))
-        {
+        self.return_used(FeedbackMessage::UsedPatterns(patterns));
+    }
+
+    /// Leaves the freeing of `changes` to the thread that reads the feedback.
+    pub fn return_changes(&mut self, changes: Box<[ControlMessage]>) {
+        self.return_used(FeedbackMessage::UsedChanges(changes));
+    }
+
+    fn return_used(&mut self, message: FeedbackMessage) {
+        if let Err(PushError::Full(message)) = self.sender.push(message) {
             // Nobody reads the feedback. Freeing it here could block.
             std::mem::forget(message);
         }
@@ -179,6 +188,7 @@ impl SynthEngineView {
                     }] = status;
                 }
                 FeedbackMessage::UsedPatterns(patterns) => drop(patterns),
+                FeedbackMessage::UsedChanges(changes) => drop(changes),
             }
         }
     }
@@ -241,6 +251,9 @@ pub enum AudioCommand {
     /// Layer A of a program, for one layer. Its patterns are layer A's, and all
     /// of them come back as with [`Self::Program`].
     LayerProgram(LayerId, LayerPatch, Box<ProgramPatterns>),
+    /// Changes to the program that plays, all for one callback. The audio thread
+    /// sends them back with [`SynthEngineFeedback::return_changes`].
+    Changes(Box<[ControlMessage]>),
 }
 
 type ControlProducer = rtrb::Producer<AudioCommand>;
@@ -759,6 +772,28 @@ impl SynthEngineControl {
         muted: bool,
     ) {
         self.reload_program(patch, edit_layer, muted);
+        let _ = self.midi_output.send_program(patch);
+        self.midi_output.send_edit_layer(edit_layer);
+    }
+
+    /// Brings the engine from the program that plays to `patch` by `changes`, so
+    /// that a running pattern plays on. The MIDI output gets the whole program
+    /// and the edit layer, as from [`Self::reload_program_preserving_edit`].
+    pub fn change_program_in_place(
+        &self,
+        changes: Vec<ControlMessage>,
+        patch: &Program,
+        edit_layer: LayerId,
+        muted: bool,
+    ) {
+        self.midi_output.set_master_bpm(patch.layer(edit_layer).bpm);
+        push_waiting(
+            &self.sender,
+            AudioCommand::Changes(changes.into_boxed_slice()),
+        );
+        if muted {
+            self.mute_all_layers();
+        }
         let _ = self.midi_output.send_program(patch);
         self.midi_output.send_edit_layer(edit_layer);
     }
