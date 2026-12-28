@@ -42,10 +42,10 @@ pub struct Patches<'a> {
     /// Whether the program under the cursor can be saved over.
     pub save: bool,
     /// Whether the host stores programs, so that starting again from the init
-    /// patch and playing are offered.
+    /// patch is offered.
     pub actions: bool,
-    /// Whether the sequencer runs, for the Play button of an instrument that
-    /// has one.
+    /// Whether the sequencer runs, for the Play button, or `None` for a list
+    /// without one.
     pub playing: Option<bool>,
     /// The save waiting for an answer.
     pub confirm: Option<Confirm<'a>>,
@@ -91,10 +91,10 @@ impl Patches<'_> {
         }
         if self.actions {
             chip(canvas, 2, format_args!("Init"), false);
-            if let Some(playing) = self.playing {
-                let play = if playing { "Stop" } else { "Play" };
-                chip(canvas, 3, format_args!("{play}"), playing);
-            }
+        }
+        if let Some(playing) = self.playing {
+            let play = if playing { "Stop" } else { "Play" };
+            chip(canvas, 3, format_args!("{play}"), playing);
         }
     }
 }

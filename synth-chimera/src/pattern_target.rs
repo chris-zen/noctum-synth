@@ -1,6 +1,6 @@
 //! What the parameter rows of a pattern can move.
 
-use synth_core::control::ModDestinationIndex;
+use synth_core::{control::ModDestinationIndex, param::ParamIndex};
 
 use crate::param::ParamId;
 
@@ -38,11 +38,24 @@ pub const fn pattern_target_index(id: ParamId) -> ModDestinationIndex {
     ModDestinationIndex(id as u8)
 }
 
+/// A bit for the number of each of [`PATTERN_TARGETS`]: a search of the list for
+/// every row of a pattern takes kilobytes of the firmware's code.
+const TARGET_BITS: u128 = {
+    let mut bits = 0;
+    let mut at = 0;
+    while at < PATTERN_TARGETS.len() {
+        bits |= 1 << pattern_target_index(PATTERN_TARGETS[at]).0;
+        at += 1;
+    }
+    bits
+};
+
 /// The target of that number, or `None` for a parameter that patterns leave alone.
 pub fn pattern_target(index: ModDestinationIndex) -> Option<ParamId> {
-    PATTERN_TARGETS
-        .into_iter()
-        .find(|&id| pattern_target_index(id) == index)
+    let is_target = TARGET_BITS.checked_shr(u32::from(index.0))? & 1 != 0;
+    is_target
+        .then(|| ParamId::from_index(ParamIndex(u16::from(index.0))))
+        .flatten()
 }
 
 #[cfg(test)]

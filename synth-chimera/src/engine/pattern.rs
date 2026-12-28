@@ -256,7 +256,10 @@ where
     /// Stops a pattern that keys run if the last one is gone, also one that the pedal
     /// held.
     pub(super) fn follow_released_keys(&mut self) {
-        if !self.holds_keys() {
+        // While the arpeggiator has the keys, the notes that it ends say nothing
+        // about them: see `follow_arp`. A step of each key does end.
+        let arp_plays = self.arp_has_keys && !self.pattern.steps_with_keys();
+        if !arp_plays && !self.holds_keys() {
             let ended = self.pattern.set_keys_held(false);
             self.end_pattern_notes(ended);
         }
@@ -271,6 +274,26 @@ where
     /// Whether a pattern that runs free plays.
     pub(super) fn sequence_active(&self) -> bool {
         self.pattern.is_running() && self.pattern.is_in_use() && self.pattern.runs_free()
+    }
+
+    /// Has a pattern that keys run, and that only moves parameters, run while the
+    /// arpeggiator, which has the keys, `plays`. One with notes would play over it.
+    pub(super) fn follow_arp(&mut self, plays: bool) {
+        if self.pattern.runs_free() || self.pattern.steps_with_keys() {
+            return;
+        }
+        let playing = self.patterns.current().and_then(|patterns| {
+            let bank: &PatternBank = patterns.borrow();
+            bank.get(self.pattern.playing())
+        });
+        let only_moves = playing.is_some_and(|pattern| {
+            let mut rows = pattern.rows.iter();
+            rows.all(|row| row.settings.param().is_some())
+        });
+        if only_moves {
+            let ended = self.pattern.set_keys_held(plays);
+            self.end_pattern_notes(ended);
+        }
     }
 
     /// Stops a pattern that keys run, as the arpeggiator takes them.

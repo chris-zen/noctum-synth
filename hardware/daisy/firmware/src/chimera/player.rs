@@ -1,13 +1,19 @@
-//! The engine with what the firmware adds to it: programs by number and a MIDI
-//! clock that is followed while it comes.
+//! The engine with what the firmware adds to it: programs by number, the
+//! sequences of the factory patches, and a MIDI clock that is followed while it
+//! comes.
 
 use synth_chimera::{GlobalParam, Patch, SynthEngine, midi::RESET};
-use synth_core::{ControlMessage, midi::clock::MidiRealtimeEvent};
+use synth_core::{
+    ControlMessage,
+    control::{LayerTarget, TransportCommand},
+    midi::clock::MidiRealtimeEvent,
+};
 
 use crate::chimera::{
     clock::ClockWatch,
     program::{Program, Programs},
     queue::{Event, EventQueue},
+    sequences::{FactoryBanks, Sequences},
 };
 
 /// Frames of a block, stereo and interleaved.
@@ -28,17 +34,24 @@ pub struct Player<'a, Memory> {
     engine: SynthEngine<Memory>,
     clock: ClockWatch,
     programs: &'a Programs<'a>,
+    sequences: Sequences,
     /// The one that the sound was made from; none after Init.
     program: Option<Program>,
 }
 
 impl<'a, Memory: AsMut<[f32]>> Player<'a, Memory> {
     /// Starts with `program`.
-    pub fn new(engine: SynthEngine<Memory>, programs: &'a Programs<'a>, program: Program) -> Self {
+    pub fn new(
+        engine: SynthEngine<Memory>,
+        programs: &'a Programs<'a>,
+        banks: FactoryBanks,
+        program: Program,
+    ) -> Self {
         let mut player = Self {
             engine,
             clock: ClockWatch::default(),
             programs,
+            sequences: Sequences::new(banks),
             program: Some(program),
         };
         player.load(program);
@@ -85,6 +98,7 @@ impl<'a, Memory: AsMut<[f32]>> Player<'a, Memory> {
             }
             Event::Init => {
                 self.engine.apply_patch(&Patch::DEFAULT);
+                self.sequences.play(&mut self.engine, None);
                 self.program = None;
                 Some(Change::Patch(None))
             }
@@ -96,14 +110,34 @@ impl<'a, Memory: AsMut<[f32]>> Player<'a, Memory> {
                 None
             }
             Event::Control(message) => {
-                if let ControlMessage::MidiRealtime(MidiRealtimeEvent::TimingClock { .. }) = message
-                    && let Some(mode) = self.clock.tick()
-                {
-                    self.engine.handle_control(GlobalParam::MidiClockMode(mode));
+                if let ControlMessage::MidiRealtime(event) = message {
+                    self.watch_clock(event);
                 }
                 self.engine.handle_control(message);
                 Some(Change::Control(message))
             }
+        }
+    }
+
+    /// Gets the engine ready for a clock message: it takes ticks, Start and
+    /// Stop only as a slave.
+    fn watch_clock(&mut self, event: MidiRealtimeEvent) {
+        let mode = match event {
+            MidiRealtimeEvent::TimingClock { .. } => self.clock.tick(),
+            MidiRealtimeEvent::Start | MidiRealtimeEvent::Continue => self.clock.start(),
+            MidiRealtimeEvent::Stop => {
+                // Without a clock, the engine would not hear it.
+                if !self.clock.is_following() {
+                    self.engine.handle_control(ControlMessage::RunSequencer {
+                        target: LayerTarget::Edit,
+                        command: TransportCommand::Stop,
+                    });
+                }
+                None
+            }
+        };
+        if let Some(mode) = mode {
+            self.engine.handle_control(GlobalParam::MidiClockMode(mode));
         }
     }
 
@@ -113,6 +147,11 @@ impl<'a, Memory: AsMut<[f32]>> Player<'a, Memory> {
             return false;
         };
         self.engine.apply_patch(&patch);
+        let factory = match program {
+            Program::Factory(number) => Some(number),
+            Program::User(_) => None,
+        };
+        self.sequences.play(&mut self.engine, factory);
         self.program = Some(program);
         true
     }
@@ -135,9 +174,11 @@ mod tests {
 
     use synth_chimera::{FACTORY_PATCHES, delay_memory_len};
 
-    use crate::chimera::{midi::MidiReader, storage::SLOTS};
+    use crate::chimera::{midi::MidiReader, sequences, storage::SLOTS};
 
     use super::*;
+
+    use synth_core::{midi::clock::MidiClockMode, sequencer::Pattern};
 
     const SAMPLE_RATE: f32 = 48_000.0;
     const BLOCKS_PER_SECOND: usize = 1_500;
@@ -153,6 +194,92 @@ mod tests {
         // There is none of this number.
         send(&mut player, &[0xc0, 127]);
         assert_eq!(player.engine().patch(), &FACTORY_PATCHES[7].patch);
+    }
+
+    #[test]
+    fn every_factory_program_brings_its_sequence() {
+        let mut player = player();
+        // Twice over, so that each bank has been there and back.
+        for _ in 0..2 {
+            for (number, factory) in (0..).zip(&FACTORY_PATCHES) {
+                send(&mut player, &[0xc0, number]);
+                assert_eq!(sequence(&player), Some(&factory.pattern()));
+            }
+        }
+        player.apply(Event::Init);
+        assert_eq!(sequence(&player), None);
+        send(&mut player, &[0xc0, 0]);
+        assert_eq!(sequence(&player), Some(&FACTORY_PATCHES[0].pattern()));
+    }
+
+    #[test]
+    fn play_runs_the_sequence_and_keys_transpose_it() {
+        let mut player = player();
+        assert!(!player.engine().sequencer_running());
+        transport(&mut player, TransportCommand::Start);
+        assert!(render(&mut player, 20) > 0.02);
+        // "Round Bass" starts on its root.
+        assert_eq!(player.engine().held_note(), Some(36));
+
+        // An octave above middle C: the third step, 16ths at 108 beats per
+        // minute, is the next note.
+        send(&mut player, &[0x90, 72, 100]);
+        render(&mut player, 430);
+        assert_eq!(player.engine().held_note(), Some(48));
+
+        send(&mut player, &[0x80, 72, 0]);
+        transport(&mut player, TransportCommand::Stop);
+        render(&mut player, 20 * BLOCKS_PER_SECOND);
+        assert!(!player.engine().is_sounding());
+    }
+
+    /// It waits for the next program that has one.
+    #[test]
+    fn a_program_without_a_sequence_leaves_the_transport_on() {
+        let mut player = player();
+        transport(&mut player, TransportCommand::Start);
+        render(&mut player, 100);
+        player.apply(Event::Init);
+        assert!(player.engine().sequencer_running());
+        render(&mut player, 10 * BLOCKS_PER_SECOND);
+        assert_eq!(render(&mut player, BLOCKS_PER_SECOND), 0.0);
+        send(&mut player, &[0xc0, 3]);
+        render(&mut player, 100);
+        assert!(render(&mut player, BLOCKS_PER_SECOND) > 0.02);
+    }
+
+    #[test]
+    fn midi_start_and_stop_run_the_sequence_without_a_clock() {
+        let mut player = player();
+        send(&mut player, &[0xfa]);
+        // Longer than a tick is waited for: it then plays at its own tempo.
+        render(&mut player, BLOCKS_PER_SECOND);
+        assert_eq!(player.engine().midi_clock_mode(), MidiClockMode::Off);
+        let early = player.engine().pattern_position();
+        render(&mut player, BLOCKS_PER_SECOND);
+        assert!(early.is_some());
+        assert_ne!(player.engine().pattern_position(), early);
+
+        send(&mut player, &[0xfc]);
+        assert!(!player.engine().sequencer_running());
+        // Also one that the panel started.
+        transport(&mut player, TransportCommand::Start);
+        send(&mut player, &[0xfc]);
+        assert!(!player.engine().sequencer_running());
+    }
+
+    #[test]
+    fn midi_start_waits_for_the_first_tick_of_its_clock() {
+        let mut player = player();
+        send(&mut player, &[0xfa]);
+        render(&mut player, 25);
+        assert!(player.engine().sequencer_running());
+        assert_eq!(player.engine().held_note(), None);
+        tick_clock(&mut player, 0);
+        render(&mut player, 1);
+        assert_eq!(player.engine().held_note(), Some(36));
+        send(&mut player, &[0xfc]);
+        assert!(!player.engine().sequencer_running());
     }
 
     #[test]
@@ -345,7 +472,23 @@ mod tests {
         let engine = SynthEngine::new(SAMPLE_RATE, memory).unwrap();
         let user = Box::leak(Box::new([const { None }; SLOTS]));
         let programs = Box::leak(Box::new(Programs::new(user)));
-        Player::new(engine, programs, Program::Factory(0))
+        let banks = core::array::from_fn(|number| {
+            let slot = Box::leak(Box::new_uninit());
+            Some(sequences::build(slot, number))
+        });
+        Player::new(engine, programs, banks, Program::Factory(0))
+    }
+
+    fn transport(player: &mut Player<Vec<f32>>, command: TransportCommand) {
+        player.apply(Event::Control(ControlMessage::RunSequencer {
+            target: LayerTarget::Edit,
+            command,
+        }));
+    }
+
+    /// The pattern that the engine has, if it has one.
+    fn sequence<'p>(player: &'p Player<'_, Vec<f32>>) -> Option<&'p Pattern> {
+        Some(player.engine().patterns()?.selected())
     }
 
     fn send(player: &mut Player<Vec<f32>>, message: &[u8]) {

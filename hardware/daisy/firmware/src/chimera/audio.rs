@@ -21,6 +21,7 @@ use crate::{
         player::{BLOCK_SAMPLES, Change, Player},
         program::{Program, Programs},
         queue::EventQueue,
+        sequences::FactoryBanks,
         storage::hardware::CAN_WRITE,
     },
     fatal, indicator,
@@ -35,10 +36,9 @@ pub const DELAY_SAMPLES: usize = delay_memory_len(SAMPLE_RATE_HZ);
 /// has. The rest is for the interrupts above this task, USB and the screen.
 pub const MOST_CYCLES: u32 = BLOCK_CYCLE_BUDGET / 10 * 8;
 /// What rendering takes at its most, with the copies to codec, USB and screen:
-/// 6,906 cycles a sample in `bench-chimera`, while both engines and all knobs
-/// change, the engines are at their dearest settings and both effects are on.
-/// See PERFORMANCE.md.
-const WORST_RENDER_CYCLES: u32 = 230_000;
+/// 236,224 cycles in `bench-chimera` for the dearest case with a full pattern,
+/// with both effects on, and about 9,000 for the copies. See PERFORMANCE.md.
+const WORST_RENDER_CYCLES: u32 = 245_000;
 /// What the events of a block may take before the last of them. Fixed, and not
 /// what recent blocks have left: a program or a note among the events can make
 /// this very block's rendering several times dearer than theirs was.
@@ -67,10 +67,11 @@ pub fn init_player(
     slot: &'static mut MaybeUninit<HardwarePlayer>,
     delay_memory: &'static mut [f32],
     programs: &'static Programs<'static>,
+    banks: FactoryBanks,
     program: Program,
 ) -> &'static mut HardwarePlayer {
     match SynthEngine::new(SAMPLE_RATE_HZ, delay_memory) {
-        Ok(engine) => slot.write(Player::new(engine, programs, program)),
+        Ok(engine) => slot.write(Player::new(engine, programs, banks, program)),
         Err(_) => fatal("Chimera's delay memory is too short"),
     }
 }
@@ -145,6 +146,7 @@ async fn run_task(
                 links.status,
                 engine.patch(),
                 engine.midi_clock_mode(),
+                engine.sequencer_running(),
             );
         }
         if cfg!(feature = "chimera-silent-codec") {

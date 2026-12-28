@@ -25,4 +25,5 @@ pub mod program;
 pub mod queue;
 #[cfg(all(target_arch = "arm", feature = "chimera-self-test"))]
 pub mod self_test;
+pub mod sequences;
 pub mod storage;

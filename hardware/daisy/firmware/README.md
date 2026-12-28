@@ -46,11 +46,19 @@ without that (`check-layout --standalone`). There is no image for the bootloader
 to all channels and reads messages [as the desktop
 app](../../../synth-desktop-chimera/README.md#midi) with its default
 controllers. Program Change picks a program of the bank: 0 is the factory, with
-programs 0 to 21, and 1 the user's, with 128 slots. Bank Select is controller 0 or 32.
+programs 0 to 32, and 1 the user's, with 128 slots. Bank Select is controller 0 or 32.
 The SysEx message `F0 7D 43 48 01 slot F7` stores the sound in a user slot, under
 the name of the program it was made from. MIDI clock is followed
 from its first tick until half a second passes without one. When the USB bus falls
 silent, since the cable is out or the computer sleeps, all notes are released.
+
+**Sequences.** A factory program comes with its
+[sequence](../../../synth-chimera/README.md#factory-patches). Play in the patches
+view, or MIDI Start, runs it, and keys transpose it; the rows of an arpeggio run
+while it plays. Play stays on from program to program. MIDI Start and Stop work
+with and without MIDI clock: after a Start with no tick within 100 ms, the
+sequence plays at the patch's tempo. A user patch has no sequence, so neither has
+a factory sound once it is saved.
 
 **The screen and encoders** are those of the [front panel](#front-panel), wired
 the same way, and show [`synth-chimera-panel`](../../../synth-chimera-panel):

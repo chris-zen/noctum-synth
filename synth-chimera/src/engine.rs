@@ -599,6 +599,7 @@ where
     fn play_arp(&mut self, event: ArpEvent) {
         match event {
             ArpEvent::Step(note) => {
+                self.follow_arp(true);
                 self.end_arp_note();
                 self.arp_note = Some(note);
                 let velocity = self.arp.current_velocity();
@@ -609,7 +610,10 @@ where
                     self.player.note_on(&mut self.pool, note, velocity);
                 }
             }
-            ArpEvent::Release(_) => self.end_arp_note(),
+            ArpEvent::Release(_) => {
+                self.end_arp_note();
+                self.follow_arp(false);
+            }
         }
     }
 

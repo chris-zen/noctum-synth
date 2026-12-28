@@ -140,6 +140,10 @@ pub trait InstrumentUi: Sized {
         false
     }
 
+    /// Whether the patches view offers Play also without the program actions,
+    /// for a host that does not store programs.
+    const PLAYS_WITHOUT_ACTIONS: bool = false;
+
     /// Whether the sequencer runs; `None` for an instrument without one, whose
     /// patches then have no Play.
     fn is_playing(&self) -> Option<bool> {

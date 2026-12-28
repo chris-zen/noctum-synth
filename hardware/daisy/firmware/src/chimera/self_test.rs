@@ -107,6 +107,7 @@ impl SelfTest {
             log_region(chip);
         }
         self.factory_programs().await;
+        self.sequences().await;
         self.storage().await;
         self.flood("flood", 0).await;
         // Keys that go up before they play must leave the arpeggiator nothing to
@@ -169,6 +170,34 @@ impl SelfTest {
             );
             self.check("silent after its keys", silent_after.is_some());
         }
+    }
+
+    /// Every factory patch's sequence, after a MIDI Start without a clock: each
+    /// program takes over while the last one plays, with keys that transpose it
+    /// or run its rows. Then silence after Stop.
+    async fn sequences(&mut self) {
+        self.send(&[0xfa]).await;
+        for (program, factory) in (0..).zip(&FACTORY_PATCHES) {
+            self.meter.take();
+            self.send(&[0xc0, program]).await;
+            for key in [48, 55, 63] {
+                self.send(&[0x90, key, 127]).await;
+            }
+            Timer::after_secs(3).await;
+            let window = self.meter.take();
+            for key in [48, 55, 63] {
+                self.send(&[0x80, key, 0]).await;
+            }
+            log(factory.path, &window);
+            self.check("sequence: in time", in_time(&window));
+            self.check(
+                "sequence: finite, heard, and within full scale",
+                window.is_finite && (QUIETEST_PEAK..=1.0).contains(&window.peak),
+            );
+        }
+        self.send(&[0xfc]).await;
+        let silent_after = self.wait_for_silence().await;
+        self.check("sequence: silent after Stop", silent_after.is_some());
     }
 
     /// Saves under the heaviest sound, with knobs moving: no block is late, and
