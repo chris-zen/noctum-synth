@@ -1,18 +1,18 @@
-# Prophet Rev2: Engine Architecture
+# Hesper's Engine
 
 This page describes implementation ownership and data flow. It is intentionally
-separate from the Synthesizer guide, where the same signal path is explained in
+separate from the user guide, where the same signal path is explained in
 musical terms.
 
-The engine described here is the Prophet Rev2 in `noctum_hesper::instrument`:
-`SynthEngine`, `LayerEngine`, `VoicePool`, `VoiceBlock`, `VoiceDriver` and the
+The engine described here is Hesper, in `noctum_hesper::instrument`:
+`Synth`, `Layer`, `VoicePool`, `VoiceBlock`, `VoiceDriver` and the
 shaper types all live there. The voice-block size (`VOICES_PER_BLOCK`,
 `BLOCK_REGISTERS`), the DSP it runs and `RenderContext` are shared parts
 in `noctum-core`, outside the instrument crate; see
 [Shared Parts](../../sdk/shared-parts.md).
 
-`SynthEngine` owns the physical `VoicePool`, effects memory, MIDI clock, rate
-adapter, and output limiter. A `LayerEngine` owns logical allocation, held-note,
+`Synth` owns the physical `VoicePool`, effects memory, MIDI clock, rate
+adapter, and output limiter. A `Layer` owns logical allocation, held-note,
 patch modulation, arpeggiator, effect state, tempo, division, and program-volume
 state. A two-layer desktop engine partitions one physical pool between logical
 layers in Stack/Split and assigns the whole pool to the selected layer in
@@ -29,8 +29,8 @@ every frame.
 flowchart TD
     Host["Host control queue"]
     Control["ControlMessage"]
-    Engine["SynthEngine"]
-    Layer["LayerEngine"]
+    Engine["Synth"]
+    Layer["Layer"]
     Pool["VoicePool"]
     Blocks["4 VoiceBlocks x 4 voices"]
     Sum["Stereo voice sum"]
@@ -51,9 +51,8 @@ flowchart TD
 ## Voice layout
 
 The engine has 16 voices. They are implemented as four `VoiceBlock` instances of
-`VOICES_PER_BLOCK` = 4 voices each (the Micro builds have one-voice blocks,
-selected with the `voice-block-1` feature: one on the Micro 1, three, four or six
-on the others). A
+`VOICES_PER_BLOCK` = 4 voices each. The Micro builds choose smaller shapes
+([Voices on the Daisy](../../platforms/daisy.md#voices)). A
 block holds its voices in `BLOCK_REGISTERS` SIMD registers. With `wide-4`, the
 default, that is one `f32x4`; `wide-8` and `wide-1` builds have eight voices a
 block, one `f32x8` or eight scalar registers. A
@@ -62,17 +61,17 @@ state. Patch parameters are shared across the voices in a block.
 
 ```mermaid
 flowchart TD
-    Layer["LayerEngine: allocation and patch state"]
+    Layer["Layer: allocation and patch state"]
     Pool["VoicePool: 16 physical voices"]
-    B0["VoiceBlock 0: voices 0-7"]
-    B1["VoiceBlock 1: voices 8-15"]
+    B0["VoiceBlock 0: voices 0-3"]
+    B1["VoiceBlock 1: voices 4-7"]
+    B2["VoiceBlock 2: voices 8-11"]
+    B3["VoiceBlock 3: voices 12-15"]
     Mix["Stereo mix"]
 
     Layer --> Pool
-    Pool --> B0
-    Pool --> B1
-    B0 --> Mix
-    B1 --> Mix
+    Pool --> B0 & B1 & B2 & B3
+    B0 & B1 & B2 & B3 --> Mix
 ```
 
 ## Rendering a period
@@ -109,7 +108,7 @@ flowchart TD
 ```
 
 1. **Plan.** The pattern and the arpeggiator read only their own state, the held keys and the patch; none of them reads
-   a voice (`LayerEngine::plan_frame` takes no voice pool, so the compiler
+   a voice (`Layer::plan_frame` takes no voice pool, so the compiler
    checks it). Held keys and the patch change only through control messages,
    which a host applies between periods. So the plan runs them ahead and
    records each event with its frame, and the values of a pattern's parameter rows at the frames where
@@ -166,7 +165,7 @@ chord over more blocks adds work and shortens nothing.
 
 ## Control rate and the voice split
 
-Modulation and audio run at different rates. `SynthEngine::set_control_divisor`
+Modulation and audio run at different rates. `Synth::set_control_divisor`
 sets a divisor `n`: a control tick happens on the first sample of every group of
 `n` samples at the internal DSP rate, and `RenderContext::control_tick` reports
 it to every stage. Divisor `1` runs modulation every sample and is bit-identical
@@ -205,7 +204,7 @@ flowchart LR
 VCA gain, and pan. It is what a DAC task consumes on hardware, where the
 real filter and VCA replace `ShaperStage`. Firmware builds a `VoiceDriver`
 directly, calls `next_source` per sample for the oscillator output, and reads
-`shaper_controls` after each tick. The desktop harness keeps `ShaperStage` as
+`shaper_controls` after each tick. The desktop app keeps `ShaperStage` as
 the emulated path. `audio_mod`, which feeds oscillator 1 into the cutoff, is
 audio-rate by nature and exists only in the emulation.
 

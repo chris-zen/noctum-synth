@@ -43,16 +43,7 @@ At start-up, with one program loaded, 13 % of the stack was still free, under
 the 25 % target. It has not been measured across programs or under live MIDI
 stress.
 
-## Build
+## Building it
 
-```sh
-cd hardware/daisy
-make micro-6
-make bench-dsp-micro-6
-make bench-factory-banks-micro-6
-```
-
-Feature set:
-`fast-math,wide-3,voice-block-3,voice-packs-2,layers-2,downsampling,filter-ota-lite,engine-analog-fast,reverb-fdn4,screen`.
-MIDI protocol, program storage, USB audio capture, and physical I/O are shared
-with the [Micro 4](micro-4.md).
+See [Daisy Seed](../../developers/platforms/daisy.html#build-and-run) in the developer guide
+(profile `micro-6`).

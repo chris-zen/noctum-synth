@@ -15,11 +15,11 @@ each model — voice count, sample rate, physical I/O — are documented in the
 
 ## Shared architecture
 
-Every platform runs the same instrument crate, `noctum-hesper` (built on `noctum-core`),
-through the same control protocol — `ControlMessage`
-events fed to `SynthEngine` from an audio interrupt or callback. The libraries
-are `#![no_std]` and does not depend on platform timers, USB stacks, or audio
-drivers. See the [SDK](../instruments/hesper/host-getting-started.md) for the host contract.
+Every platform runs the instrument crates (`noctum-hesper`, `noctum-selkie`, built on
+`noctum-core`) through the same control protocol — `ControlMessage`
+events fed to `Synth` from an audio interrupt or callback. The libraries
+are `#![no_std]` and do not depend on platform timers, USB stacks, or audio
+drivers. See [Embedding Hesper](../instruments/hesper/host-getting-started.md) for the host contract.
 
 Platform-specific build and flashing guides:
 

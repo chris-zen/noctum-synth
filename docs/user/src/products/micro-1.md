@@ -27,15 +27,7 @@ voice and one effects region. Recall selects Layer A; NRPN 4190
 selects B. Stored Stack/Split programs remain intact and report degraded status
 because only the selected component is rendered.
 
-## Build
+## Building it
 
-```sh
-cd hardware/daisy
-make micro-1
-make bench-dsp-micro-1
-make bench-factory-banks-micro-1
-```
-
-Feature set:
-`fast-math,wide-1,voice-block-1,voice-packs-1,filter-ota-lite,engine-analog,reverb-fdn8,screen`.
-See the [Daisy Seed](../../developers/platforms/daisy.html) guide for the feature flags.
+See [Daisy Seed](../../developers/platforms/daisy.html#build-and-run) in the developer guide
+(profile `micro-1`).

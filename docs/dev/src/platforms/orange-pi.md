@@ -65,7 +65,7 @@ keyboard on **USB1**. The HDMI display path still needs a hardware test.
 
 Measured on the 1 GB board on 2026-12-22 with the default three audio threads,
 Analog OTA Cascade and 512-frame periods at 48 kHz (a budget of 10.67 ms per
-period). Filter oversampling is a choice in Settings > Prophet Rev2; the default is
+period). Filter oversampling is a choice in Settings > Audio; the default is
 `Off`. Every setting fits the budget.
 
 ### Torture

@@ -230,50 +230,10 @@ locally, forwarded, or both. In harness Master mode, incoming realtime clock
 is not forwarded, so a second clock stream cannot compete with the generated
 one. The desired output mode and patch are replayed after output reconnection.
 
-## Threading model
+## Render threads
 
-The user interface and MIDI callbacks do not manipulate the sound engine
-directly. They write control events into a bounded `rtrb` ring buffer. The
-CPAL audio callback drains those events, renders audio, and sends lightweight
-feedback to the UI and analysis view. Parameter changes decoded from MIDI are
-also copied into a second bounded queue. The UI drains that queue once per
-frame to mirror the same value in its controls without sending it back to the
-engine a second time.
-
-A MIDI Program Change needs a file from the library. The MIDI callback passes it
-to a thread of its own, which reads the patch and then sends it to both queues, so
-notes keep playing meanwhile.
-
-```mermaid
-flowchart LR
-    UI["egui parameter UI"]
-    MIDI["MIDI input"]
-    MIDIOut["MIDI output"]
-    Queue["Control ring buffer"]
-    UIQueue["MIDI-to-UI update ring buffer"]
-    Audio["CPAL audio callback"]
-    Engine["SynthEngine"]
-    Feedback["Feedback capture"]
-    Analysis["Analysis viewport"]
-
-    UI --> Queue
-    UI --> MIDIOut
-    MIDI --> Queue
-    MIDI --> UIQueue
-    UIQueue --> UI
-    Queue --> Audio
-    Audio --> Engine
-    Engine --> Audio
-    Audio --> Feedback
-    Feedback --> Analysis
-```
-
-### Render threads
-
-The callback's thread belongs to the audio system. With more than one render
-thread (**Settings > Prophet Rev2 > Render Threads**), it shares the voices and
-effects of each period with threads of the app's own and waits until all are
-done. The output is the same, bit for bit, whatever the number.
+With more than one render thread (**Settings > Hesper > Render Threads**), the voices and
+effects share the work of several processor cores. The sound is the same whatever the number.
 
 | Choice | Live sound |
 |---|---|
@@ -281,44 +241,9 @@ done. The output is the same, bit for bit, whatever the number.
 | **1 (serial)** | The callback renders alone |
 | **2** to **4** | That many, on any system, as far as the machine has cores |
 
-A change takes effect with **Apply changes**, which restarts the audio. The
-renders of the [MCP tools](mcp.md) use the same setting; they have no deadline,
-so Auto uses several threads there on every system.
-
-The callback can only wait for threads that run when it does:
-
-- **macOS**: the threads join the workgroup of the device's IO thread and take
-  its time constraint. They need no permission. Threads cannot be pinned to
-  cores. The workgroup is what matters: without it, two threads took longer
-  than one.
-- **Linux and Windows**: `cpal` runs the callback at normal priority unless its
-  `realtime` feature is on, which this app does not set. The render threads
-  have the same priority. Any busy program can then delay one of several
-  threads as it can delay the one, so Auto stays at 1. Several threads by
-  default need that feature, and the same promotion (`SCHED_FIFO` or RTKit,
-  MMCSS on Windows) for the render threads.
-
-Measured in the app on an M1 Max with the costliest patch
-(`rev2::stress::Torture`, stacked layers), 512 frames at 48 kHz (10.67 ms), the
-sequencer and analysis views drawing:
-
-| Threads | Render average | Longest callback |
-|---|---|---|
-| 1 | 2.33 ms | 2.45 ms |
-| 2, outside the workgroup | 3.07 ms | 3.64 ms |
-| 2 | 1.21 ms | 1.44 ms |
-| 3 (Auto) | 0.86 ms | 0.99 ms |
-| 4 | 0.86 ms | 2.54 ms |
-
-No callback was late in any row. With compilers and tests using every core for
-two minutes, still none was late with 1 thread or Auto (longest 2.98 ms and
-4.10 ms). Threads in the workgroup but without the time constraint made 6 of
-5823 callbacks late, which is why they take both.
-
-A light patch gains nothing. With four notes of the default patch the average
-is about 1.4 ms either way, and the longest callback is 3.8 ms with Auto
-against 1.9 ms with 1 thread: the cores clock down and the threads have to wake
-up. The extra threads are room for heavy patches.
+A change takes effect with **Apply changes**, which restarts the audio. A light patch gains
+nothing; the extra threads are room for heavy ones. How it works is in
+[Desktop App Internals](../../developers/apps/desktop-internals.html).
 
 ## Analysis window
 
@@ -411,7 +336,7 @@ window was left (the instrument, its place, the view, the source, **Keys** and t
 analysis). Only
 your user account can read the settings files.
 
-The Rev2's own files are in a `prophet-rev2/` folder inside it: `config.json`
+Hesper's own files are in a `hesper/` folder inside it: `config.json`
 (Multi Mode, the engine choices, and how the patch browser and the design views
 were left), the autosaved patch
 (`patch.json`), saved patches (`patches/`), the history (`history.json`),
@@ -424,8 +349,10 @@ left as it is.
 
 ### Going back to an older build
 
-Older builds had MIDI, the MCP server and the window in `prophet-rev2/config.json`.
-The first start of this one copies them to `desktop.json` and leaves the old
+Older builds named these folders `prophet-rev2/` and `chimera/`; the first start of this
+one renames them, and Selkie's `.chimera` patches to `.selkie`, so an older build no longer
+finds them. Older builds also had MIDI, the MCP server and the window in the instrument's
+`config.json`. The first start copies them to `desktop.json` and leaves the old
 entries where they are. From then on each side has its own: an older build starts
 with the settings it had last, and what is changed there does not come over to this
 one. The audio devices, the sample rate and the theme are the same for both.
@@ -438,7 +365,7 @@ A folder that this build made from nothing has no old entries. An older build st
 there with its defaults, and does not keep how its analysis window was left.
 
 Settings from before there were folders for instruments (one `config.json` at the
-top) are not read; old patches can be moved into `prophet-rev2/` by hand.
+top) are not read; old patches can be moved into `hesper/` by hand.
 
 ### Patch folders
 

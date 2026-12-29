@@ -44,18 +44,10 @@ the STM32H750, and runs without oversampling. The desktop application offers
 the other filter models for auditioning; the Micro 4 firmware compiles only
 Analog OTA Lite (`filter-ota-lite`).
 
-## Build
+## Building it
 
-```sh
-cd hardware/daisy
-make micro-4
-make bench-dsp-micro-4
-make bench-factory-banks-micro-4
-```
-
-Feature set:
-`fast-math,wide-2,voice-block-2,voice-packs-2,layers-2,downsampling,filter-ota-lite,engine-analog,reverb-fdn8,screen`.
-See the [Daisy Seed](../../developers/platforms/daisy.html) guide for the full flag list.
+See [Daisy Seed](../../developers/platforms/daisy.html#build-and-run) in the developer guide
+(profile `micro-4`).
 
 ## MIDI and program storage
 

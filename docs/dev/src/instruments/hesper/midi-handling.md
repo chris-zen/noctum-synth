@@ -1,6 +1,6 @@
 # MIDI Handling and Preset Import
 
-How the Rev2 engine and the desktop app treat MIDI input and output. The
+How Hesper's engine and the desktop app treat MIDI input and output. The
 message tables themselves are in the [MIDI Spec](../../../guide/instruments/hesper/midi-spec.html); loading banks
 into hardware is in [Factory Presets](../../../guide/instruments/hesper/factory-presets.html). The app is described
 in [Desktop Application](../../../guide/apps/desktop.html).

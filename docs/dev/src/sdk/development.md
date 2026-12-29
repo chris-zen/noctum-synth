@@ -18,7 +18,7 @@ cargo install mdbook mdbook-mermaid
 
 ## Common commands
 
-Run all workspace tests (raise the thread stack for large `SynthEngine`
+Run all workspace tests (raise the thread stack for large `Synth`
 integration tests — see the root README):
 
 ```bash

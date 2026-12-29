@@ -1,23 +1,23 @@
-# Prophet Rev2: Control and Rendering
+# Embedding Hesper: Control and Rendering
 
-This page defines the host contract of the Prophet Rev2 engine. `SynthEngine`,
+This page defines the host contract of Hesper's engine. `Synth`,
 `ControlMessage`, `GlobalParam`, `ParamId`, `Patch` and the other types named here are in
 `noctum_hesper::instrument` unless a module is given.
 
-Keep ownership of `SynthEngine` and all calls that mutate or render it on one
+Keep ownership of `Synth` and all calls that mutate or render it on one
 audio-processing context. Other threads should pass control events to that
 context through the host's queue or lock-free transport. `noctum-desktop-hesper`
 demonstrates that pattern with `rtrb`.
 
 ## Control messages
 
-`SynthEngine::handle_control` takes a `ControlMessage`, or what turns into one. Use
+`Synth::handle_control` takes a `ControlMessage`, or what turns into one. Use
 the enums below; each turns into the numbers a message carries.
 
 | Type | What for |
 | --- | --- |
 | `ControlMessage` | Parameters, modulation, notes and controllers. It is shared by all instruments (`noctum_core::control`), so it names parameters, layers, modulation sources and destinations by number. |
-| `GlobalParam` | One parameter of the whole Rev2, not of a layer. It is sent as `ControlMessage::SetGlobalParam`. |
+| `GlobalParam` | One parameter of the whole instrument, not of a layer. It is sent as `ControlMessage::SetGlobalParam`. |
 
 Both are `Copy`, and a `ControlMessage`, which is what a host's queue holds, is at
 most 24 bytes.
@@ -31,7 +31,7 @@ most 24 bytes.
 | `SetModulationSource`, `SetModulationDestination`, `SetModulationAmount` | Update one field of a route, as incremental protocols such as NRPN do. `ModulationParam::message()` builds them. A fixed source stays as it is. |
 | `SetUnisonChord` | Replace a layer's chord-memory voicing. |
 | `EditPattern { target, edit }` | Change a layer's [patterns](../../../guide/instruments/hesper/sequencers.html#patterns) while they play. A `BankEdit` selects, inserts, duplicates or removes one, or has a `PatternEdit` for one: set one step, set, insert or remove one row, or set the loop, what keys do, or the scale. `PatternBank::edits_to` lists the edits between two sets of patterns. |
-| `RunSequencer { target, command }` | Start, continue or stop the layer's pattern. `SynthEngine::pattern_position` and `sequencer_running` tell what it does. |
+| `RunSequencer { target, command }` | Start, continue or stop the layer's pattern. `Synth::pattern_position` and `sequencer_running` tell what it does. |
 | `RecordPattern { target, recording }` | Start or stop the recording of a layer's keys, see below. |
 | `SetEditLayer` | Choose the layer that `LayerTarget::Edit` reaches; in Normal mode it is also the one that plays. |
 | `SetGlobalParam { param, value }` | Change a global parameter; send a `GlobalParam` instead of building it. |
@@ -63,12 +63,12 @@ While a layer records, the host calls
 own copy of the patterns, and sends the edits that come out as `EditPattern`. See
 [Recording notes](../../../guide/instruments/hesper/sequencers.html#recording-notes).
 
-The engine ignores a message that carries a NaN, or a number the Rev2 does not
+The engine ignores a message that carries a NaN, or a number Hesper does not
 have. It also ignores the choice of a filter model or source engine that the
 build leaves out. A wrong number inside the range is not noticed, so never write
 numbers by hand.
 
-Convenience methods on `SynthEngine` exist for applying a complete `Patch`,
+Convenience methods on `Synth` exist for applying a complete `Patch`,
 parameter updates, notes, all notes off, pitch bend, mod wheel, pressure,
 sustain pedal, and generic control changes. They forward to the same message
 handling path. The engine consumes only the generic program representation and
@@ -86,7 +86,7 @@ have them. `StoredProgram::write_patterns` fills a `ProgramPatterns`, and
 `Program::to_stored` goes back and says which layers' patterns do not fit.
 
 The host owns the memory. The type parameter `Patterns` of
-`SynthEngineWithMemory` is what it hands over: by default a
+`SynthWithMemory` is what it hands over: by default a
 `&'static mut ProgramPatterns`, on the desktop a `Box`. The engine only moves that
 reference, so loading a program never copies a pattern or builds one on the stack.
 
@@ -141,7 +141,7 @@ so it remains `no_std` and independent of a platform timer.
 ## Parameter values
 
 `ParamId` is a compact host address space. Its metadata lives in the
-`rev2::PARAMS` table so hosts don't have to restate it. The table's types are
+`instrument::PARAMS` table so hosts don't have to restate it. The table's types are
 shared by all instruments (`noctum_core::param`):
 
 - `ParamId::ALL` lists every parameter in declaration order.
@@ -163,7 +163,7 @@ Text protocols and agents (such as the MCP server of the desktop app) address
 parameters by key. The `LayerPatch` conversion helpers stay the authoritative
 mapping from stored typed values to message values.
 
-The `rev2::midi` module translates Sequential Rev2 CC and NRPN messages
+The `instrument::midi` module translates Sequential Rev2 CC and NRPN messages
 to this host address space, encodes parameter changes back to NRPN sequences,
 maps global clock mode NRPN 4099, and converts Program Edit Buffer SysEx
 messages to and from `StoredProgram`. SysEx packing and layer-address conversion remain
@@ -187,7 +187,7 @@ so Layer B, mode, and split point are not lost.
 
 ```rust,ignore
 fn render_callback(
-    engine: &mut noctum_hesper::instrument::SynthEngine,
+    engine: &mut noctum_hesper::instrument::Synth,
     pending: impl Iterator<Item = noctum_hesper::instrument::ControlMessage>,
     output: &mut [f32],
     channels: usize,

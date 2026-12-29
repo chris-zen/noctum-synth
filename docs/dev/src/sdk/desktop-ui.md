@@ -4,7 +4,7 @@ How the desktop app and the instruments in it look and behave. Read it before
 adding or changing a panel. The shared parts are in `noctum-desktop-core` (see
 [Workspace Map](workspace.md)):
 [`widgets`, `layout`, `icons` and `theme`](adding-an-instrument.md#hosts). Sizes
-and colours are those of the Rev2. What is marked *planned* is not built yet, and
+and colours are those of Hesper. What is marked *planned* is not built yet, and
 [Known gaps](#known-gaps) lists where the app does not follow the guide.
 
 The rule behind the others: someone who knows one instrument can use the next.
@@ -19,7 +19,7 @@ tab. The name at the top left is the selector of the instrument.
 
 ```text
 ┌───────────────────────────────────────────────────────────────────────────────────┐
-│ [Prophet Rev2 ▾]  Sound  Sequencer  Settings │ Analysis  Stop All  Keys C3 Vel 0.8 │
+│ [Hesper ▾]        Sound  Sequencer  Settings │ Analysis  Stop All  Keys C3 Vel 0.8 │
 │                                                       Master ◔ -3 dB  Off Synth Ext Both │
 ├───────────────────────────────────────────────────────────────────────────────────┤
 │ Patches bar                                                                       │
@@ -224,7 +224,7 @@ Ticked for Selkie, the second instrument. Copy the list unticked for the next.
 
 ### What the second instrument taught
 
-- A module that draws what the Rev2 draws takes core's part for it, and only fills it:
+- A module that draws what Hesper draws takes core's part for it, and only fills it:
   `widgets::{arpeggiator, shape, choice, modulation}`, `layout::{module_pair, closing_row}`,
   and `sequencer::{control_bar, tempo_drag, division_combo}` for tempo without a sequencer.
   Move a part to core when the second instrument needs it, not before.
