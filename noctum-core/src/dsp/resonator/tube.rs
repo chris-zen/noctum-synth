@@ -347,10 +347,13 @@ impl Action {
         if stiffness == 0.0 {
             return self;
         }
-        // Of the softest and the stiffest reed.
+        // Of the softest and the stiffest reed. `F32::powf` is too coarse
+        // under `fast-math`: the note would be out of tune.
         let times = |softest: f32, stiffest: f32| {
             let end = if stiffness < 0.0 { softest } else { stiffest };
-            F32(end).powf(F32(stiffness.abs().min(1.0))).as_f32()
+            (F32(stiffness.abs().min(1.0)) * F32(end).accurate_log2())
+                .exp2()
+                .as_f32()
         };
         // What it closes by less with the wave, it does by its size.
         let by_wave = self.by_wave * times(1.0, 0.3);
