@@ -719,7 +719,58 @@ pub fn without_revision(text: &str) -> String {
 
 pub fn compare_with_record(name: &str, text: &str) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(RECORDS_DIR);
-    if let Err(difference) = layout_record::compare(&dir, name, text) {
+    if let Err(difference) = layout_record::compare(&dir, name, text)
+        && !fs::read_to_string(dir.join(name)).is_ok_and(|recorded| same_record(&recorded, text))
+    {
         panic!("{difference}");
+    }
+}
+
+/// Whether two records differ at most in the last of the five digits that
+/// measurements are rounded to, which x86 and ARM do not always agree on.
+fn same_record(recorded: &str, drawn: &str) -> bool {
+    let tokens = |text| str::split_inclusive(text, ['[', ']', '{', '}', ',', ':', ' ', '"', '\n']);
+    tokens(recorded).count() == tokens(drawn).count()
+        && tokens(recorded)
+            .zip(tokens(drawn))
+            .all(|(recorded, drawn)| recorded == drawn || same_measurement(recorded, drawn))
+}
+
+/// Tokens with what ends them. Only decimals of five digits or more may differ.
+fn same_measurement(recorded: &str, drawn: &str) -> bool {
+    let split = |token: &str| {
+        let end = token.find(|c: char| !"0123456789.+-e".contains(c));
+        let (number, rest) = token.split_at(end.unwrap_or(token.len()));
+        let mantissa = number.split('e').next().unwrap_or_default();
+        let digits = mantissa
+            .trim_start_matches(['-', '0', '.'])
+            .replace('.', "")
+            .len();
+        let value = number.contains('.').then(|| number.parse::<f64>().ok());
+        (value.flatten(), digits, rest.to_owned())
+    };
+    let (Some(a), a_digits, a_rest) = split(recorded) else {
+        return false;
+    };
+    let (Some(b), b_digits, b_rest) = split(drawn) else {
+        return false;
+    };
+    let last_digit = 10f64.powf(a.abs().max(b.abs()).log10().floor() - 4.0);
+    a_rest == b_rest && a_digits.max(b_digits) >= 5 && (a - b).abs() < 1.5 * last_digit
+}
+
+#[test]
+fn records_may_differ_only_in_the_last_digit_of_a_measurement() {
+    assert!(same_record("{\"a\":0.23047}", "{\"a\":0.23048}"));
+    assert!(same_record("[0.2305,-12.279]", "[0.23049,-12.28]"));
+    for (recorded, drawn) in [
+        ("0.23047", "0.23049"),
+        ("0.2", "0.3"),
+        ("48000", "48001"),
+        ("{\"a\":0.23047}", "{\"b\":0.23047}"),
+        ("0.23047,1", "0.23047]1"),
+        ("0.23047", "0.23047 1"),
+    ] {
+        assert!(!same_record(recorded, drawn), "{recorded} {drawn}");
     }
 }
