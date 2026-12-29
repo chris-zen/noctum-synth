@@ -123,7 +123,7 @@ scope. Normal cases use `scope=engine`; stress cases use
 voice remains active throughout a release tail.
 
 The engine's per-sample code runs from ITCM (see
-[the memory layout](../../../docs/src/platforms/daisy.md#memory-layout)). A new
+[the memory layout](../../../docs/dev/src/platforms/daisy.md#memory-layout)). A new
 per-sample function needs `#[audio_rate]` to get there: if a result shifts, run
 `make layout-<profile>`.
 

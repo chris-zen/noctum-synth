@@ -40,7 +40,7 @@ pub const FILTER_CUTOFF_RAW_MAX: u16 = 164;
 ///
 /// Estimated from recordings of factory programs on a Rev2, not from a direct
 /// reading. It pairs with keyboard tracking that counts from MIDI note 0. See
-/// `docs/src/instruments/prophet-rev2/calibrations.md` for the evidence.
+/// `docs/dev/src/instruments/hesper/calibrations.md` for the evidence.
 pub const FILTER_CUTOFF_A4_RAW: f32 = 93.0;
 /// Unity and maximum keyboard tracking values from the
 /// [Rev2 User's Guide, Appendix E](https://www.sequential.com/wp-content/uploads/2019/05/Prophet-Rev2-Users-Guide-1.2.2.pdf).

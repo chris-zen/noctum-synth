@@ -3,7 +3,7 @@
 Noctum Hesper, a polysynth based on the Prophet Rev2's architecture, built on
 [`noctum-core`](../noctum-core): its voice, engine, patch format, MIDI mapping and sequencers, and the Prophet
 '08 program importer. `#![no_std]`, like `noctum-core`.
-*Layer: instruments. See the [workspace map](../docs/src/sdk/workspace.md).*
+*Layer: instruments. See the [workspace map](../docs/dev/src/sdk/workspace.md).*
 
 | Module | Contents |
 | --- | --- |
@@ -13,7 +13,7 @@ Noctum Hesper, a polysynth based on the Prophet Rev2's architecture, built on
 
 The Prophet code depends on `noctum-core`; `noctum-core` cannot name it. A second
 instrument would be another crate next to this one (see
-[Adding an Instrument](../docs/src/sdk/adding-an-instrument.md)).
+[Adding an Instrument](../docs/dev/src/sdk/adding-an-instrument.md)).
 
 ## `rev2`
 
@@ -71,7 +71,7 @@ host chooses its build shape here: `wide-1` to `wide-4`, `wide-8`,
 | `reverb-all` (default) | Every reverb the Reverb effect can run (`GlobalParam::ReverbAlgorithm`); without a `reverb-*` feature only the Schroeder is built |
 | `serde` (default) | Serialisation of patches and parameters (also turns on `noctum-core/serde`) |
 | `profiling` | Render-stage profiling hooks (`noctum-core/profiling`); gates `process_interleaved_profiled` |
-| `render-phases` (default) | Renders a period in phases that an executor can run on several threads, bit-identical to the per-sample render ([Engine Architecture](../docs/src/instruments/prophet-rev2/engine-architecture.md#rendering-a-period)); without it the engine renders one sample at a time, as the Daisy builds do |
+| `render-phases` (default) | Renders a period in phases that an executor can run on several threads, bit-identical to the per-sample render ([Engine Architecture](../docs/dev/src/instruments/hesper/engine-architecture.md#rendering-a-period)); without it the engine renders one sample at a time, as the Daisy builds do |
 | `large-patterns` (default) | Up to 16 sequencer patterns per layer of 32 rows of 128 steps, 41 KB each and on the heap; without it, as in the Daisy builds, 2 per layer of 8 rows of 64 steps in 5 KB |
 | `official-sysex-fixtures` | Opt-in factory-bank regression tests |
 

@@ -27,11 +27,11 @@ Noctum Synth — Prophet Rev2–inspired VA synth (Rust + Daisy).
 
 Authoritative Cursor rules: [`.cursor/rules/`](.cursor/rules) (do not restate here).
 
-Dependency direction and "which crate do I change": [`docs/src/sdk/workspace.md`](docs/src/sdk/workspace.md).
+Dependency direction and "which crate do I change": [`docs/dev/src/sdk/workspace.md`](docs/dev/src/sdk/workspace.md).
 
 `noctum-core` and `noctum-hesper` stay `no_std`. Host tooling → `noctum-tools` only, except helpers that need the Daisy firmware workspace → [`hardware/daisy/firmware/tools-host`](hardware/daisy/firmware/tools-host).
 
-`noctum-core` never names an instrument: Cargo enforces it, since instruments are crates that depend on it. An instrument is a crate named after it (`noctum-hesper`). See [`noctum-core/README.md`](noctum-core/README.md#overview) and [`docs/src/sdk/adding-an-instrument.md`](docs/src/sdk/adding-an-instrument.md).
+`noctum-core` never names an instrument: Cargo enforces it, since instruments are crates that depend on it. An instrument is a crate named after it (`noctum-hesper`). See [`noctum-core/README.md`](noctum-core/README.md#overview) and [`docs/dev/src/sdk/adding-an-instrument.md`](docs/dev/src/sdk/adding-an-instrument.md).
 
 ## Plans
 

@@ -1,6 +1,6 @@
 //! MIDI in the whole app with two instruments that each have hardware: who hears a
 //! message and where it goes, by the table in the user's guide,
-//! `docs/src/apps/desktop.md`, and what a switch sends.
+//! `docs/user/src/apps/desktop.md`, and what a switch sends.
 
 use std::{path::Path, thread::sleep, time::Duration};
 

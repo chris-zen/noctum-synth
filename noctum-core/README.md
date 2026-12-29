@@ -1,7 +1,7 @@
 # noctum-core
 
 Portable, `no_std` building blocks for virtual-analog synthesizers in Rust.
-*Layer: sound parts. See the [workspace map](../docs/src/sdk/workspace.md).*
+*Layer: sound parts. See the [workspace map](../docs/dev/src/sdk/workspace.md).*
 
 ## Overview
 
@@ -25,8 +25,8 @@ says. A block holds as many registers as it needs
 A block is the finest share of the voices that a layer can have, so an
 instrument has at most one layer for each block.
 
-The mdBook page [Shared Parts](../docs/src/sdk/shared-parts.md)
-lists what is not shared yet; [Adding an Instrument](../docs/src/sdk/adding-an-instrument.md)
+The mdBook page [Shared Parts](../docs/dev/src/sdk/shared-parts.md)
+lists what is not shared yet; [Adding an Instrument](../docs/dev/src/sdk/adding-an-instrument.md)
 says what adding an instrument involves.
 
 ## Parts

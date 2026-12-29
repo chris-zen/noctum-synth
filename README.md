@@ -17,12 +17,10 @@ counts and form factors, one shared engine.
 
 | Model | Platform | Voices | Status |
 | --- | --- | --- | --- |
-| [Micro 6](docs/src/products/micro-6.md) (default) | Daisy Seed 1.1 | 6 | Supported |
-| [Micro 4](docs/src/products/micro-4.md) | Daisy Seed 1.1 | 4 | Supported |
-| [Micro 1](docs/src/products/micro-1.md) | Daisy Seed 1.1 | 1 | Supported |
-| [Mini](docs/src/products/mini.md) | Orange Pi Zero 2W | 16 | In development |
-| [Pro Digital](docs/src/products/roadmap.md#pro-digital) | Raspberry Pi 4 | TBD | In development |
-| [Pro Analog](docs/src/products/roadmap.md#pro-analog) | TBD | TBD | Far roadmap |
+| [Micro 6](docs/user/src/products/micro-6.md) (default) | Daisy Seed 1.1 | 6 | Supported |
+| [Micro 4](docs/user/src/products/micro-4.md) | Daisy Seed 1.1 | 4 | Supported |
+| [Micro 1](docs/user/src/products/micro-1.md) | Daisy Seed 1.1 | 1 | Supported |
+| [Mini](docs/user/src/products/mini.md) | Orange Pi Zero 2W | 16 | In development |
 
 ## How it fits together
 
@@ -47,7 +45,7 @@ instrument on one platform with a voice count.
 | `noctum-tools`, `noctum-capture`, `noctum-research` | Host-only measurement, capture and oscillator research |
 | `hardware/` | Daisy Seed firmware and BSP, Raspberry Pi and Orange Pi images and firmware |
 
-The [workspace map](docs/src/sdk/workspace.md) has the dependency diagram and
+The [workspace map](docs/dev/src/sdk/workspace.md) has the dependency diagram and
 says which crate to change for what.
 
 ## Running the development harness
@@ -58,7 +56,7 @@ cargo run --release -p noctum-desktop
 ```
 
 Settings, the autosaved patch and saved patches live in the platform config
-folder (layout: [Desktop Application](docs/src/apps/desktop.md#where-files-are-kept)). To run several copies side by side (for example one per git worktree)
+folder (layout: [Desktop Application](docs/user/src/apps/desktop.md#where-files-are-kept)). To run several copies side by side (for example one per git worktree)
 without them sharing state, give each its own folder:
 
 ```bash
@@ -75,7 +73,7 @@ connect, for example, Claude Code:
 claude mcp add --transport http noctum http://127.0.0.1:7411/mcp
 ```
 
-See [AI Sound Design (MCP)](docs/src/apps/mcp.md) for the tools and options.
+See [AI Sound Design (MCP)](docs/user/src/apps/mcp.md) for the tools and options.
 
 ## Documentation
 
@@ -86,7 +84,7 @@ push to `main`. To read it locally:
 
 ```bash
 cargo install mdbook mdbook-mermaid
-mdbook serve docs
+docs/build.sh   # then open docs/site/index.html
 ```
 
 ## Requirements

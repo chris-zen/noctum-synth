@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Noctum — synthesisers to play and to build</title>
+<meta name="description" content="Noctum is an open platform of synthesisers, for your desktop and for hardware you can build.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <a class="mark" href="./">noctum</a>
+  <nav>
+    <a href="#instruments">Instruments</a>
+    <a href="#hardware">Hardware</a>
+    <a href="#start">Get started</a>
+    <a href="developers/">Developers</a>
+    <a class="pill" href="guide/">User guide</a>
+  </nav>
+</header>
+
+<main>
+<section class="hero">
+  <svg class="waves" viewBox="0 0 1200 300" preserveAspectRatio="none" aria-hidden="true">
+    <path class="w1" d="M0 150 Q75 30 150 150 T300 150 T450 150 T600 150 T750 150 T900 150 T1050 150 T1200 150 T1350 150 T1500 150"/>
+    <path class="w2" d="M0 150 L100 70 L200 230 L300 70 L400 230 L500 70 L600 230 L700 70 L800 230 L900 70 L1000 230 L1100 70 L1200 230 L1300 70 L1400 230 L1500 70"/>
+  </svg>
+  <p class="kicker">Open synthesiser platform</p>
+  <h1>Instruments for<br>the small hours.</h1>
+  <p class="lead">Synthesisers that play on your computer and on hardware of their own. Written in Rust, open from the oscillator to the front panel.</p>
+  <p class="actions"><a class="button" href="#start">Play it today</a><a class="button ghost" href="#instruments">Meet the instruments</a></p>
+</section>
+
+<section id="instruments">
+  <h2>Instruments</h2>
+  <article class="instrument">
+    <div>
+      <p class="kicker">Virtual analog</p>
+      <h3>Noctum Hesper</h3>
+      <p>Two oscillators a voice, a resonant 2 or 4 pole low-pass, three envelopes, four LFOs, a deep modulation matrix and two layers you can stack or split. Up to 16 voices.</p>
+      <p class="note">Its architecture is based on that of the Prophet Rev2: it speaks the Rev2 MIDI protocol and loads Rev2 and Prophet ’08 programs.</p>
+    </div>
+    <div class="screens">
+      <img src="images/hesper-osc.png" width="320" height="240" alt="Hesper's oscillator page">
+      <img src="images/hesper-envelope.png" width="320" height="240" alt="Hesper's filter envelope page">
+    </div>
+  </article>
+  <article class="instrument selkie">
+    <div>
+      <p class="kicker">Exciter and resonator</p>
+      <h3>Noctum Selkie</h3>
+      <p>One engine sets something in motion, another makes it ring. Bow a drum skin, blow a tube, strike a string with a wavetable: six exciters drive any of six resonators.</p>
+      <p class="note">Up to 16 voices and four timbres, with arpeggiator, sequencer, delay and reverb.</p>
+    </div>
+    <div class="screens">
+      <img src="images/selkie-exciter.png" width="320" height="240" alt="Selkie's exciter page">
+      <img src="images/selkie-resonator.png" width="320" height="240" alt="Selkie's resonator page">
+    </div>
+  </article>
+</section>
+
+<section id="hardware">
+  <h2>Where it runs</h2>
+  <div class="cards">
+    <article><h3>Desktop</h3><p class="status ready">Ready</p><p>macOS and Linux. Every instrument in one window, with MIDI, patches and a sequencer.</p></article>
+    <article><h3>Noctum Micro</h3><p class="status ready">Hesper ready</p><p>A Daisy Seed, a small screen and five encoders. Hesper with 6 voices; Selkie is experimental.</p></article>
+    <article><h3>Noctum Mini</h3><p class="status wip">In development</p><p>An Orange Pi Zero 2W. Hesper with 16 voices, or Selkie, chosen on the panel.</p></article>
+  </div>
+</section>
+
+<section class="split">
+  <div>
+    <h2>Design sounds by asking</h2>
+    <p>The desktop app lets an AI assistant work on the patch you are hearing, over MCP: describe the sound, listen, adjust. It can also compare what it made with a recording you give it.</p>
+  </div>
+  <blockquote>“Make the bass darker and give it a slow swell on the filter.”</blockquote>
+</section>
+
+<section id="start">
+  <h2>Get started</h2>
+  <p>With <a href="https://rustup.rs">Rust</a> installed:</p>
+  <pre><code>git clone https://github.com/chris-zen/noctum-synth
+cd noctum-synth
+cargo run --release -p noctum-desktop</code></pre>
+  <p>Plug in a MIDI keyboard, or play from the computer keyboard. Then read the <a href="guide/">user guide</a>.</p>
+</section>
+</main>
+
+<footer>
+  <p>Noctum is an independent project, not affiliated with or endorsed by any synthesiser maker. Prophet and Rev2 are trademarks of their owners.</p>
+  <p><a href="guide/">User guide</a> · <a href="developers/">Developers</a> · <a href="https://github.com/chris-zen/noctum-synth">Source</a></p>
+</footer>
+</body>
+</html>

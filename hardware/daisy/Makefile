@@ -14,7 +14,7 @@ FACTORY_ZLIB := target/factory-bank.zlib
 #
 #   make my-synth FEATURES_my-synth=fast-math,wide-1,...
 #
-# The features and how they combine are in docs/src/platforms/daisy.md.
+# The features and how they combine are in docs/dev/src/platforms/daisy.md.
 
 # 1 voice, DSP at 48 kHz.
 FEATURES_micro-1 = fast-math,wide-1,voice-block-1,voice-packs-1,filter-ota-lite,engine-analog,reverb-fdn8,screen

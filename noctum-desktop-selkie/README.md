@@ -4,13 +4,13 @@
 thread, its panel, what controllers do, and its patches. The window around it and the
 binary are [`noctum-desktop`](../noctum-desktop); everything that names no instrument
 lives in [`noctum-desktop-core`](../noctum-desktop-core).
-*Layer: instrument in the desktop app. See the [workspace map](../docs/src/sdk/workspace.md).*
+*Layer: instrument in the desktop app. See the [workspace map](../docs/dev/src/sdk/workspace.md).*
 
 ```bash
 cargo run --release -p noctum-desktop
 ```
 
-How to play it is in the book: [Selkie in the app](../docs/src/apps/selkie.md).
+How to play it is in the book: [Selkie in the app](../docs/user/src/apps/selkie.md).
 
 | Path | Contents |
 | --- | --- |
@@ -28,7 +28,7 @@ How to play it is in the book: [Selkie in the app](../docs/src/apps/selkie.md).
 ## MIDI
 
 The messages Selkie answers to and sends are in the book:
-[MIDI](../docs/src/apps/selkie.md#midi).
+[MIDI](../docs/user/src/apps/selkie.md#midi).
 
 ## Where files are kept
 

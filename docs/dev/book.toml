@@ -1,0 +1,19 @@
+[book]
+title = "Noctum Developer Guide"
+authors = ["Noctum contributors"]
+description = "How Noctum is built, and how to build on it."
+language = "en"
+src = "src"
+
+[build]
+create-missing = false
+
+[preprocessor.mermaid]
+command = "mdbook-mermaid"
+
+[output.html]
+default-theme = "navy"
+preferred-dark-theme = "navy"
+additional-css = ["theme/noctum.css"]
+additional-js = ["theme/mermaid.min.js", "theme/mermaid-init.js"]
+git-repository-url = "https://github.com/chris-zen/noctum-synth"

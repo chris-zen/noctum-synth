@@ -1,6 +1,6 @@
 name: Docs
 
-# Builds the mdBook in `docs/` on every change to it. Pushes to main also publish it
+# Builds the site in `docs/` (landing page and two books) on every change to it. Pushes to main also publish it
 # to GitHub Pages; pull requests only check that it builds.
 on:
   push:
@@ -50,8 +50,10 @@ jobs:
           cargo install --locked mdbook --version "$MDBOOK_VERSION"
           cargo install --locked mdbook-mermaid --version "$MDBOOK_MERMAID_VERSION"
 
-      - name: Build the book
-        run: mdbook build docs
+      - name: Build the site
+        run: |
+          docs/build.sh
+          touch docs/site/.nojekyll
 
       - name: Configure Pages
         if: github.event_name != 'pull_request'
@@ -61,7 +63,7 @@ jobs:
         if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
-          path: docs/book
+          path: docs/site
 
   deploy:
     if: github.event_name != 'pull_request'

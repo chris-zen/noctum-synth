@@ -5,15 +5,15 @@ instrument. The one crate that knows all instruments; each is a library
 (`noctum-desktop-hesper`, `noctum-desktop-selkie`) on top of
 [`noctum-desktop-core`](../noctum-desktop-core), which holds everything that names
 no instrument.
-*Layer: desktop app. See the [workspace map](../docs/src/sdk/workspace.md).*
+*Layer: desktop app. See the [workspace map](../docs/dev/src/sdk/workspace.md).*
 
 ```bash
 cargo run --release -p noctum-desktop
 ```
 
 Usage, views and threading are in the book:
-[Desktop application](../docs/src/apps/desktop.md) and
-[AI Sound Design (MCP)](../docs/src/apps/mcp.md).
+[Desktop application](../docs/user/src/apps/desktop.md) and
+[AI Sound Design (MCP)](../docs/user/src/apps/mcp.md).
 
 | Path | Contents |
 | --- | --- |
@@ -47,7 +47,7 @@ that app: what a switch ends, what it keeps, and what happens if it fails.
 comes in, what the engine and the UI make of it and what goes out is compared with
 the records in `src/midi_records/`. [`src/midi_switch_tests.rs`](src/midi_switch_tests.rs)
 does the same with hardware for each instrument: where a message goes, by the table in the
-[user's guide](../docs/src/apps/desktop.md#settings), and what a switch sends.
+[user's guide](../docs/user/src/apps/desktop.md#settings), and what a switch sends.
 
 [`src/mcp_tests.rs`](src/mcp_tests.rs) is an MCP client of the whole app, on a free
 port and with a folder of its own. What clients are told (tools, argument schemas,

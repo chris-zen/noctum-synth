@@ -36,7 +36,7 @@ cd hardware/rpi
 The engines render a period in phases, and
 [`noctum-parallel`](../../../noctum-parallel) spreads their work over
 `NOCTUM_AUDIO_THREADS` threads: Hesper's voice blocks and layer effects
-([Phased Rendering](../../../docs/src/sdk/phased-rendering.md)), Selkie's
+([Phased Rendering](../../../docs/dev/src/sdk/phased-rendering.md)), Selkie's
 voices. One pool serves both instruments. The audio thread
 is the conductor: it applies the control messages, renders its share and writes
 to ALSA. The workers run at its priority, each on a core of its own. Only the

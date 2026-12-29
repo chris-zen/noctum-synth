@@ -5,15 +5,15 @@ thread, MIDI in and out, the parameter panels, the sequencer, patch storage and
 what the MCP tools for AI sound design do. The window around it and the binary are
 [`noctum-desktop`](../noctum-desktop); everything that names no instrument lives in
 [`noctum-desktop-core`](../noctum-desktop-core).
-*Layer: instrument in the desktop app. See the [workspace map](../docs/src/sdk/workspace.md).*
+*Layer: instrument in the desktop app. See the [workspace map](../docs/dev/src/sdk/workspace.md).*
 
 ```bash
 cargo run --release -p noctum-desktop
 ```
 
 Usage, views and threading are in the book:
-[Desktop application](../docs/src/apps/desktop.md) and
-[AI Sound Design (MCP)](../docs/src/apps/mcp.md).
+[Desktop application](../docs/user/src/apps/desktop.md) and
+[AI Sound Design (MCP)](../docs/user/src/apps/mcp.md).
 
 | Path | Contents |
 | --- | --- |

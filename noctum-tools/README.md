@@ -4,7 +4,7 @@ Host-only binaries for performance checks, DSP measurements, and measured-bank
 prototyping against [`noctum-core`](../noctum-core) and
 [`noctum-hesper`](../noctum-hesper). Not published; keeps both free of Cargo
 examples and host CLIs.
-*Layer: host tooling. See the [workspace map](../docs/src/sdk/workspace.md).*
+*Layer: host tooling. See the [workspace map](../docs/dev/src/sdk/workspace.md).*
 
 ```bash
 cargo run --release -p noctum-tools --bin <name> [-- args...]

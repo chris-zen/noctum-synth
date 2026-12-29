@@ -4,7 +4,7 @@ Host-only (`std`) worker pool that runs an engine's render chains on several
 threads. It implements `noctum_core::jobs::JobRunner`; any engine that
 implements `noctum_core::jobs::PhasedEngine` (the Hesper engine with its
 `render-phases` feature) renders with it.
-*Layer: host library beside the layers. See the [workspace map](../docs/src/sdk/workspace.md).*
+*Layer: host library beside the layers. See the [workspace map](../docs/dev/src/sdk/workspace.md).*
 
 ```rust
 use noctum_parallel::{ParallelEngine, PoolConfig};

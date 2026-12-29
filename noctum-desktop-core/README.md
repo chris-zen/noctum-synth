@@ -7,7 +7,7 @@ sequencer's views, and carries
 the MCP transport and what its tools can ask of an instrument. It never names one
 and does not depend on [`noctum-hesper`](../noctum-hesper): Cargo enforces that, the same
 way it keeps [`noctum-core`](../noctum-core) from naming one.
-*Layer: desktop host. See the [workspace map](../docs/src/sdk/workspace.md).*
+*Layer: desktop host. See the [workspace map](../docs/dev/src/sdk/workspace.md).*
 
 | Module | Contents |
 | --- | --- |

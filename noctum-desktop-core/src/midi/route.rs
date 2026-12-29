@@ -164,7 +164,7 @@ fn chooses_program(message: &[u8]) -> bool {
     matches!(message, [0xb0..=0xbf, 0 | 32, _] | [0xc0..=0xcf, _])
 }
 
-/// A test for each row of the table in the user's guide, `docs/src/apps/desktop.md`.
+/// A test for each row of the table in the user's guide, `docs/user/src/apps/desktop.md`.
 /// Two made up synths stand for the instruments.
 #[cfg(test)]
 mod tests {

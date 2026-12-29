@@ -3,7 +3,7 @@
 Selkie (a working name), a synth built on [`noctum-core`](../noctum-core).
 One engine makes an excitation, a second one resonates it, and both can be
 swapped. `#![no_std]`.
-*Layer: instruments. See the [workspace map](../docs/src/sdk/workspace.md).*
+*Layer: instruments. See the [workspace map](../docs/dev/src/sdk/workspace.md).*
 
 ```text
 [ Exciter ] -> [ Resonator ] -> [ Amp ] -> [ Delay ] -> [ Reverb ]

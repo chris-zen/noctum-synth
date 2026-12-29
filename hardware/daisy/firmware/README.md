@@ -2,11 +2,11 @@
 
 Hardware firmware for Daisy Seed 1.1. Package name: `noctum-micro`.
 
-- Instrument specs: [Micro 6](../../../docs/src/products/micro-6.md),
-  [Micro 4](../../../docs/src/products/micro-4.md),
-  [Micro 1](../../../docs/src/products/micro-1.md)
+- Instrument specs: [Micro 6](../../../docs/user/src/products/micro-6.md),
+  [Micro 4](../../../docs/user/src/products/micro-4.md),
+  [Micro 1](../../../docs/user/src/products/micro-1.md)
 - Build, flash, feature flags, diagnostics, and profiling: see the
-  [Daisy Seed](../../../docs/src/platforms/daisy.md) hardware guide
+  [Daisy Seed](../../../docs/dev/src/platforms/daisy.md) hardware guide
 
 Timing boundaries, profiler counters, benchmark modes, and comparison commands:
 [Performance measurement guide](PERFORMANCE.md). Read this before performance work.
@@ -181,7 +181,7 @@ own on the same hardware.
 Without a panel connected the firmware runs the same. The panel is built with
 the `screen` feature, which all four profiles and `make selkie` turn on. Its code
 runs from D2 SRAM, outside the 480 KiB the bootloader copies; see
-[the memory layout](../../../docs/src/platforms/daisy.md#memory-layout). A plain
+[the memory layout](../../../docs/dev/src/platforms/daisy.md#memory-layout). A plain
 `cargo build` leaves it out.
 
 ### Wiring
@@ -228,7 +228,7 @@ and shows under the same paths:
 [`src/ui`](src/ui) holds what is this board's: `encoders`, the pin
 sampling task, and `display` and `bus`, the screen and its SPI bus (ARM,
 `screen` feature). The screen task is the instrument's, with the queues that it
-fills: [`display/rev2.rs`](src/ui/display/rev2.rs) and
+fills: [`display/rev2.rs`](src/ui/display/hesper.rs) and
 [`display/selkie.rs`](src/ui/display/selkie.rs). A task for another instrument
 goes beside them: the linker script puts `ui::display` in D2 SRAM. The compiler
 may move all of a task into the executor's poll function, which no rule matches;

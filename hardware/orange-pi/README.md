@@ -37,7 +37,7 @@ logged during a seven-second capture.
 
 That capture predates the move to `noctum-hesper`. Current load, underrun and
 temperature measurements are in the
-[Orange Pi performance page](../../docs/src/platforms/orange-pi.md#performance).
+[Orange Pi performance page](../../docs/dev/src/platforms/orange-pi.md#performance).
 
 ## Build and flash
 
@@ -103,11 +103,11 @@ failure for a further 20 s or so.
 
 The macOS host should expose **Noctum Mini** as a MIDI device and as a
 two-channel, 48 kHz USB audio input. For audio and MIDI setup, see the
-[Noctum Mini guide](../../docs/src/products/mini.md#first-boot-on-the-orange-pi-zero-2w).
+[Noctum Mini guide](../../docs/user/src/products/mini.md#first-boot-on-the-orange-pi-zero-2w).
 
 ## Wi-Fi setup and recovery
 
-Follow the [Noctum Mini setup steps](../../docs/src/products/mini.md#set-up-wi-fi)
+Follow the [Noctum Mini setup steps](../../docs/user/src/products/mini.md#set-up-wi-fi)
 to join the WPA2 hotspot and use the captive portal. Each unit's setup SSID
 ends in the last six hex digits of its Wi-Fi MAC address. The password is
 generated independently and stored with permissions `0600` in
@@ -351,7 +351,7 @@ Three threads keep Torture under 60% of the period at Off and x2, and reach 60%
 at x4 (6.40 ms, in Split mode).
 The engine shares its voice blocks out in slices of 32 frames, so the four
 blocks of Torture keep three threads busy; see
-[Rendering a period](../../docs/src/instruments/prophet-rev2/engine-architecture.md#rendering-a-period).
+[Rendering a period](../../docs/dev/src/instruments/hesper/engine-architecture.md#rendering-a-period).
 A fourth thread saves about 1.2 ms more under Torture, but it shares core 0 with
 the screen, MIDI and the network: it runs there for over 4 ms of every 10.7 ms,
 ahead of all of them, and if the audio ever cannot keep up it can take the core
