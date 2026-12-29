@@ -9,8 +9,11 @@ use std::{
 
 use clap::Parser;
 
-use noctum_core::control::TransportCommand;
-use noctum_talos::{FACTORY_SOUNDS, FactorySound, Model, Program, Synth, VOICES, VoiceSettings};
+use noctum_core::{control::TransportCommand, sequencer::BankEdit};
+use noctum_talos::{
+    FACTORY_KITS, FACTORY_SOUNDS, FactorySound, Model, Program, Synth, VOICES, VoiceSettings,
+    effects_memory_len,
+};
 
 const SAMPLE_RATE: u32 = 48_000;
 const SOFT: f32 = 0.45;
@@ -32,7 +35,7 @@ const PATTERN: [&str; VOICES] = [
 ];
 
 #[derive(Parser)]
-#[command(about = "Render the drums of Talos, a soft hit and a hard one of each, and a kit")]
+#[command(about = "Render the drums of Talos, a soft hit and a hard one of each, and the kits")]
 struct Args {
     /// Where the WAV files go.
     #[arg(long, default_value = "target/talos")]
@@ -59,7 +62,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         let file = format!("{:02}_{}_{name}.wav", index + 1, sound.model.key());
         write_wav(&args.out.join(file), &hits.concat())?;
     }
-    write_wav(&args.out.join("kit_default.wav"), &render_kit()?)?;
+    let default = ("Default", default_program());
+    let kits = FACTORY_KITS.iter().map(|kit| (kit.name, kit.program()));
+    println!("{:<26} {:>7} {:>7}", "", "peak dB", "mean dB");
+    for (index, (name, program)) in core::iter::once(default).chain(kits).enumerate() {
+        let played = render_program(program)?;
+        let power = played.iter().map(|sample| sample * sample).sum::<f32>();
+        let mean = decibels((power / played.len() as f32).sqrt());
+        println!("{name:<26} {:>7.1} {mean:>7.1}", decibels(peak(&played)));
+        let name = name.to_lowercase().replace(' ', "-");
+        write_wav(&args.out.join(format!("kit_{index}_{name}.wav")), &played)?;
+    }
     println!("written to {}", args.out.display());
     Ok(())
 }
@@ -77,8 +90,8 @@ fn render_hit(sound: &FactorySound, velocity: f32) -> Result<Vec<f32>, Box<dyn E
     Ok(samples)
 }
 
-/// The default kit, played by its sequencer.
-fn render_kit() -> Result<Vec<f32>, Box<dyn Error>> {
+/// The default kit with a pattern of its own.
+fn default_program() -> Program {
     let mut program = Program::default();
     program.kit.bpm = TEMPO_BPM;
     let pattern = program.patterns.selected_mut();
@@ -95,14 +108,31 @@ fn render_kit() -> Result<Vec<f32>, Box<dyn Error>> {
             };
         }
     }
-    let mut engine = Synth::with_patterns(SAMPLE_RATE as f32)?;
+    program
+}
+
+/// A program played by its sequencer, four bars of each pattern, and what rings after it.
+fn render_program(program: Program) -> Result<Vec<f32>, Box<dyn Error>> {
+    let mut engine = Synth::with_patterns(SAMPLE_RATE as f32, effects_memory())?;
+    let bar = (SAMPLE_RATE as f32 * 4.0 * 60.0 / program.kit.bpm) as usize;
+    let patterns = program.patterns.patterns().len();
     engine.set_kit(&program.kit);
     engine.set_patterns(Some(Box::new(program.patterns)));
     engine.run_patterns(TransportCommand::Start);
-    let bar = (SAMPLE_RATE as f32 * 4.0 * 60.0 / TEMPO_BPM) as usize;
-    let mut samples = vec![0.0; 2 * bar * (BARS + 1)];
-    let (played, tail) = samples.split_at_mut(2 * bar * BARS);
-    engine.process_interleaved(played, 2);
+    let mut samples = vec![0.0; 2 * bar * (BARS * patterns + 1)];
+    let (played, tail) = samples.split_at_mut(2 * bar * BARS * patterns);
+    for (pattern, part) in played.chunks_mut(2 * bar * BARS).enumerate() {
+        // Chosen in the last bar, the next one starts with the loop after it.
+        let (first, last) = part.split_at_mut(2 * bar * (BARS - 1));
+        engine.process_interleaved(first, 2);
+        if pattern + 1 < patterns {
+            engine.edit_pattern(BankEdit::Select {
+                pattern: pattern as u8 + 1,
+                now: false,
+            });
+        }
+        engine.process_interleaved(last, 2);
+    }
     engine.run_patterns(TransportCommand::Stop);
     engine.process_interleaved(tail, 2);
     Ok(samples)
@@ -132,14 +162,18 @@ fn print_costs() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn engine_with(sound: &FactorySound) -> Result<Synth, Box<dyn Error>> {
-    let mut engine = Synth::new(SAMPLE_RATE as f32)?;
+fn engine_with(sound: &FactorySound) -> Result<Synth<Vec<f32>>, Box<dyn Error>> {
+    let mut engine = Synth::new(SAMPLE_RATE as f32, effects_memory())?;
     let settings = VoiceSettings {
         knobs: sound.knobs,
         ..VoiceSettings::new(sound.model)
     };
     engine.set_voice(0, &settings);
     Ok(engine)
+}
+
+fn effects_memory() -> Vec<f32> {
+    vec![0.0; effects_memory_len(SAMPLE_RATE as f32)]
 }
 
 fn peak(samples: &[f32]) -> f32 {

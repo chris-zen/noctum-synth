@@ -5,16 +5,19 @@ voices, and each plays any of thirteen drum models. `#![no_std]`.
 *Layer: instruments. See the [workspace map](../docs/dev/src/sdk/workspace.md).*
 
 ```text
-MIDI notes, patterns -> [ Voice: model -> drive -> level, pan ] x 8 -> [ Limiter ]
+MIDI notes, patterns -> [ Voice: model -> drive -> level, pan ] x 8 -> [ Drive ] -> + -> [ Level ] -> [ Limiter ]
+                                         | sends -> [ Delay ], [ Reverb ] ----^
 ```
 
-It is being built: there are no effects, factory kits or coupling between voices yet,
-and it is not in the desktop app. `noctum-tools`' `talos_render` writes WAV files.
+It is being built: there is no coupling between voices yet, and it is not in the desktop
+app. `noctum-tools`' `talos_render` writes WAV files.
 
 | File | Contents |
 | --- | --- |
 | [`engine.rs`](src/engine.rs) | `Synth`: hits, control messages and settings in, audio out; choke groups, tempo |
 | [`engine/pattern.rs`](src/engine/pattern.rs) | Playing, editing and recording the patterns, and what they move |
+| [`effects.rs`](src/effects.rs) | The delay and the reverb that the voices send to |
+| [`factory.rs`](src/factory.rs) | `FACTORY_KITS`, eight kits with two patterns each |
 | [`program.rs`](src/program.rs) | `Program`, a kit with its patterns; the rows of a new pattern; `ProgramFile`, its form in a file (feature `serde`) |
 | [`param.rs`](src/param.rs) | `ParamId` and `PARAMS`, the parameters of a kit for hosts, and the numbers of those that patterns move |
 | [`global_param.rs`](src/global_param.rs) | Master volume and MIDI clock mode, which no program stores |
@@ -58,6 +61,19 @@ A hit takes the knobs of its voice at that moment; level, pan and drive also mov
 sounds. A hit chokes the other voices of its choke group: a hand on a body, a fast fade
 of the rest.
 
+## Kit and effects
+
+- **Drive** saturates the drums together. The effects stay clean: they take the drums
+  before it.
+- **Delay and reverb** stand side by side. Each voice has a send to each, after its level.
+  The delay is mono, and goes by the tempo or by seconds. Both cost nothing once their
+  sound has died away.
+- **Level** is that of the drums with the effects, before the limiter.
+
+Their memory comes from the host: `effects_memory_len` says how much. The default kit sends
+nothing. The factory kits are Club, Long Eight, Skins, Water, Scrap, Wood and Glass, Dust
+and Temple.
+
 ## Patterns
 
 Talos plays the patterns of the shared sequencer (`noctum_core::sequencer`). A program has
@@ -68,7 +84,8 @@ one kit; its patterns vary it with parameter rows.
 - **Steps.** Pitch is in semitones from the voice's Tune. A slide moves a modal drum that
   still rings to the new pitch without a blow; other drums are hit. The length of a step
   means nothing.
-- **Parameter rows** move the knobs, level, pan or drive of a voice; a hit starts with the
+- **Parameter rows** move the knobs, level, pan, drive or sends of a voice, or the drive,
+  level and effects of the kit; a hit starts with the
   values of its step. The kit itself stays as it is.
 - **Keys** do not run or transpose patterns.
 - **Recording** writes a played drum into the row of its voice. The host's

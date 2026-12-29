@@ -2,7 +2,8 @@
 //! drums in [`Model::ALL`].
 //!
 //! ```text
-//! hit -> [ Voice: model -> drive -> level, pan ] x 8 -> [ Limiter ]
+//! hit -> [ Voice: model -> drive -> level, pan ] x 8 -> [ Drive ] -> + -> [ Level, limiter ]
+//!                                   | sends -> [ Delay ], [ Reverb ] ^
 //! ```
 //!
 //! A drum has six [`Knobs`] from 0 to 1. Four mean the same on every model and two
@@ -20,9 +21,10 @@
 //! # Quick start
 //!
 //! ```
-//! use noctum_talos::{Kit, Synth};
+//! use noctum_talos::{Kit, Synth, effects_memory_len};
 //!
-//! let mut engine = Synth::new(48_000.0).unwrap();
+//! let memory = vec![0.0; effects_memory_len(48_000.0)];
+//! let mut engine = Synth::new(48_000.0, memory).unwrap();
 //! engine.set_kit(&Kit::default());
 //! engine.hit(0, 1.0, 0.0);
 //!
@@ -32,7 +34,9 @@
 
 #![no_std]
 
+mod effects;
 mod engine;
+mod factory;
 mod global_param;
 mod kit;
 mod laws;
@@ -43,11 +47,14 @@ mod program;
 mod sound;
 mod voice;
 
-pub use engine::{EngineInitError, MIN_SAMPLE_RATE, Synth};
+pub use engine::{EngineInitError, MIN_SAMPLE_RATE, Synth, effects_memory_len};
+pub use factory::{FACTORY_KITS, FactoryKit};
 pub use global_param::{GLOBAL_PARAMS, GlobalParam};
-pub use kit::{CHOKE_GROUPS, FIRST_VOICE_NOTE, Kit, VOICES, VoiceSettings};
+pub use kit::{
+    CHOKE_GROUPS, DelaySettings, FIRST_VOICE_NOTE, Kit, ReverbSettings, VOICES, VoiceSettings,
+};
 pub use model::{Knobs, Model, Style};
-pub use param::{PARAMS, ParamId, VoiceParam, pattern_target, pattern_target_index};
+pub use param::{KitParam, PARAMS, ParamId, VoiceParam, pattern_target, pattern_target_index};
 pub use program::{FIRST_ROW_NOTE, Program, drum_pattern, drum_row, free_from_keys, voice_of_row};
 #[cfg(feature = "serde")]
 pub use program::{PROGRAM_SCHEMA_VERSION, ProgramFile};

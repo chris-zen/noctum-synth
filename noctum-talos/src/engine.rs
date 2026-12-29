@@ -7,7 +7,10 @@ use core::{borrow::BorrowMut, fmt};
 use noctum_core::{
     ControlMessage,
     control::{LayerIndex, LayerTarget, TransportCommand},
-    dsp::master_output::{MasterOutput, write_frame},
+    dsp::{
+        master_output::{MasterOutput, write_frame},
+        parameter_smoother::ParameterSmoother,
+    },
     handover::Handover,
     midi::clock::{MidiClockFollower, MidiClockMode, MidiRealtimeEvent},
     sequencer::{KeyEvent, PatternBank, PatternPlayer},
@@ -15,30 +18,49 @@ use noctum_core::{
 use noctum_placement::audio_rate;
 
 use crate::{
+    effects::{self, Effects, MAX_RUN},
     engine::pattern::{PatternRoutes, RECORDED_KEYS, glide_seconds},
     global_param::GlobalParam,
     kit::{Kit, VOICES, VoiceSettings},
     midi::ALL_SOUND_OFF,
     param::ParamId,
-    voice::Voice,
+    voice::{Mix, Voice, saturate_sides},
 };
 
 /// The lowest sample rate [`Synth::new`] takes, in hertz.
 pub const MIN_SAMPLE_RATE: f32 = 8_000.0;
+/// How fast the drive and the level of the kit follow their knobs.
+const SMOOTHING_SECONDS: f32 = 0.005;
 
-/// Not a finite sample rate of at least [`MIN_SAMPLE_RATE`].
+/// Samples of memory for the delay and the reverb that [`Synth::new`] needs at
+/// `sample_rate`: at 48 kHz, 461 kB of `f32`.
+pub const fn effects_memory_len(sample_rate: f32) -> usize {
+    effects::memory_len(sample_rate)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct EngineInitError(pub f32);
+pub enum EngineInitError {
+    /// Not a finite number of at least [`MIN_SAMPLE_RATE`].
+    InvalidSampleRate(f32),
+    /// Less than [`effects_memory_len`].
+    ShortEffectsMemory { needed: usize, given: usize },
+}
 
 impl fmt::Display for EngineInitError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "invalid sample rate {} Hz", self.0)
+        match self {
+            Self::InvalidSampleRate(rate) => write!(f, "invalid sample rate {rate} Hz"),
+            Self::ShortEffectsMemory { needed, given } => {
+                write!(f, "effects memory of {given} samples, {needed} needed")
+            }
+        }
     }
 }
 
 impl core::error::Error for EngineInitError {}
 
-/// The synth, with the default [`Kit`] and no patterns at first.
+/// The synth, on effects memory that the host provides, with the default [`Kit`] and no
+/// patterns at first.
 ///
 /// Nothing in it allocates, but an edit that adds a pattern needs room for it: see
 /// [`PatternBank::reserve`]. Control and rendering take `&mut self`, so they run on one
@@ -47,10 +69,14 @@ impl core::error::Error for EngineInitError {}
 /// `Patterns` is how the host hands over the patterns, which are large: a reference to
 /// memory of its own, or a `Box`. [`Self::with_patterns`] makes an engine for another
 /// type than the default one.
-pub struct Synth<Patterns = &'static mut PatternBank> {
+pub struct Synth<Memory, Patterns = &'static mut PatternBank> {
+    memory: Memory,
     /// As the host set it. The voices have it with what the patterns move.
     kit: Kit,
     voices: [Voice; VOICES],
+    effects: Effects,
+    drive: ParameterSmoother,
+    level: ParameterSmoother,
     output: MasterOutput,
     pattern: PatternPlayer,
     patterns: Handover<Patterns>,
@@ -64,25 +90,42 @@ pub struct Synth<Patterns = &'static mut PatternBank> {
     tempo_bpm: f32,
 }
 
-impl Synth {
-    pub fn new(sample_rate: f32) -> Result<Self, EngineInitError> {
-        Self::with_patterns(sample_rate)
+impl<Memory: AsMut<[f32]>> Synth<Memory> {
+    /// `memory` may hold anything, and more than [`effects_memory_len`] samples of it are
+    /// not used.
+    pub fn new(sample_rate: f32, memory: Memory) -> Result<Self, EngineInitError> {
+        Self::with_patterns(sample_rate, memory)
     }
 }
 
-impl<Patterns: BorrowMut<PatternBank>> Synth<Patterns> {
+impl<Memory, Patterns> Synth<Memory, Patterns>
+where
+    Memory: AsMut<[f32]>,
+    Patterns: BorrowMut<PatternBank>,
+{
     /// As [`Synth::new`], for any type of patterns.
-    pub fn with_patterns(sample_rate: f32) -> Result<Self, EngineInitError> {
+    pub fn with_patterns(sample_rate: f32, mut memory: Memory) -> Result<Self, EngineInitError> {
         if !sample_rate.is_finite() || sample_rate < MIN_SAMPLE_RATE {
-            return Err(EngineInitError(sample_rate));
+            return Err(EngineInitError::InvalidSampleRate(sample_rate));
+        }
+        let (needed, given) = (effects_memory_len(sample_rate), memory.as_mut().len());
+        if given < needed {
+            return Err(EngineInitError::ShortEffectsMemory { needed, given });
         }
         let kit = Kit::default();
         let mut pattern = PatternPlayer::new(sample_rate, glide_seconds);
         pattern.set_tempo_bpm(kit.bpm);
         // A DAW tends to choose a pattern just after the first beat.
         pattern.set_joins_new_loop(true);
+        let mut effects = Effects::new(sample_rate);
+        effects.set(&kit.delay, &kit.reverb, kit.bpm);
+        let smoother = |value| ParameterSmoother::new(value, sample_rate, SMOOTHING_SECONDS);
         Ok(Self {
+            memory,
             voices: core::array::from_fn(|index| Voice::new(sample_rate, index, kit.voices[index])),
+            effects,
+            drive: smoother(kit.drive),
+            level: smoother(kit.level),
             output: MasterOutput::new(sample_rate),
             pattern,
             patterns: Handover::default(),
@@ -154,13 +197,13 @@ impl<Patterns: BorrowMut<PatternBank>> Synth<Patterns> {
     pub fn set_kit(&mut self, kit: &Kit) {
         self.kit = kit.validated();
         self.send_tempo();
-        self.send_voices();
+        self.send_kit();
     }
 
     pub fn set_param(&mut self, id: ParamId, value: f32) {
         self.kit.set_param(id, value);
         self.send_tempo();
-        self.send_voices();
+        self.send_kit();
     }
 
     pub fn set_voice(&mut self, voice: usize, settings: &VoiceSettings) {
@@ -224,7 +267,7 @@ impl<Patterns: BorrowMut<PatternBank>> Synth<Patterns> {
         }
     }
 
-    /// Stops the patterns and ends all sounds quickly.
+    /// Stops the patterns and ends all drums quickly. Echoes and reverberation die away.
     pub fn choke_all(&mut self) {
         self.stop_patterns();
         self.voices.iter_mut().for_each(Voice::choke);
@@ -239,6 +282,7 @@ impl<Patterns: BorrowMut<PatternBank>> Synth<Patterns> {
     pub fn all_sound_off(&mut self) {
         self.stop_patterns();
         self.voices.iter_mut().for_each(Voice::stop);
+        self.effects.clear();
         self.output.reset();
     }
 
@@ -254,6 +298,7 @@ impl<Patterns: BorrowMut<PatternBank>> Synth<Patterns> {
             let external = self.clock.mode().receives_clock();
             self.pattern.set_external_clock(external);
             self.send_tempo();
+            self.send_kit();
         }
     }
 
@@ -278,6 +323,7 @@ impl<Patterns: BorrowMut<PatternBank>> Synth<Patterns> {
         }
         if self.clock.handle(event).is_some() {
             self.send_tempo();
+            self.send_kit();
         }
         let pulses = self.clock.pulses_before_sixteenth().unwrap_or(0);
         self.pattern.set_pulses_before_beat(pulses);
@@ -299,9 +345,9 @@ impl<Patterns: BorrowMut<PatternBank>> Synth<Patterns> {
         }
     }
 
-    /// Whether no voice sounds. A pattern may still play.
+    /// Whether no voice, echo or reverberation sounds. A pattern may still play.
     pub fn is_silent(&self) -> bool {
-        self.voices.iter().all(Voice::is_over)
+        self.voices.iter().all(Voice::is_over) && !self.effects.is_ringing()
     }
 
     /// Fills `buffer` with frames of `channels` samples.
@@ -309,15 +355,41 @@ impl<Patterns: BorrowMut<PatternBank>> Synth<Patterns> {
     pub fn process_interleaved(&mut self, buffer: &mut [f32], channels: usize) {
         let channels = channels.max(1);
         self.clock.advance(buffer.len() / channels);
-        for frame in buffer.chunks_mut(channels) {
+        for run in buffer.chunks_mut(channels * MAX_RUN) {
+            self.process_run(run, channels);
+        }
+    }
+
+    /// Fills at most [`MAX_RUN`] frames.
+    #[inline]
+    fn process_run(&mut self, buffer: &mut [f32], channels: usize) {
+        let frames = buffer.len().div_ceil(channels);
+        let mut sides = [[0.0; MAX_RUN]; 2];
+        let mut sends = [[0.0; MAX_RUN]; 2];
+        for frame in 0..frames {
             self.advance_pattern();
-            let mut sum = [0.0; 2];
+            let mut mix = Mix::default();
             for voice in &mut self.voices {
                 if !voice.is_over() {
-                    voice.add_next(&mut sum);
+                    voice.add_next(&mut mix);
                 }
             }
-            write_frame(frame, self.output.next(sum[0], sum[1], 1.0));
+            let [left, right] = saturate_sides(mix.sides, self.drive.render_audio());
+            sides[0][frame] = left;
+            sides[1][frame] = right;
+            sends[0][frame] = mix.delay;
+            sends[1][frame] = mix.reverb;
+        }
+        self.effects.process(
+            sends.each_mut().map(|send| &mut send[..frames]),
+            sides.each_mut().map(|side| &mut side[..frames]),
+            self.memory.as_mut(),
+        );
+        let [left, right] = &sides;
+        for (frame, (left, right)) in buffer.chunks_mut(channels).zip(left.iter().zip(right)) {
+            let level = self.level.render_audio();
+            // Before the limiter, so that a lower level relieves it.
+            write_frame(frame, self.output.next(left * level, right * level, 1.0));
         }
     }
 }
@@ -326,19 +398,24 @@ impl<Patterns: BorrowMut<PatternBank>> Synth<Patterns> {
 mod tests {
     extern crate std;
 
-    use std::vec;
+    use std::{vec, vec::Vec};
 
-    use crate::{model::Model, param::VoiceParam};
+    use crate::{
+        model::Model,
+        param::{KitParam, VoiceParam},
+    };
 
     use super::*;
 
     const RATE: f32 = 48_000.0;
 
+    type Engine = Synth<Vec<f32>>;
+
     #[test]
     fn every_voice_plays_every_model() {
         for voice in 0..VOICES {
             for model in Model::ALL {
-                let mut engine = Synth::new(RATE).unwrap();
+                let mut engine = engine();
                 engine.set_voice(voice, &VoiceSettings::new(model));
                 engine.hit(voice, 1.0, 0.0);
                 assert!(peak(&mut engine, 0.02) > 0.1, "{voice} {model:?}");
@@ -349,7 +426,7 @@ mod tests {
     #[test]
     fn a_closed_hat_cuts_an_open_one_and_nothing_else() {
         let left_after = |closed: Option<usize>| {
-            let mut engine = Synth::new(RATE).unwrap();
+            let mut engine = engine();
             engine.hit(4, 1.0, 0.0);
             peak(&mut engine, 0.05);
             if let Some(voice) = closed {
@@ -366,7 +443,7 @@ mod tests {
 
     #[test]
     fn a_hit_on_nothing_or_with_no_force_does_nothing() {
-        let mut engine = Synth::new(RATE).unwrap();
+        let mut engine = engine();
         engine.hit(VOICES, 1.0, 0.0);
         engine.hit(0, 0.0, 0.0);
         engine.hit(0, f32::NAN, 0.0);
@@ -379,7 +456,7 @@ mod tests {
 
     #[test]
     fn all_voices_at_once_stay_below_full_scale() {
-        let mut engine = Synth::new(RATE).unwrap();
+        let mut engine = engine();
         for voice in 0..VOICES {
             let mut settings = engine.kit().voices[voice];
             settings.level = 1.0;
@@ -398,8 +475,8 @@ mod tests {
 
     #[test]
     fn a_note_plays_the_voices_that_have_it() {
-        let mut engine = Synth::new(RATE).unwrap();
-        let sounding = |engine: &Synth| -> std::vec::Vec<usize> {
+        let mut engine = engine();
+        let sounding = |engine: &Engine| -> Vec<usize> {
             let voices = engine.voices.iter().enumerate();
             let sounding = voices.filter(|(_, voice)| !voice.is_over());
             sounding.map(|(index, _)| index).collect()
@@ -421,7 +498,7 @@ mod tests {
 
     #[test]
     fn a_muted_voice_takes_no_hits_and_chokes_nothing() {
-        let mut engine = Synth::new(RATE).unwrap();
+        let mut engine = engine();
         engine.set_param(ParamId::Voice(3, VoiceParam::Mute), 1.0);
         engine.hit(4, 1.0, 0.0);
         engine.hit(3, 1.0, 0.0);
@@ -431,17 +508,84 @@ mod tests {
     }
 
     #[test]
-    fn a_bad_sample_rate_is_refused() {
+    fn a_bad_sample_rate_or_too_little_memory_is_refused() {
         for rate in [0.0, 7_999.0, f32::NAN, f32::INFINITY] {
-            assert!(Synth::new(rate).is_err(), "{rate}");
+            let memory = vec![0.0; effects_memory_len(RATE)];
+            assert!(Synth::new(rate, memory).is_err(), "{rate}");
+        }
+        let short = vec![0.0; effects_memory_len(RATE) - 1];
+        assert!(Synth::new(RATE, short).is_err());
+    }
+
+    #[test]
+    fn a_send_adds_an_effect_and_leaves_the_drum_as_it_is() {
+        let played = |param: Option<VoiceParam>| {
+            let mut engine = engine();
+            engine.set_param(ParamId::Voice(1, VoiceParam::Decay), 0.0);
+            if let Some(param) = param {
+                engine.set_param(ParamId::Voice(1, param), 0.5);
+            }
+            // The knobs take a moment.
+            render(&mut engine, 0.1);
+            engine.hit(1, 1.0, 0.0);
+            let start = render(&mut engine, 0.01);
+            render(&mut engine, 0.7);
+            let late = render(&mut engine, 0.4);
+            (
+                start,
+                late.iter()
+                    .fold(0.0_f32, |peak, sample| peak.max(sample.abs())),
+                engine,
+            )
+        };
+        let (dry, silence, mut engine) = played(None);
+        assert!(silence < 1e-3, "{silence}");
+        // What is left of the snare is far too soft to hear.
+        render(&mut engine, 3.0);
+        assert!(engine.is_silent());
+        for param in [VoiceParam::Delay, VoiceParam::Reverb] {
+            let (start, late, mut engine) = played(Some(param));
+            assert!(start == dry, "{param:?}");
+            assert!(late > 3e-3, "{param:?}: {late}");
+            assert!(!engine.is_silent());
+            engine.all_sound_off();
+            assert!(engine.is_silent());
+            assert_eq!(peak(&mut engine, 0.5), 0.0);
         }
     }
 
-    fn peak(engine: &mut Synth, seconds: f32) -> f32 {
+    #[test]
+    fn drive_lifts_the_kit_and_level_lowers_it() {
+        let loudness = |param: Option<(KitParam, f32)>| {
+            let mut engine = engine();
+            if let Some((param, value)) = param {
+                engine.set_param(ParamId::Kit(param), value);
+            }
+            render(&mut engine, 0.1);
+            engine.hit(1, 0.5, 0.0);
+            let played = render(&mut engine, 0.2);
+            played.iter().map(|sample| sample * sample).sum::<f32>()
+        };
+        let plain = loudness(None);
+        assert!(loudness(Some((KitParam::Drive, 0.6))) > 2.0 * plain);
+        let half = loudness(Some((KitParam::Level, 0.5))) / plain;
+        assert!((half - 0.25).abs() < 1e-3, "{half}");
+        assert_eq!(loudness(Some((KitParam::Level, 0.0))), 0.0);
+    }
+
+    fn engine() -> Engine {
+        Synth::new(RATE, vec![0.0; effects_memory_len(RATE)]).unwrap()
+    }
+
+    fn peak(engine: &mut Engine, seconds: f32) -> f32 {
+        render(engine, seconds)
+            .iter()
+            .fold(0.0, |peak, sample| peak.max(sample.abs()))
+    }
+
+    fn render(engine: &mut Engine, seconds: f32) -> Vec<f32> {
         let mut played = vec![0.0; 2 * (seconds * RATE) as usize];
         engine.process_interleaved(&mut played, 2);
         played
-            .iter()
-            .fold(0.0, |peak, sample| peak.max(sample.abs()))
     }
 }

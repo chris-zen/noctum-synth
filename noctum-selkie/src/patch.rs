@@ -688,6 +688,8 @@ impl Default for ClockPatch {
     }
 }
 
+pub use noctum_core::tempo::DelaySync;
+
 /// The delay: mono, with darkening repeats.
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize), serde(default))]
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -718,83 +720,6 @@ impl DelayPatch {
 impl Default for DelayPatch {
     fn default() -> Self {
         Self::DEFAULT
-    }
-}
-
-/// The note value an echo takes at the tempo, as the Rev2's synced delays
-/// have them.
-#[cfg_attr(
-    feature = "serde",
-    derive(Serialize, Deserialize),
-    serde(rename_all = "snake_case")
-)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DelaySync {
-    /// The time is in seconds.
-    Off,
-    Whole,
-    HalfDotted,
-    Half,
-    QuarterDotted,
-    Quarter,
-    HalfTriplet,
-    EighthDotted,
-    Eighth,
-    EighthTriplet,
-    SixteenthDotted,
-    Sixteenth,
-}
-
-impl DelaySync {
-    /// A new value goes at the end: a parameter value is a place in this list.
-    pub const ALL: [Self; 12] = [
-        Self::Off,
-        Self::Whole,
-        Self::HalfDotted,
-        Self::Half,
-        Self::QuarterDotted,
-        Self::Quarter,
-        Self::HalfTriplet,
-        Self::EighthDotted,
-        Self::Eighth,
-        Self::EighthTriplet,
-        Self::SixteenthDotted,
-        Self::Sixteenth,
-    ];
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Off => "Off",
-            Self::Whole => "1/1",
-            Self::HalfDotted => "1/2 Dot",
-            Self::Half => "1/2",
-            Self::QuarterDotted => "1/4 Dot",
-            Self::Quarter => "1/4",
-            Self::HalfTriplet => "1/2 Trip",
-            Self::EighthDotted => "1/8 Dot",
-            Self::Eighth => "1/8",
-            Self::EighthTriplet => "1/8 Trip",
-            Self::SixteenthDotted => "1/16 Dot",
-            Self::Sixteenth => "1/16",
-        }
-    }
-
-    /// Its length in quarter notes, or `None` for [`Self::Off`].
-    pub const fn beats(self) -> Option<f32> {
-        Some(match self {
-            Self::Off => return None,
-            Self::Whole => 4.0,
-            Self::HalfDotted => 3.0,
-            Self::Half => 2.0,
-            Self::QuarterDotted => 1.5,
-            Self::Quarter => 1.0,
-            Self::HalfTriplet => 4.0 / 3.0,
-            Self::EighthDotted => 0.75,
-            Self::Eighth => 0.5,
-            Self::EighthTriplet => 1.0 / 3.0,
-            Self::SixteenthDotted => 0.375,
-            Self::Sixteenth => 0.25,
-        })
     }
 }
 

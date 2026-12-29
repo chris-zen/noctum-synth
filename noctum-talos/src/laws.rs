@@ -14,6 +14,9 @@ const VELOCITY_EXPONENT: f32 = 1.3;
 /// Speed of the hardest blow on a body.
 const FULL_SPEED: f32 = 1.1;
 
+const SHORTEST_DELAY_SECONDS: f32 = 0.02;
+pub(crate) const LONGEST_DELAY_SECONDS: f32 = 2.0;
+
 /// A hit, ready to play.
 pub(crate) struct Hit {
     pub drum: Drum,
@@ -298,6 +301,28 @@ fn body(velocity: f32, settings: BodySettings) -> Drum {
         settings,
         speed: FULL_SPEED * velocity,
     }
+}
+
+/// The time between echoes, a repeat's gain and the corner of its lowpass, and the time
+/// that the reverb takes to fall by 60 dB and its corner. All knobs are from 0 to 1.
+pub(crate) fn delay_seconds(time: f32) -> f32 {
+    between(SHORTEST_DELAY_SECONDS, LONGEST_DELAY_SECONDS, time)
+}
+
+pub(crate) fn delay_feedback(feedback: f32) -> f32 {
+    0.9 * feedback
+}
+
+pub(crate) fn delay_tone_hz(tone: f32) -> f32 {
+    between(500.0, 16_000.0, tone)
+}
+
+pub(crate) fn reverb_decay_seconds(decay: f32) -> f32 {
+    between(0.3, 10.0, decay)
+}
+
+pub(crate) fn reverb_tone_hz(tone: f32) -> f32 {
+    between(1_000.0, 12_000.0, tone)
 }
 
 /// Level of a cloud: the more sounds at once, the quieter each is.

@@ -18,7 +18,7 @@ impl FactorySound {
 
 impl Model {
     /// The first of its [`FACTORY_SOUNDS`].
-    pub fn default_knobs(self) -> Knobs {
+    pub const fn default_knobs(self) -> Knobs {
         FACTORY_SOUNDS[3 * self as usize].knobs
     }
 }

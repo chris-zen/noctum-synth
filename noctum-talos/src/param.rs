@@ -3,6 +3,7 @@
 use noctum_core::{
     control::ModDestinationIndex,
     param::{ParamIndex, ParamKind, ParamSpec, ParamTable, ParamUnit},
+    tempo::DelaySync,
 };
 
 use crate::{
@@ -15,11 +16,11 @@ use crate::{
 pub enum ParamId {
     /// One of a voice, which counts from 0.
     Voice(u8, VoiceParam),
-    Bpm,
+    Kit(KitParam),
 }
 
 impl ParamId {
-    const COUNT: usize = VOICES * VoiceParam::ALL.len() + 1;
+    const COUNT: usize = VOICES * VoiceParam::ALL.len() + KitParam::ALL.len();
 
     /// Every parameter in index order.
     pub fn all() -> impl Iterator<Item = Self> + Clone {
@@ -33,17 +34,17 @@ impl ParamId {
             position % VoiceParam::ALL.len(),
         );
         if voice < VOICES {
-            Some(Self::Voice(voice as u8, VoiceParam::ALL[param]))
-        } else {
-            (position == Self::Bpm.index().position()).then_some(Self::Bpm)
+            return Some(Self::Voice(voice as u8, VoiceParam::ALL[param]));
         }
+        let position = position - VOICES * VoiceParam::ALL.len();
+        KitParam::ALL.get(position).copied().map(Self::Kit)
     }
 
     pub const fn index(self) -> ParamIndex {
         let voice_params = VoiceParam::ALL.len() as u16;
         ParamIndex(match self {
             Self::Voice(voice, param) => voice as u16 * voice_params + param as u16,
-            Self::Bpm => VOICES as u16 * voice_params,
+            Self::Kit(param) => VOICES as u16 * voice_params + param as u16,
         })
     }
 
@@ -76,10 +77,14 @@ pub enum VoiceParam {
     Choke,
     Note,
     Mute,
+    /// How much of it goes to the delay.
+    Delay,
+    /// And to the reverb.
+    Reverb,
 }
 
 impl VoiceParam {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 15] = [
         Self::Model,
         Self::Tune,
         Self::Decay,
@@ -93,6 +98,8 @@ impl VoiceParam {
         Self::Choke,
         Self::Note,
         Self::Mute,
+        Self::Delay,
+        Self::Reverb,
     ];
 
     const fn is_target(self) -> bool {
@@ -100,26 +107,66 @@ impl VoiceParam {
     }
 }
 
+/// What the kit has beside its voices. As with [`VoiceParam`], a new one goes at the end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KitParam {
+    Bpm,
+    Drive,
+    Level,
+    DelayTime,
+    DelaySync,
+    DelayFeedback,
+    DelayTone,
+    ReverbDecay,
+    ReverbTone,
+}
+
+impl KitParam {
+    pub const ALL: [Self; 9] = [
+        Self::Bpm,
+        Self::Drive,
+        Self::Level,
+        Self::DelayTime,
+        Self::DelaySync,
+        Self::DelayFeedback,
+        Self::DelayTone,
+        Self::ReverbDecay,
+        Self::ReverbTone,
+    ];
+
+    const fn is_target(self) -> bool {
+        !matches!(self, Self::Bpm | Self::DelaySync)
+    }
+}
+
 /// Numbers that each voice has for its targets, some for parameters to come.
 const TARGETS_PER_VOICE: u8 = 16;
+/// The first number of the kit's, after those of the voices.
+const FIRST_KIT_TARGET: u8 = VOICES as u8 * TARGETS_PER_VOICE;
 
 /// The number of a parameter in a row of a pattern and in a file, which never changes,
 /// or `None` for one that patterns leave alone. A step at full amount and value moves a
 /// parameter from one end to the other.
 pub fn pattern_target_index(id: ParamId) -> Option<ModDestinationIndex> {
-    match id {
+    let index = match id {
         ParamId::Voice(voice, param) if usize::from(voice) < VOICES && param.is_target() => {
-            Some(ModDestinationIndex(voice * TARGETS_PER_VOICE + param as u8))
+            voice * TARGETS_PER_VOICE + param as u8
         }
-        _ => None,
-    }
+        ParamId::Kit(param) if param.is_target() => FIRST_KIT_TARGET + param as u8,
+        _ => return None,
+    };
+    Some(ModDestinationIndex(index))
 }
 
 /// The parameter with that number.
 pub fn pattern_target(index: ModDestinationIndex) -> Option<ParamId> {
+    if let Some(param) = index.0.checked_sub(FIRST_KIT_TARGET) {
+        let param = *KitParam::ALL.get(usize::from(param))?;
+        return param.is_target().then_some(ParamId::Kit(param));
+    }
     let (voice, param) = (index.0 / TARGETS_PER_VOICE, index.0 % TARGETS_PER_VOICE);
     let param = *VoiceParam::ALL.get(usize::from(param))?;
-    (usize::from(voice) < VOICES && param.is_target()).then_some(ParamId::Voice(voice, param))
+    param.is_target().then_some(ParamId::Voice(voice, param))
 }
 
 /// The parameters of a voice, whose names have its number in them.
@@ -177,6 +224,8 @@ macro_rules! voice_specs {
                 kind: ParamKind::Toggle,
                 ..knob!(Mute, "mute", "Mute", "Takes no hits. What sounds rings on.")
             },
+            knob!(Delay, "delay", "Delay", "How much of the voice goes to the delay."),
+            knob!(Reverb, "reverb", "Reverb", "How much of the voice goes to the reverb."),
         ]
     }};
 }
@@ -195,26 +244,107 @@ static SPECS: [ParamSpec; ParamId::COUNT] = {
         voice_specs!(6, "7"),
         voice_specs!(7, "8"),
     ];
-    let bpm = ParamSpec {
-        kind: ParamKind::Continuous(ParamUnit::Bpm),
-        min: 30.0,
-        max: 250.0,
-        ..amount(
-            ParamId::Bpm,
-            "bpm",
-            "BPM",
-            "clock",
-            "Tempo of the patterns. While the instrument follows MIDI clock, that sets the tempo.",
-        )
-    };
-    let mut specs = [bpm; ParamId::COUNT];
+    let mut specs = [KIT_SPECS[0]; ParamId::COUNT];
+    let voice_specs = VOICES * VoiceParam::ALL.len();
     let mut index = 0;
-    while index + 1 < specs.len() {
-        specs[index] = voices[index / VoiceParam::ALL.len()][index % VoiceParam::ALL.len()];
+    while index < specs.len() {
+        specs[index] = if index < voice_specs {
+            voices[index / VoiceParam::ALL.len()][index % VoiceParam::ALL.len()]
+        } else {
+            KIT_SPECS[index - voice_specs]
+        };
         index += 1;
     }
     specs
 };
+
+const KIT_SPECS: [ParamSpec; KitParam::ALL.len()] = [
+    ParamSpec {
+        kind: ParamKind::Continuous(ParamUnit::Bpm),
+        min: 30.0,
+        max: 250.0,
+        ..kit(
+            KitParam::Bpm,
+            "bpm",
+            "BPM",
+            "clock",
+            "Tempo of the patterns and of a synced delay. While the instrument follows MIDI clock, that sets the tempo.",
+        )
+    },
+    kit(
+        KitParam::Drive,
+        "drive",
+        "Drive",
+        "kit",
+        "Saturates all drums together, which brings up what is soft. The delay and the reverb stay clean.",
+    ),
+    kit(
+        KitParam::Level,
+        "level",
+        "Level",
+        "kit",
+        "How loud the kit is, with its effects.",
+    ),
+    kit(
+        KitParam::DelayTime,
+        "delay_time",
+        "Delay Time",
+        "delay",
+        "Time of an echo from 20 ms to 2 s by equal ratios; 0.6 is 317 ms. Used when delay_sync is Off.",
+    ),
+    ParamSpec {
+        kind: ParamKind::Choice {
+            count: DelaySync::ALL.len(),
+            label: |index| DelaySync::ALL[index].name(),
+        },
+        max: (DelaySync::ALL.len() - 1) as f32,
+        ..kit(
+            KitParam::DelaySync,
+            "delay_sync",
+            "Delay Sync",
+            "delay",
+            "A note value at the tempo takes the place of delay_time; one over 2 s is halved until it fits.",
+        )
+    },
+    kit(
+        KitParam::DelayFeedback,
+        "delay_feedback",
+        "Delay Feedback",
+        "delay",
+        "How much of an echo comes again, up to 0.9 of it.",
+    ),
+    kit(
+        KitParam::DelayTone,
+        "delay_tone",
+        "Delay Tone",
+        "delay",
+        "Lowpass on the echoes, from 500 Hz to 16 kHz by equal ratios: each repeat is darker.",
+    ),
+    kit(
+        KitParam::ReverbDecay,
+        "reverb_decay",
+        "Reverb Decay",
+        "reverb",
+        "Time of the tail to fall by 60 dB, from 0.3 to 10 s by equal ratios.",
+    ),
+    kit(
+        KitParam::ReverbTone,
+        "reverb_tone",
+        "Reverb Tone",
+        "reverb",
+        "Lowpass in the tail, from 1 to 12 kHz by equal ratios.",
+    ),
+];
+
+const fn kit(
+    param: KitParam,
+    key: &'static str,
+    label: &'static str,
+    group: &'static str,
+    description: &'static str,
+) -> ParamSpec {
+    amount(ParamId::Kit(param), key, label, group, description)
+}
 
 const fn amount(
     id: ParamId,
@@ -257,7 +387,7 @@ mod tests {
     #[test]
     fn targets_keep_their_numbers() {
         let targets = ParamId::all().filter_map(|id| Some((id, pattern_target_index(id)?)));
-        assert_eq!(targets.clone().count(), 9 * VOICES);
+        assert_eq!(targets.clone().count(), 11 * VOICES + 7);
         for (id, index) in targets {
             assert_eq!(pattern_target(index), Some(id));
         }
@@ -265,8 +395,11 @@ mod tests {
         let number = |voice, param| pattern_target_index(ParamId::Voice(voice, param));
         assert_eq!(number(0, VoiceParam::Tune), Some(ModDestinationIndex(1)));
         assert_eq!(number(7, VoiceParam::Drive), Some(ModDestinationIndex(121)));
+        assert_eq!(number(0, VoiceParam::Delay), Some(ModDestinationIndex(13)));
+        let drive = pattern_target_index(ParamId::Kit(KitParam::Drive));
+        assert_eq!(drive, Some(ModDestinationIndex(129)));
         assert_eq!(number(0, VoiceParam::Model), None);
-        for index in [0, 10, 15, 128, 255] {
+        for index in [0, 10, 15, 128, 132, 137, 255] {
             assert_eq!(pattern_target(ModDestinationIndex(index)), None, "{index}");
         }
     }

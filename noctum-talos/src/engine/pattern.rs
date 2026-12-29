@@ -1,6 +1,6 @@
 //! The patterns, which hit the drums and move their parameters.
 //!
-//! What a pattern moves lies over the kit: the voices have the kit with it, and the kit
+//! What a pattern moves lies over the kit: the voices and the effects have the kit with it, and the kit
 //! itself stays as it is.
 
 use core::borrow::BorrowMut;
@@ -59,7 +59,11 @@ pub(super) fn glide_seconds(time: f32) -> f32 {
 }
 
 /// What a host does with patterns.
-impl<Patterns: BorrowMut<PatternBank>> Synth<Patterns> {
+impl<Memory, Patterns> Synth<Memory, Patterns>
+where
+    Memory: AsMut<[f32]>,
+    Patterns: BorrowMut<PatternBank>,
+{
     /// Plays other patterns, or none. They are neither copied nor checked in full, only
     /// their settings are brought into range, and keys do nothing to them: see
     /// [`PatternBank::validate`] and [`free_from_keys`]. If the transport is on, the
@@ -77,7 +81,7 @@ impl<Patterns: BorrowMut<PatternBank>> Synth<Patterns> {
         let _ = self.pattern.set_patterns(bank);
         self.routes = routes_of(bank.map(PatternBank::selected));
         self.patterns.replace(patterns);
-        self.send_voices();
+        self.send_kit();
     }
 
     /// The patterns as edited so far, if there are any.
@@ -111,7 +115,7 @@ impl<Patterns: BorrowMut<PatternBank>> Synth<Patterns> {
         if !self.pattern.is_switch_due() {
             self.routes = routes_of(bank.get(self.pattern.playing()));
         }
-        self.send_voices();
+        self.send_kit();
     }
 
     pub fn run_patterns(&mut self, command: TransportCommand) {
@@ -226,7 +230,7 @@ impl<Patterns: BorrowMut<PatternBank>> Synth<Patterns> {
         let bank = patterns.borrow();
         let _ = self.pattern.switch(bank);
         self.routes = routes_of(bank.get(self.pattern.playing()));
-        self.send_voices();
+        self.send_kit();
     }
 
     #[inline(never)]
@@ -263,14 +267,14 @@ impl<Patterns: BorrowMut<PatternBank>> Synth<Patterns> {
     #[inline]
     fn follow_values(&mut self) {
         if self.pattern.take_changed_values().is_some() && !self.routes.is_empty() {
-            self.send_voices();
+            self.send_kit();
         }
     }
 
-    /// Gives the voices the kit with what the pattern moves. Rows on the same parameter
+    /// Gives the voices and the effects the kit with what the pattern moves. Rows on the same parameter
     /// add up before it comes to its end.
     #[inline(never)]
-    pub(super) fn send_voices(&mut self) {
+    pub(super) fn send_kit(&mut self) {
         let mut kit = self.kit;
         let values = self.pattern.values();
         for (index, route) in self.routes.iter().enumerate() {
@@ -287,6 +291,14 @@ impl<Patterns: BorrowMut<PatternBank>> Synth<Patterns> {
         for (voice, settings) in self.voices.iter_mut().zip(&kit.voices) {
             voice.set(settings);
         }
+        self.drive.set_target(kit.drive);
+        self.level.set_target(kit.level);
+        if self.is_silent() {
+            // The first hit of another kit has its sound from the start.
+            self.drive.snap(kit.drive);
+            self.level.snap(kit.level);
+        }
+        self.effects.set(&kit.delay, &kit.reverb, self.tempo_bpm);
     }
 }
 
@@ -307,6 +319,7 @@ mod tests {
     };
 
     use crate::{
+        engine::effects_memory_len,
         kit::Kit,
         midi::{PatternChange, decode, default_knob},
         model::Model,
@@ -320,7 +333,7 @@ mod tests {
     /// Frames of a sixteenth note at 120 beats per minute.
     const SIXTEENTH: usize = 6_000;
 
-    type Engine = Synth<Box<PatternBank>>;
+    type Engine = Synth<Vec<f32>, Box<PatternBank>>;
 
     #[test]
     fn each_row_hits_its_voice_whatever_the_pitch_of_its_step() {
@@ -559,7 +572,7 @@ mod tests {
     }
 
     fn engine(patterns: Vec<Pattern>) -> Engine {
-        let mut engine = Engine::with_patterns(RATE).unwrap();
+        let mut engine = Engine::with_patterns(RATE, vec![0.0; effects_memory_len(RATE)]).unwrap();
         engine.set_patterns(Some(Box::new(PatternBank::from_patterns(patterns, 0))));
         engine
     }

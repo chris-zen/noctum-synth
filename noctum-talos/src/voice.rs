@@ -18,6 +18,14 @@ const FLOOR: f32 = 1e-5;
 /// Drive at its most makes a soft sound this much louder, less one.
 const DRIVE_GAIN: f32 = 8.0;
 
+/// What a frame of the voices adds up in.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Mix {
+    pub sides: [f32; 2],
+    pub delay: f32,
+    pub reverb: f32,
+}
+
 pub(crate) struct Voice {
     sample_rate: f32,
     settings: VoiceSettings,
@@ -37,8 +45,8 @@ pub(crate) struct Voice {
     rest_fall: f32,
     last: [f32; 2],
     /// Left and right, and drive.
-    mix: [f32; 3],
-    mix_target: [f32; 3],
+    mix: [f32; 5],
+    mix_target: [f32; 5],
     mix_share: f32,
     /// Counts the hits, so that no two have the same noise.
     seed: u64,
@@ -167,9 +175,9 @@ impl Voice {
             && self.rest == [0.0; 2]
     }
 
-    /// Adds the next sample to `output`, left and right.
+    /// Adds the next sample to `output`.
     #[audio_rate]
-    pub fn add_next(&mut self, output: &mut [f32; 2]) {
+    pub fn add_next(&mut self, output: &mut Mix) {
         let mut sample = match self.playing.style() {
             Style::Analog => [self.next_of_one_shot(); 2],
             Style::Modal => [self.body.next_sample(); 2],
@@ -186,9 +194,14 @@ impl Voice {
         for (value, target) in self.mix.iter_mut().zip(self.mix_target) {
             *value += self.mix_share * (target - *value);
         }
-        let [left, right, drive] = self.mix;
-        output[0] += left * saturate(sample[0], drive);
-        output[1] += right * saturate(sample[1], drive);
+        let [left, right, drive, delay, reverb] = self.mix;
+        let left = left * saturate(sample[0], drive);
+        let right = right * saturate(sample[1], drive);
+        output.sides[0] += left;
+        output.sides[1] += right;
+        let middle = 0.5 * (left + right);
+        output.delay += delay * middle;
+        output.reverb += reverb * middle;
     }
 
     fn next_of_one_shot(&mut self) -> f32 {
@@ -254,13 +267,16 @@ impl OneShot {
 }
 
 /// The gains of the left and the right, whose power stays the same, and the drive.
-fn mix_of(settings: &VoiceSettings) -> [f32; 3] {
+/// Left, right, drive, and the sends to the delay and the reverb.
+fn mix_of(settings: &VoiceSettings) -> [f32; 5] {
     let level = settings.level.clamp(0.0, 1.0);
     let pan = settings.pan.clamp(-1.0, 1.0);
     [
         level * libm::sqrtf(1.0 - pan),
         level * libm::sqrtf(1.0 + pan),
         settings.drive.clamp(0.0, 1.0),
+        settings.delay.clamp(0.0, 1.0),
+        settings.reverb.clamp(0.0, 1.0),
     ]
 }
 
@@ -269,6 +285,16 @@ fn mix_of(settings: &VoiceSettings) -> [f32; 3] {
 fn saturate(sample: f32, drive: f32) -> f32 {
     let gain = DRIVE_GAIN * drive;
     sample * (1.0 + gain) / (1.0 + gain * sample.abs())
+}
+
+/// The same for both sides at once, so that the louder one does not pull the drums over.
+#[inline]
+pub(crate) fn saturate_sides(sides: [f32; 2], drive: f32) -> [f32; 2] {
+    // Many drums at once are loud already, so it sets in slowly.
+    let gain = DRIVE_GAIN * drive * drive;
+    let loudest = sides[0].abs().max(sides[1].abs());
+    let gain = (1.0 + gain) / (1.0 + gain * loudest);
+    sides.map(|side| side * gain)
 }
 
 #[cfg(test)]
@@ -435,7 +461,7 @@ mod tests {
         let mut settings = VoiceSettings::new(Model::Kick);
         for pan in [-1.0, -0.4, 0.0, 0.7, 1.0] {
             settings.pan = pan;
-            let [left, right, _] = mix_of(&settings);
+            let [left, right, ..] = mix_of(&settings);
             let power = left * left + right * right;
             assert!((power - 2.0 * settings.level * settings.level).abs() < 1e-5);
         }
@@ -462,8 +488,9 @@ mod tests {
     fn play(voice: &mut Voice, seconds: f32) -> Vec<f32> {
         let mut played = vec![];
         for _ in 0..(seconds * voice.sample_rate) as usize {
-            let mut output = [0.0; 2];
+            let mut output = Mix::default();
             voice.add_next(&mut output);
+            let output = output.sides;
             assert!(output.iter().all(|sample| sample.is_finite()));
             played.extend(output);
         }

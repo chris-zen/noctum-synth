@@ -3,11 +3,11 @@
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
-use noctum_core::tempo::DEFAULT_TEMPO_BPM;
+use noctum_core::tempo::{DEFAULT_TEMPO_BPM, DelaySync};
 
 use crate::{
     model::{Knobs, Model},
-    param::{ParamId, VoiceParam},
+    param::{KitParam, ParamId, VoiceParam},
 };
 
 pub const VOICES: usize = 8;
@@ -21,6 +21,12 @@ pub const FIRST_VOICE_NOTE: u8 = 16;
 pub struct Kit {
     /// Tempo of the patterns in beats per minute, unless they follow MIDI clock.
     pub bpm: f32,
+    /// Saturation of all voices together, from 0, none, to 1.
+    pub drive: f32,
+    /// How loud it is with its effects, from 0 to 1.
+    pub level: f32,
+    pub delay: DelaySettings,
+    pub reverb: ReverbSettings,
     pub voices: [VoiceSettings; VOICES],
 }
 
@@ -42,6 +48,10 @@ impl Default for Kit {
         };
         Self {
             bpm: DEFAULT_TEMPO_BPM,
+            drive: 0.0,
+            level: 1.0,
+            delay: DelaySettings::DEFAULT,
+            reverb: ReverbSettings::DEFAULT,
             voices: [
                 voice(Model::Kick, 0.95, 0.0),
                 voice(Model::Snare, 0.62, -0.05),
@@ -63,7 +73,17 @@ impl Kit {
                 .voices
                 .get(usize::from(voice))
                 .map_or(0.0, |voice| voice.param(param)),
-            ParamId::Bpm => self.bpm,
+            ParamId::Kit(param) => match param {
+                KitParam::Bpm => self.bpm,
+                KitParam::Drive => self.drive,
+                KitParam::Level => self.level,
+                KitParam::DelayTime => self.delay.time,
+                KitParam::DelaySync => self.delay.sync as u8 as f32,
+                KitParam::DelayFeedback => self.delay.feedback,
+                KitParam::DelayTone => self.delay.tone,
+                KitParam::ReverbDecay => self.reverb.decay,
+                KitParam::ReverbTone => self.reverb.tone,
+            },
         }
     }
 
@@ -80,7 +100,17 @@ impl Kit {
                     voice.set_in_range(param, value);
                 }
             }
-            ParamId::Bpm => self.bpm = value,
+            ParamId::Kit(param) => match param {
+                KitParam::Bpm => self.bpm = value,
+                KitParam::Drive => self.drive = value,
+                KitParam::Level => self.level = value,
+                KitParam::DelayTime => self.delay.time = value,
+                KitParam::DelaySync => self.delay.sync = DelaySync::ALL[value as usize],
+                KitParam::DelayFeedback => self.delay.feedback = value,
+                KitParam::DelayTone => self.delay.tone = value,
+                KitParam::ReverbDecay => self.reverb.decay = value,
+                KitParam::ReverbTone => self.reverb.tone = value,
+            },
         }
     }
 
@@ -95,6 +125,42 @@ impl Kit {
         ParamId::all().for_each(|id| kit.set_param(id, self.param(id)));
         kit
     }
+}
+
+/// The delay that the voices send to: mono, with darkening repeats.
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DelaySettings {
+    /// From 20 ms to 2 s by equal ratios.
+    pub time: f32,
+    /// A note value takes the place of `time`.
+    pub sync: DelaySync,
+    pub feedback: f32,
+    pub tone: f32,
+}
+
+impl DelaySettings {
+    pub const DEFAULT: Self = Self {
+        time: 0.6,
+        sync: DelaySync::EighthDotted,
+        feedback: 0.4,
+        tone: 0.6,
+    };
+}
+
+/// The reverb that the voices send to.
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ReverbSettings {
+    pub decay: f32,
+    pub tone: f32,
+}
+
+impl ReverbSettings {
+    pub const DEFAULT: Self = Self {
+        decay: 0.4,
+        tone: 0.56,
+    };
 }
 
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -115,11 +181,14 @@ pub struct VoiceSettings {
     pub note: u8,
     /// Takes no hits. What sounds rings on.
     pub mute: bool,
+    /// How much of it goes to the delay and to the reverb, from 0 to 1.
+    pub delay: f32,
+    pub reverb: f32,
 }
 
 impl VoiceSettings {
     /// `model` at its default knobs, in the middle.
-    pub fn new(model: Model) -> Self {
+    pub const fn new(model: Model) -> Self {
         Self {
             model,
             knobs: model.default_knobs(),
@@ -129,6 +198,8 @@ impl VoiceSettings {
             choke: 0,
             note: model.default_note(),
             mute: false,
+            delay: 0.0,
+            reverb: 0.0,
         }
     }
 
@@ -156,6 +227,8 @@ impl VoiceSettings {
             VoiceParam::Choke => f32::from(self.choke),
             VoiceParam::Note => f32::from(self.note),
             VoiceParam::Mute => f32::from(u8::from(self.mute)),
+            VoiceParam::Delay => self.delay,
+            VoiceParam::Reverb => self.reverb,
         }
     }
 
@@ -175,6 +248,8 @@ impl VoiceSettings {
             VoiceParam::Choke => self.choke = value as u8,
             VoiceParam::Note => self.note = libm::roundf(value) as u8,
             VoiceParam::Mute => self.mute = value != 0.0,
+            VoiceParam::Delay => self.delay = value,
+            VoiceParam::Reverb => self.reverb = value,
         }
     }
 }
