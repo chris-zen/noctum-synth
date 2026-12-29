@@ -22,7 +22,7 @@ use noctum_core::{
 use crate::{
     effects::Effects,
     engine::{
-        POLY_GAIN, VOICES, VOLUME_SMOOTHING_SECONDS,
+        VOICES, VOLUME_SMOOTHING_SECONDS,
         pattern::{PatternRoutes, RECORDED_KEYS},
     },
     macros::{
@@ -330,8 +330,7 @@ impl<Patterns: BorrowMut<PatternBank>> Timbre<Patterns> {
             self.place_voices(pool, poly, unison_voices);
         }
         // Equal power: a stack is about as loud as one voice.
-        let gain = if poly { POLY_GAIN } else { 1.0 };
-        let gain = gain / libm::sqrtf(unison_voices as f32);
+        let gain = 1.0 / libm::sqrtf(unison_voices as f32);
         // At once while nothing sounds, so that the next note has it in full.
         let silent = self
             .blocks(pool)

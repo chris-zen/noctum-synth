@@ -45,8 +45,6 @@ pub const TIMBRES: usize = match PACKS {
     2 | 3 => 2,
     _ => 4,
 };
-/// Level of the voices in Poly, so that a chord has room: 6 dB down.
-const POLY_GAIN: f32 = 0.5;
 /// Samples the voices render before the threads that render them meet again.
 /// A multiple of [`CONTROL_PERIOD`], which the output does not depend on.
 const SEGMENT: usize = if VOICES > 1 {

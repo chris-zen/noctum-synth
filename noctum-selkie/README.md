@@ -275,8 +275,8 @@ where the four settings below do nothing and its panel does not show them.
 | `voice_spread` | How far the voices are apart, left and right. In Poly they take turns; in Mono those of a stack do, and a single voice stays in the middle |
 
 A change of `play_mode` or `unison_voices` releases what sounds and plays the held keys
-again. The voices are summed 6 dB softer in Poly, and by one over the root of the stack's
-size, so that a stack is about as loud as one voice. A sum near full scale is rounded off.
+again. A key is as loud in Poly as in Mono. The voices are summed by one over the root of
+the stack's size, so that a stack is about as loud as one voice. A sum near full scale is rounded off.
 The spread is added after the effects, which take the middle of the voices.
 
 ## Timbres
