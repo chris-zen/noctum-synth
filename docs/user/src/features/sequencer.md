@@ -151,11 +151,11 @@ They neither start nor transpose it: the pattern plays with the transport, whate
 starts it otherwise. A pattern without rows runs too and gets its rows from the keys.
 
 - **Stopped**: the keys held together are one chord. It fills the step at the cursor
-  once all are released, and the cursor moves on. A rest leaves the step empty. A tie
-  has the last notes sound for another step.
+  once all are released, and the cursor moves on.
 - **Playing**: a note goes to the nearest step of its row, with the time between them
   as its offset, and its length and velocity. It is written when the key is released,
-  and plays from the next pass on. Notes can also go exactly **on the grid**.
+  and plays from the next pass on. With **Quantize** on they go exactly on
+  the steps.
 - **Replace**: notes are added unless this is on. Stopped, a new note then takes the
   place of what the step had. While the pattern plays, the first new note clears the
   old ones, and the following passes add.
@@ -164,8 +164,8 @@ A setting of the pattern chooses the row:
 
 | Record as | Row of a note |
 | --- | --- |
-| **Drums or piano** | The row with its pitch, or a new one. That copies the settings of the row that took the last note, or in an empty pattern has sixteenth notes for the whole loop. In a full pattern the note goes to a row that is free at that step, as a pitch offset. |
-| **Mono line** | The selected row, as a pitch offset. The last key counts, and a key pressed before the last one is released slides. The first note into an empty row becomes the note of the row. |
+| **Per pitch** | The row with its pitch, or a new one. That copies the settings of the row that took the last note, or in an empty pattern has sixteenth notes for the whole loop. In a full pattern the note goes to a row that is free at that step, as a pitch offset. |
+| **Mono** | The selected row, as a pitch offset. The last key counts, and a key pressed before the last one is released slides. The first note into an empty row becomes the note of the row. |
 | **Chords** | The first row that is free at that step, as a pitch offset. The notes of a chord go from the lowest up. A new row is made when none is free. |
 
 A note that finds no row is not recorded, and the editor says so.
@@ -307,7 +307,7 @@ plays on. **Seq 1** to **Seq 4** follow the new order of the parameter rows.
 
 **Record** (or R) in the Sequencer bar records the keys into the pattern, see
 [Recording notes](#recording-notes). The **Recording** line has how: the kind of row,
-**Replace**, **On the grid**, and **Rest** (-) and **Tie** (=) for a stopped pattern.
+**Replace** and **Quantize**.
 
 The **Pattern** section has these parts:
 

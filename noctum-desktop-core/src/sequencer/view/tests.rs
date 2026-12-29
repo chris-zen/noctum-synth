@@ -547,16 +547,12 @@ fn claimed_keys_leave_the_ones_that_play_notes() {
 }
 
 #[test]
-fn chords_rests_and_ties_fill_an_empty_pattern_at_the_cursor() {
+fn chords_fill_an_empty_pattern_at_the_cursor() {
     let mut view = View::with_rows(0);
-    view.keys(&[PatternKey::Rest]);
-    assert_eq!(view.view.cursor[0].step, 0, "not recording");
     view.keys(&[PatternKey::Record]);
     assert_eq!(view.host.recorded, [(0, true)]);
     view.host.playback[0].recording = true;
-    view.keys(&[PatternKey::Rest]);
     view.chord(&[48, 52]);
-    view.keys(&[PatternKey::Tie]);
     view.chord(&[48]);
     view.frame(Vec::new());
     let on = |view: &View, row: usize| {
@@ -565,12 +561,13 @@ fn chords_rests_and_ties_fill_an_empty_pattern_at_the_cursor() {
         on.map(|(index, step)| (index, step.length.steps()))
             .collect::<Vec<_>>()
     };
-    assert_eq!(on(&view, 0), [(1, 2.0), (3, 1.0)]);
-    assert_eq!(on(&view, 1), [(1, 2.0)]);
-    assert_eq!(view.cursor(), Cursor { row: 0, step: 4 });
+    assert_eq!(on(&view, 0), [(0, 1.0), (1, 1.0)]);
+    assert_eq!(on(&view, 1), [(0, 1.0)]);
+    assert_eq!(view.cursor(), Cursor { row: 0, step: 2 });
     view.view.replace = true;
-    view.keys(&[PatternKey::Step(-1), PatternKey::Rest]);
-    assert_eq!(on(&view, 0), [(1, 2.0)]);
+    view.keys(&[PatternKey::Step(-1)]);
+    view.chord(&[52]);
+    assert_eq!(on(&view, 0), [(0, 1.0)]);
     assert_eq!(view.played(), view.host.banks[0]);
 }
 

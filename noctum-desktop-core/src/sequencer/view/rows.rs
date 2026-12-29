@@ -68,9 +68,7 @@ impl PatternView {
             let header = line.with_max_x(line.left() + ROW_NAME_WIDTH);
 
             let id = ui.id().with(("pattern_row", layer, index));
-            let response = ui
-                .interact(header, id, Sense::click_and_drag())
-                .on_hover_text("Drag to move the row");
+            let response = ui.interact(header, id, Sense::click_and_drag());
             if response.drag_started_by(egui::PointerButton::Primary) {
                 self.dragged_row = Some(index);
             }

@@ -98,11 +98,7 @@ fn pattern_tiles(
             .sense(Sense::click_and_drag());
         let help = pattern_help(waits);
         let tile = segment(ui, tile, pattern.into(), count);
-        let response = ui.add(tile).on_hover_text(if waits {
-            help.to_owned()
-        } else {
-            format!("{help}. Drag to move it")
-        });
+        let response = ui.add(tile).on_hover_text(help);
         tiles.push(response.rect);
         if response.clicked() {
             chosen = Some((pattern, waits));

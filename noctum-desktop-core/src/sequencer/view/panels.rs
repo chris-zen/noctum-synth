@@ -236,7 +236,7 @@ pub(super) fn row_panel(
                 ui.strong(format!("Row {}: gate for the held keys", row + 1));
             }
         }
-        remove = ui.button("Remove row").clicked();
+        remove = ui.button("Remove").clicked();
     });
     header_gap(ui);
     egui::Grid::new("pattern_row_settings")
