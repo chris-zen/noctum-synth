@@ -1,0 +1,34 @@
+---
+description: Test only the touched crates while iterating; workspace and matrices once before merge
+alwaysApply: true
+---
+
+# Test runner
+
+Run tests with `cargo nextest run`, not `cargo test`, always with these flags:
+
+```bash
+cargo nextest run --cargo-quiet --status-level=fail --final-status-level=fail --show-progress=none -p <crate>
+```
+
+- Give `--cargo-quiet` once: twice also hides compile errors.
+- nextest takes name filters and `--lib` / `--test <name>` as `cargo test` does.
+- It skips doctests: `cargo test --quiet --doc` covers them, at the final run only.
+- If nextest is not installed, use `cargo test --quiet`.
+
+# Test scope
+
+The DSP sweep tests are slow and several sessions share one machine, so run as
+little as covers the change.
+
+- While iterating, test only the crates you edited (`-p <crate>`), narrowed
+  with `--lib`, `--test <name>` or a name filter where that covers the change.
+  Do not test dependent crates yet.
+- Run the `--workspace` tests (and doctests) once, when the whole change is finished and
+  about to be merged. Not after each step, phase or commit.
+- Run a `test-matrix` only at that same point, only for the crates you edited,
+  and only if the change can behave differently between build shapes (features,
+  SIMD width, voice block, `cfg`).
+- Do not repeat a run that passed if nothing it covers has changed since.
+- Give these limits to any subagent or session you brief.
+- Changes to docs only need no tests.

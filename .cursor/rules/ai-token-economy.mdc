@@ -5,11 +5,11 @@ alwaysApply: true
 
 # Token economy
 
-- Pass `--quiet` to every `cargo` command (before any `--`).
+- Pass `--quiet` to every `cargo` command (before any `--`);
+  `cargo nextest` takes the flags in `test-scope.mdc` instead.
 - Add `--message-format=short` to `cargo check` / `clippy` / `build`; rerun
   without it only when a diagnostic needs its full context.
-- Test the narrowest scope that covers the change (`-p <crate>`, `--test <name>`,
-  a name filter); run `--workspace` or `test-matrix` only as a final check.
+- How much to test: see `test-scope.mdc`.
 - For long logs (Buildroot images, `probe-rs` benches, `make test-matrix`),
   redirect to a file and read only the failures or summary lines.
 - Search before reading; read line ranges of large files. Do not dump
