@@ -4,14 +4,14 @@ use noctum_hesper::instrument::{LayerId, LayerMode, LayerPlaybackStatus, MAX_SPL
 
 use noctum_desktop_core::note_name::NoteNaming;
 
-use crate::engine::SynthEngineControl;
+use crate::engine::SynthControl;
 
 pub(crate) fn layer_control_bar(
     ui: &mut egui::Ui,
     patch: &mut Patch,
     edit_layer: &mut LayerId,
     playback_status: LayerPlaybackStatus,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
 ) -> bool {
     let previous_layer = *edit_layer;
     let available_width = ui.available_width();

@@ -13,7 +13,7 @@ use noctum_hesper::instrument::{
 };
 
 use crate::{
-    engine::SynthEngineControl,
+    engine::SynthControl,
     ui::{params::state::ParamsState, widgets::framed_selectable},
 };
 
@@ -26,7 +26,7 @@ pub(crate) fn modulation_matrix_panel(
     ui: &mut egui::Ui,
     state: &mut ParamsState,
     layer: &mut LayerPatch,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
 ) {
     module_panel_with_header(ui, "Modulation Matrix", 0.0, |part, ui| match part {
         ModulePanelPart::HeaderRight => {
@@ -62,7 +62,7 @@ fn modulation_matrix_module_collapsed(
     ui: &mut egui::Ui,
     state: &mut ParamsState,
     layer: &mut LayerPatch,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
 ) {
     fixed_panel_scroll(ui, "mod_matrix_scroll", MOD_MATRIX_PANEL_WIDTH, |ui| {
         ui.horizontal(|ui| {
@@ -93,7 +93,7 @@ fn modulation_matrix_module_collapsed(
 fn modulation_matrix_module_expanded(
     ui: &mut egui::Ui,
     layer: &mut LayerPatch,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
 ) {
     fixed_panel_scroll(ui, "mod_matrix_scroll", MOD_MATRIX_PANEL_WIDTH, |ui| {
         for index in 0..8 {
@@ -147,7 +147,7 @@ fn mod_route_button(
 fn free_mod_route_row(
     ui: &mut egui::Ui,
     layer: &mut LayerPatch,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
     index: usize,
     expanded: bool,
 ) {
@@ -191,7 +191,7 @@ fn free_mod_route_row(
 fn dedicated_mod_route_row(
     ui: &mut egui::Ui,
     layer: &mut LayerPatch,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
     index: usize,
     expanded: bool,
 ) {
@@ -302,7 +302,7 @@ fn mod_destination_combo(
     chosen.is_some()
 }
 
-fn send_free_mod_route(layer: &mut LayerPatch, engine: &SynthEngineControl, index: usize) {
+fn send_free_mod_route(layer: &mut LayerPatch, engine: &SynthControl, index: usize) {
     let slot = layer.mod_matrix.free_slots[index];
     let route = ModRoute::Free(index);
     layer.set_modulation(
@@ -321,7 +321,7 @@ fn send_free_mod_route(layer: &mut LayerPatch, engine: &SynthEngineControl, inde
     );
 }
 
-fn send_dedicated_mod_route(layer: &mut LayerPatch, engine: &SynthEngineControl, index: usize) {
+fn send_dedicated_mod_route(layer: &mut LayerPatch, engine: &SynthControl, index: usize) {
     let dedicated = DedicatedModSource::ALL[index];
     let route = ModRoute::Dedicated(dedicated);
     let slot = layer.mod_matrix.dedicated[index];

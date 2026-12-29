@@ -7,7 +7,7 @@ use noctum_core::{
     control::{LayerTarget, TransportCommand},
     midi::clock::MidiRealtimeEvent,
 };
-use noctum_selkie::{GlobalParam, Patch, SynthEngine, midi::RESET};
+use noctum_selkie::{GlobalParam, Patch, Synth, midi::RESET};
 
 use crate::selkie::{
     clock::ClockWatch,
@@ -31,7 +31,7 @@ pub enum Change {
 }
 
 pub struct Player<'a, Memory> {
-    engine: SynthEngine<Memory>,
+    engine: Synth<Memory>,
     clock: ClockWatch,
     programs: &'a Programs<'a>,
     sequences: Sequences,
@@ -42,7 +42,7 @@ pub struct Player<'a, Memory> {
 impl<'a, Memory: AsMut<[f32]>> Player<'a, Memory> {
     /// Starts with `program`.
     pub fn new(
-        engine: SynthEngine<Memory>,
+        engine: Synth<Memory>,
         programs: &'a Programs<'a>,
         banks: FactoryBanks,
         program: Program,
@@ -163,7 +163,7 @@ impl<'a, Memory: AsMut<[f32]>> Player<'a, Memory> {
         self.engine.process_interleaved(block, 2);
     }
 
-    pub const fn engine(&self) -> &SynthEngine<Memory> {
+    pub const fn engine(&self) -> &Synth<Memory> {
         &self.engine
     }
 }
@@ -469,7 +469,7 @@ mod tests {
 
     fn player() -> Player<'static, Vec<f32>> {
         let memory = std::vec![0.0; delay_memory_len(SAMPLE_RATE)];
-        let engine = SynthEngine::new(SAMPLE_RATE, memory).unwrap();
+        let engine = Synth::new(SAMPLE_RATE, memory).unwrap();
         let user = Box::leak(Box::new([const { None }; SLOTS]));
         let programs = Box::leak(Box::new(Programs::new(user)));
         let banks = core::array::from_fn(|number| {

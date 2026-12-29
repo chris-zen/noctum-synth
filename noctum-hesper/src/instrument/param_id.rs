@@ -15,7 +15,7 @@ use crate::instrument::{
 /// Identifies a single synthesizer parameter for
 /// [`crate::instrument::ControlMessage::SetParam`].
 ///
-/// The UI, MIDI mapping layer, and [`crate::instrument::LayerEngine`] all use
+/// The UI, MIDI mapping layer, and [`crate::instrument::Layer`] all use
 /// this enum to address patch state uniformly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ParamId {

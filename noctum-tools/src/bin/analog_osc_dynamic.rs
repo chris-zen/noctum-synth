@@ -12,7 +12,7 @@ use noctum_core::{
 };
 use noctum_hesper::instrument::{
     EnvId, EnvParam, GlideMode, HesperParam, OscParam, OscSlot, ParamId, SourceEngineKind,
-    SynthEngineWithMemory, VoiceParam,
+    SynthWithMemory, VoiceParam,
 };
 use noctum_research::{
     OscillatorResearchModel, ResearchEvent, ResearchModelId, ResearchRegistry, ResearchRenderCase,
@@ -323,7 +323,7 @@ fn characterize_engine(
     let sample_rate_hz = 48_000.0;
     let effects = vec![0.0; 96_000].into_boxed_slice();
     let mut engine =
-        SynthEngineWithMemory::<_, VOICE_PACKS>::new_with_effects_memory(sample_rate_hz, effects)
+        SynthWithMemory::<_, VOICE_PACKS>::new_with_effects_memory(sample_rate_hz, effects)
             .expect("valid effects memory layout");
     engine.set_measured_bank(MeasuredBankId::Monologue);
     engine.set_source_engine(engine_type);
@@ -389,7 +389,7 @@ fn characterize_engine(
     }
 }
 
-fn configure_engine(engine: &mut SynthEngineWithMemory<Box<[f32]>, VOICE_PACKS>, profile: &str) {
+fn configure_engine(engine: &mut SynthWithMemory<Box<[f32]>, VOICE_PACKS>, profile: &str) {
     engine.set_filter_type(FilterType::PassThrough);
     engine.set_param(ParamId::Env(EnvId::Amp, EnvParam::Attack), 0.0);
     engine.set_param(ParamId::Env(EnvId::Amp, EnvParam::Decay), 0.0);

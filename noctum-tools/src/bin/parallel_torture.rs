@@ -19,12 +19,12 @@ use noctum_core::{
     dsp::{FilterOversampling, FilterType, effects::ReverbAlgorithm},
 };
 use noctum_hesper::instrument::{
-    SynthEngineWithMemory,
+    SynthWithMemory,
     stress::{Torture, TortureMode},
 };
 use noctum_parallel::{ParallelEngine, PoolConfig};
 
-type Engine = SynthEngineWithMemory<Vec<f32>, VOICE_PACKS, 2>;
+type Engine = SynthWithMemory<Vec<f32>, VOICE_PACKS, 2>;
 
 const SAMPLE_RATE: f32 = 48_000.0;
 const WARM_UP_PERIODS: u32 = 40;

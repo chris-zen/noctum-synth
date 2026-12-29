@@ -84,7 +84,7 @@ pub fn audio_config(
 /// The UI's side of the queues to every engine, playing or not.
 #[derive(Clone, Default)]
 pub struct EngineLinks {
-    pub hesper: hesper::SynthEngineBridge,
+    pub hesper: hesper::SynthBridge,
     pub selkie: selkie::EngineBridge,
     built: Arc<Mutex<Option<InstrumentKind>>>,
 }
@@ -108,7 +108,7 @@ impl EngineLinks {
 
 /// The audio thread's side of [`EngineLinks`], for one session.
 struct EngineEnds {
-    hesper: hesper::SynthEngineAudio,
+    hesper: hesper::SynthAudio,
     selkie: selkie::EngineAudio,
     built: Arc<Mutex<Option<InstrumentKind>>>,
 }

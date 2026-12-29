@@ -6,7 +6,7 @@ alwaysApply: true
 # Integration test stack size
 
 `noctum-hesper` integration tests (especially `engine_regression`) place a large
-`SynthEngine` on the stack. The default Rust thread stack is too small and
+`Synth` on the stack. The default Rust thread stack is too small and
 aborts with a stack overflow / out-of-memory-for-stack failure.
 
 Whenever you run `cargo test` that includes `noctum-hesper` integration tests

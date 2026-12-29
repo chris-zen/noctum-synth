@@ -3,7 +3,7 @@ use noctum_hesper::instrument::{
     EffectParam, EffectParams, EffectType, LayerPatch, ParamId, SourceEngineKind,
 };
 
-use crate::{engine::SynthEngineControl, ui::params::apply_param};
+use crate::{engine::SynthControl, ui::params::apply_param};
 
 const EFFECT_TYPE_COUNT: usize = 13;
 
@@ -61,7 +61,7 @@ impl ParamsState {
     pub(crate) fn select_effect(
         &mut self,
         layer: &mut LayerPatch,
-        engine: &SynthEngineControl,
+        engine: &SynthControl,
         effect_type: usize,
     ) {
         self.store_active_effect_params(layer);

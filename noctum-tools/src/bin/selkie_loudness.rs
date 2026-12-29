@@ -16,9 +16,7 @@ use clap::Parser;
 use num_complex::Complex64;
 use rustfft::FftPlanner;
 
-use noctum_selkie::{
-    ExciterEngine, ParamId, Patch, ResonatorEngine, SynthEngine, delay_memory_len,
-};
+use noctum_selkie::{ExciterEngine, ParamId, Patch, ResonatorEngine, Synth, delay_memory_len};
 
 /// The weighting filters are for this rate.
 const SAMPLE_RATE: usize = 48_000;
@@ -180,7 +178,7 @@ fn report(centre: &Patch) -> (String, Range) {
 fn play(patch: &Patch, note: u8, velocity: f32) -> Vec<f64> {
     let rate = SAMPLE_RATE as f32;
     let memory = vec![0.0; delay_memory_len(rate)];
-    let mut engine = SynthEngine::new(rate, memory).expect("the memory is long enough");
+    let mut engine = Synth::new(rate, memory).expect("the memory is long enough");
     engine.apply_patch(patch);
     engine.note_on(note, velocity);
     let mut samples = vec![0.0; (HELD_SECONDS * rate) as usize];

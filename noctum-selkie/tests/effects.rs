@@ -4,7 +4,7 @@ mod common;
 
 use noctum_core::ControlMessage;
 use noctum_selkie::{
-    DelaySync, ExciterEngine, ParamId, Patch, ResonatorEngine, SynthEngine, delay_memory_len,
+    DelaySync, ExciterEngine, ParamId, Patch, ResonatorEngine, Synth, delay_memory_len,
     delay_time_seconds,
 };
 
@@ -218,7 +218,7 @@ fn the_loudest_effects_stay_within_range() {
     for sample_rate in SAMPLE_RATES {
         for (exciter, resonator) in combinations() {
             let memory = vec![f32::NAN; delay_memory_len(sample_rate)];
-            let mut engine = SynthEngine::new(sample_rate, memory).unwrap();
+            let mut engine = Synth::new(sample_rate, memory).unwrap();
             let mut patch = patch(exciter, resonator);
             patch.resonator.damping = 0.0;
             patch.resonator.level = 1.0;

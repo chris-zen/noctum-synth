@@ -35,9 +35,7 @@ use noctum_hesper::instrument::{
 };
 
 use crate::{
-    engine::{
-        SequencerPlaybackStatus, SynthEngineAudio, SynthEngineBridge, create_synth_engine_bridge,
-    },
+    engine::{SequencerPlaybackStatus, SynthAudio, SynthBridge, create_synth_engine_bridge},
     patch_format::History,
     patch_player::PatchDeck,
     patch_store,
@@ -208,8 +206,8 @@ fn panel(ui: &mut egui::Ui, page: impl FnOnce(&mut egui::Ui)) {
 /// What every page is drawn against: an engine that nothing renders.
 struct Engine {
     /// Held so that the queues to the engine stay open.
-    _audio: SynthEngineAudio,
-    bridge: SynthEngineBridge,
+    _audio: SynthAudio,
+    bridge: SynthBridge,
 }
 
 impl Engine {

@@ -1,6 +1,6 @@
 //! Control sequences rendered through the public engine API.
 //!
-//! Scenarios only use `SynthEngine`, `ControlMessage` and `ParamId`, so the same
+//! Scenarios only use `Synth`, `ControlMessage` and `ParamId`, so the same
 //! definitions run unchanged on the legacy voice blocks and on their replacement.
 //! `random` marks scenarios whose sound depends on seeded random streams (noise,
 //! slop, sample-and-hold); those are compared statistically, not tightly.
@@ -8,7 +8,7 @@
 use noctum_core::VOICE_PACKS;
 use noctum_hesper::instrument::{
     AmpParam, ControlMessage, EffectParam, EnvId, EnvParam, FilterParam, HesperParam, LayerParam,
-    LfoParam, LfoSlot, ModDestination, OscParam, OscSlot, ParamId, SynthEngine, VoiceParam,
+    LfoParam, LfoSlot, ModDestination, OscParam, OscSlot, ParamId, Synth, VoiceParam,
 };
 
 use crate::metrics::SAMPLE_RATE;
@@ -54,7 +54,7 @@ impl Event {
 /// Renders interleaved stereo audio at [`SAMPLE_RATE`].
 pub fn render(scenario: &Scenario) -> Vec<f32> {
     // The one place that names the engine's voice-layout parameters.
-    let mut engine = SynthEngine::<VOICE_PACKS, 48_000>::new(SAMPLE_RATE);
+    let mut engine = Synth::<VOICE_PACKS, 48_000>::new(SAMPLE_RATE);
     for (param, value) in base_setup()
         .into_iter()
         .chain(scenario.setup.iter().copied())

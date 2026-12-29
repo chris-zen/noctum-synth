@@ -21,7 +21,7 @@ use noctum_hesper::instrument::{
     EffectParams, EffectType, EffectsState, EnvId, EnvParam, FilterParam, GlideMode, HesperParam,
     LayerId, LayerMode, LayerParam, LayerPatch, LayerTarget, LfoParam, LfoSlot, ModDestination,
     ModMatrixSlot, ModRoute, ModSource, ModulationParam, OscParam, OscSlot, ParamId, Patch,
-    ProgramPatterns, ReverbAlgorithm, SynthEngineWithMemory, TransportCommand, VoiceParam,
+    ProgramPatterns, ReverbAlgorithm, SynthWithMemory, TransportCommand, VoiceParam,
     stress::{TestSteps, fill_test_patterns},
 };
 #[cfg(feature = "audio-profiling")]
@@ -36,7 +36,7 @@ const EFFECTS_SAMPLES: usize = 48_000 * 2 * noctum_micro::model::LAYERS;
 const WARMUP_BLOCKS: usize = 128;
 const MEASURED_BLOCKS: usize = 512;
 
-type HardwareSynth = SynthEngineWithMemory<
+type HardwareSynth = SynthWithMemory<
     &'static mut [f32],
     { noctum_micro::model::VOICE_PACKS },
     { noctum_micro::model::LAYERS },

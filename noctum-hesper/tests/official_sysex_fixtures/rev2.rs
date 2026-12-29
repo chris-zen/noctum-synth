@@ -3,7 +3,7 @@
 use noctum_core::VOICE_PACKS;
 use noctum_hesper::instrument::{
     ControlMessage, EffectType, LayerId, LayerMode, LayerTarget, ModDestination, PanModMode,
-    PolyVelocity, StoredProgram, SynthEngineWithMemory, TransportCommand,
+    PolyVelocity, StoredProgram, SynthWithMemory, TransportCommand,
     midi::{
         PROGRAM_DATA_LEN, PROGRAM_DATA_SYSEX_LEN, PROGRAM_EDIT_BUFFER_SYSEX_LEN,
         PROGRAM_PACKED_LEN, decode, encode,
@@ -104,11 +104,9 @@ fn documented_factory_layer_programs_render_without_parameter_workarounds() {
             .unwrap()
             .stored;
         let effects_memory = vec![0.0; 48_000 * 4].into_boxed_slice();
-        let mut engine = SynthEngineWithMemory::<_, VOICE_PACKS, 2>::new_with_effects_memory(
-            48_000.0,
-            effects_memory,
-        )
-        .unwrap();
+        let mut engine =
+            SynthWithMemory::<_, VOICE_PACKS, 2>::new_with_effects_memory(48_000.0, effects_memory)
+                .unwrap();
         engine.apply_patch(&patch);
         engine.note_on(60, 1.0);
 
@@ -207,11 +205,9 @@ fn f1_004_gated_sequence_advances_while_a_key_is_held() {
     assert_eq!(patch.layer_a.name.as_str(), "Balalaika2017");
 
     let effects_memory = vec![0.0; 48_000 * 4].into_boxed_slice();
-    let mut engine = SynthEngineWithMemory::<_, VOICE_PACKS, 2>::new_with_effects_memory(
-        48_000.0,
-        effects_memory,
-    )
-    .unwrap();
+    let mut engine =
+        SynthWithMemory::<_, VOICE_PACKS, 2>::new_with_effects_memory(48_000.0, effects_memory)
+            .unwrap();
     let program = patch.into_program();
     engine.apply_patch_with_patterns(program.patch, Box::leak(Box::new(program.patterns)));
     engine.note_on(60, 1.0);
@@ -343,13 +339,11 @@ fn factory_program_decodes_mod_destination_indices() {
 fn engine_playing(
     stored: StoredProgram,
     layers: &[LayerId],
-) -> SynthEngineWithMemory<Box<[f32]>, VOICE_PACKS, 2> {
+) -> SynthWithMemory<Box<[f32]>, VOICE_PACKS, 2> {
     let effects_memory = vec![0.0; 48_000 * 4].into_boxed_slice();
-    let mut engine = SynthEngineWithMemory::<_, VOICE_PACKS, 2>::new_with_effects_memory(
-        48_000.0,
-        effects_memory,
-    )
-    .unwrap();
+    let mut engine =
+        SynthWithMemory::<_, VOICE_PACKS, 2>::new_with_effects_memory(48_000.0, effects_memory)
+            .unwrap();
     let program = stored.into_program();
     engine.apply_patch_with_patterns(program.patch, Box::leak(Box::new(program.patterns)));
     for layer in layers {

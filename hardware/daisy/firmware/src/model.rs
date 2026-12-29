@@ -33,7 +33,7 @@ pub const FILTER_TYPE: FilterType = FilterType::StateVariable;
 #[cfg(feature = "filter-pass-through")]
 pub const FILTER_TYPE: FilterType = FilterType::PassThrough;
 
-/// Voice blocks in the engine (`SynthEngineWithMemory`'s `PACKS`) and the
+/// Voice blocks in the engine (`SynthWithMemory`'s `PACKS`) and the
 /// polyphony, both set by the `voice-block-*` and `voice-packs-*` features.
 pub use noctum_core::{VOICE_COUNT, VOICE_PACKS};
 

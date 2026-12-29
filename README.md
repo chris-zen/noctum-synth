@@ -109,7 +109,7 @@ External synth reference capture (`noctum-capture`) docs and CLI:
 End-to-end oscillator characterisation (capture → extract → measured bank):
 [`noctum-capture/docs/characterise-a-synth.md`](noctum-capture/docs/characterise-a-synth.md).
 
-Some `noctum-hesper` integration tests build large `SynthEngine` values on the
+Some `noctum-hesper` integration tests build large `Synth` values on the
 stack. Set `RUST_MIN_STACK` to at least **16 MiB** (`16777216`):
 
 ```bash

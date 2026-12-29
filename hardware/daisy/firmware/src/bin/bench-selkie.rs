@@ -28,7 +28,7 @@ use noctum_core::{
 use noctum_micro as _;
 use noctum_selkie::{
     CONTROL_PERIOD, ClockDivision, ExciterEngine, LfoWaveform, ModDestination, ModSlot, ModSource,
-    ParamId, Patch, ResonatorEngine, SynthEngine, delay_memory_len, pattern_target_index,
+    ParamId, Patch, ResonatorEngine, Synth, delay_memory_len, pattern_target_index,
 };
 use panic_probe as _;
 
@@ -45,7 +45,7 @@ const ONLY: Option<&str> = option_env!("NOCTUM_BENCH_ONLY");
 /// Blocks in which a change of engine is over.
 const FADE_BLOCKS: usize = 60;
 
-type Engine<'a> = SynthEngine<&'a mut [f32]>;
+type Engine<'a> = Synth<&'a mut [f32]>;
 
 #[cortex_m_rt::entry]
 fn main() -> ! {
@@ -98,7 +98,7 @@ fn main() -> ! {
             continue;
         }
         let mut engine =
-            SynthEngine::new(SAMPLE_RATE_HZ, &mut *memory).expect("the memory is long enough");
+            Synth::new(SAMPLE_RATE_HZ, &mut *memory).expect("the memory is long enough");
         let mut patch = Patch::default();
         patch.resonator.engine = ResonatorEngine::Dry;
         patch.exciter.contour = 1.0;
@@ -146,7 +146,7 @@ fn setting_costs(memory: &mut [f32]) {
         };
         for setting in [None].into_iter().chain(settings.iter().map(Some)) {
             let mut engine =
-                SynthEngine::new(SAMPLE_RATE_HZ, &mut *memory).expect("the memory is long enough");
+                Synth::new(SAMPLE_RATE_HZ, &mut *memory).expect("the memory is long enough");
             let mut patch = Patch::default();
             patch.exciter.engine = exciter;
             patch.exciter.contour = 1.0;
@@ -237,8 +237,7 @@ fn run_case(
     settings: bool,
     (exciter, resonator): (ExciterEngine, ResonatorEngine),
 ) -> &'static mut PatternBank {
-    let mut engine =
-        SynthEngine::new(SAMPLE_RATE_HZ, memory).expect("the rate and the memory are valid");
+    let mut engine = Synth::new(SAMPLE_RATE_HZ, memory).expect("the rate and the memory are valid");
     let mut patch = Patch::default();
     patch.exciter.engine = exciter;
     patch.exciter.contour = 1.0;

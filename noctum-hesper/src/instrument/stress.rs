@@ -769,10 +769,10 @@ mod tests {
     extern crate std;
 
     use super::*;
-    use crate::instrument::SynthEngineWithMemory;
+    use crate::instrument::SynthWithMemory;
     use noctum_core::VOICE_PACKS;
 
-    type Engine = SynthEngineWithMemory<std::vec::Vec<f32>, VOICE_PACKS, 2>;
+    type Engine = SynthWithMemory<std::vec::Vec<f32>, VOICE_PACKS, 2>;
 
     const PERIOD: usize = 256;
 

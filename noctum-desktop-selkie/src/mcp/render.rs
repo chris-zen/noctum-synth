@@ -12,7 +12,7 @@ use noctum_desktop_core::mcp::{
     analysis::Rendered,
     render::{RenderNote, RenderRequest},
 };
-use noctum_selkie::{Multi, SynthEngine, delay_memory_len};
+use noctum_selkie::{Multi, Synth, delay_memory_len};
 
 use crate::mcp::{
     answer::{values, zone_json},
@@ -94,7 +94,7 @@ impl RenderSnapshot {
 fn render(multi: &Multi, sample_rate: u32, request: &RenderRequest) -> Result<Rendered, String> {
     let rate = sample_rate as f32;
     let memory = vec![0.0; delay_memory_len(rate)];
-    let mut engine = SynthEngine::<_, Box<PatternBank>>::with_patterns(rate, memory)
+    let mut engine = Synth::<_, Box<PatternBank>>::with_patterns(rate, memory)
         .map_err(|error| format!("Could not build the render engine: {error}"))?;
     engine.set_timbre_count(multi.count());
     for (index, layer) in multi.layers().iter().enumerate() {
@@ -167,7 +167,7 @@ fn render(multi: &Multi, sample_rate: u32, request: &RenderRequest) -> Result<Re
 mod tests {
     use noctum_desktop_core::mcp::render::{Controllers, RenderNote, RenderRequest};
     use noctum_selkie::{
-        ExciterEngine, ModDestination, ModSlot, ModSource, Patch, ResonatorEngine, SynthEngine,
+        ExciterEngine, ModDestination, ModSlot, ModSource, Patch, ResonatorEngine, Synth,
         delay_memory_len,
     };
 
@@ -225,7 +225,7 @@ mod tests {
 
         // The same, in callbacks as the live app makes them.
         let memory = vec![0.0; delay_memory_len(48_000.0)];
-        let mut engine = SynthEngine::new(48_000.0, memory).unwrap();
+        let mut engine = Synth::new(48_000.0, memory).unwrap();
         engine.apply_patch(&patch);
         engine.note_on(45, 0.8);
         let mut played = Vec::new();

@@ -7,7 +7,7 @@ use noctum_desktop_core::widgets::arpeggiator::{
 use noctum_hesper::instrument::{ArpParam, LayerPatch, ParamId};
 
 use crate::{
-    engine::SynthEngineControl,
+    engine::SynthControl,
     ui::{
         params::apply_param,
         widgets::{param_knob_discrete, param_toggle_sized},
@@ -17,7 +17,7 @@ use crate::{
 pub(crate) fn arpeggiator_module(
     ui: &mut egui::Ui,
     layer: &mut LayerPatch,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
     single_row: bool,
 ) {
     arpeggiator_rows(ui, single_row, |cell, ui| match cell {
@@ -76,7 +76,7 @@ pub(crate) fn arpeggiator_module(
     });
 }
 
-fn arp_mode_combo(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthEngineControl) {
+fn arp_mode_combo(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthControl) {
     let label_text = match layer.arp.mode {
         ArpMode::Up => "Up",
         ArpMode::Down => "Down",
@@ -112,7 +112,7 @@ fn arp_mode_combo(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthEngin
         });
 }
 
-fn arp_sustain_combo(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthEngineControl) {
+fn arp_sustain_combo(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthControl) {
     let label_text = match layer.arp.sustain_mode {
         ArpSustainMode::ArpHold => "Arp Hold",
         ArpSustainMode::ArpHoldMom => "Arp Hold Mom",
@@ -143,7 +143,7 @@ fn param_knob_one_based(
     label: &str,
     value: &mut u8,
     param: ParamId,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
 ) {
     let mut index = value.saturating_sub(1) as usize;
     param_knob_discrete(ui, label, &mut index, &["1", "2", "3"], 0, param, engine);

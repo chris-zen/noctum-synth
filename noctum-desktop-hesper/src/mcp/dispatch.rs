@@ -27,7 +27,7 @@ use noctum_desktop_core::{
 };
 
 use crate::{
-    engine::SynthEngineControl,
+    engine::SynthControl,
     mcp::{
         answer::Reply,
         op::{HesperOp, LayerChoice, LayerSetup},
@@ -45,7 +45,7 @@ pub struct McpContext<'a> {
     pub patch: &'a mut Program,
     pub edit_layer: &'a mut LayerId,
     pub library: LibraryTools<'a, HesperPatches>,
-    pub engine: &'a SynthEngineControl,
+    pub engine: &'a SynthControl,
     pub params_state: &'a mut ParamsState,
     pub filter_type: &'a mut FilterType,
     /// The app's volume.
@@ -72,7 +72,7 @@ pub struct BufferedProgram {
 
 impl McpContext<'_> {
     /// The audio engine, unless the operation is on a buffer.
-    fn engine(&self) -> Option<&SynthEngineControl> {
+    fn engine(&self) -> Option<&SynthControl> {
         self.live.then_some(self.engine)
     }
 }
@@ -669,7 +669,7 @@ mod tests {
     };
 
     use crate::{
-        engine::{AudioCommand, SynthEngineAudio, create_synth_engine_bridge},
+        engine::{AudioCommand, SynthAudio, create_synth_engine_bridge},
         mcp::{
             answer::Reply,
             dispatch::{BufferedProgram, McpContext, display_name, handle},
@@ -1213,8 +1213,8 @@ mod tests {
         patch: Program,
         edit_layer: LayerId,
         patch_mgr: PatchManager,
-        audio: SynthEngineAudio,
-        control: crate::engine::SynthEngineControl,
+        audio: SynthAudio,
+        control: crate::engine::SynthControl,
         params_state: ParamsState,
         filter_type: FilterType,
         master_volume: f32,

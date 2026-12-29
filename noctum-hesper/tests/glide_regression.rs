@@ -8,10 +8,10 @@
 use noctum_core::VOICE_PACKS;
 use noctum_hesper::instrument::{
     ControlMessage, EnvId, EnvParam, FilterParam, HesperParam, OscParam, OscSlot, ParamId,
-    SourceParam, SynthEngine, VoiceParam,
+    SourceParam, Synth, VoiceParam,
 };
 
-type Engine = SynthEngine<VOICE_PACKS, 4096>;
+type Engine = Synth<VOICE_PACKS, 4096>;
 
 struct Scenario {
     name: &'static str,

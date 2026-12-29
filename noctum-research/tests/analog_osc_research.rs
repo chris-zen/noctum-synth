@@ -5,8 +5,7 @@ use noctum_core::{
     dsp::{FilterType, MeasuredBank, Waveform},
 };
 use noctum_hesper::instrument::{
-    EnvId, EnvParam, HesperParam, OscParam, OscSlot, ParamId, SourceEngineKind,
-    SynthEngineWithMemory,
+    EnvId, EnvParam, HesperParam, OscParam, OscSlot, ParamId, SourceEngineKind, SynthWithMemory,
 };
 use noctum_research::{
     IdealWavetableBank, OscillatorResearchModel, ResearchComparisonMetrics, ResearchError,
@@ -58,8 +57,7 @@ fn generated_measured_bank() -> Option<MeasuredBank> {
 #[test]
 fn wavetable_live_engine_smoke_test() {
     let effects = vec![0.0; 96_000].into_boxed_slice();
-    let mut engine =
-        SynthEngineWithMemory::<_, 1>::new_with_effects_memory(48_000.0, effects).unwrap();
+    let mut engine = SynthWithMemory::<_, 1>::new_with_effects_memory(48_000.0, effects).unwrap();
     engine.set_measured_bank(MeasuredBankId::Monologue);
     engine.set_source_engine(SourceEngineKind::Measured);
     engine.set_filter_type(FilterType::PassThrough);
@@ -106,8 +104,7 @@ fn wavetable_live_engine_smoke_test() {
 #[test]
 fn oscillator_selection_changes_preserve_held_voices() {
     let effects = vec![0.0; 96_000].into_boxed_slice();
-    let mut engine =
-        SynthEngineWithMemory::<_, 1>::new_with_effects_memory(48_000.0, effects).unwrap();
+    let mut engine = SynthWithMemory::<_, 1>::new_with_effects_memory(48_000.0, effects).unwrap();
     engine.set_filter_type(FilterType::PassThrough);
     engine.set_param(ParamId::Env(EnvId::Amp, EnvParam::Attack), 0.0);
     engine.set_param(ParamId::Env(EnvId::Amp, EnvParam::Decay), 0.0);
@@ -138,7 +135,7 @@ fn measured_banks_survive_initial_patch_apply() {
     fn render(engine_type: SourceEngineKind) -> Vec<f32> {
         let effects = vec![0.0; 96_000].into_boxed_slice();
         let mut engine =
-            SynthEngineWithMemory::<_, 1>::new_with_effects_memory(48_000.0, effects).unwrap();
+            SynthWithMemory::<_, 1>::new_with_effects_memory(48_000.0, effects).unwrap();
         engine.set_measured_bank(MeasuredBankId::Monologue);
         engine.apply_patch(&noctum_hesper::instrument::Patch::default());
         engine.set_source_engine(engine_type);
@@ -173,7 +170,7 @@ fn wavetable_live_engine_slop_changes_the_audible_output() {
     fn render(slop: f32) -> Vec<f32> {
         let effects = vec![0.0; 96_000].into_boxed_slice();
         let mut engine =
-            SynthEngineWithMemory::<_, 1>::new_with_effects_memory(48_000.0, effects).unwrap();
+            SynthWithMemory::<_, 1>::new_with_effects_memory(48_000.0, effects).unwrap();
         engine.set_measured_bank(MeasuredBankId::Monologue);
         engine.set_source_engine(SourceEngineKind::Measured);
         engine.set_filter_type(FilterType::PassThrough);
@@ -211,7 +208,7 @@ fn wavetable_live_engine_hard_sync_changes_the_audible_output() {
     fn render(hard_sync: bool) -> Vec<f32> {
         let effects = vec![0.0; 96_000].into_boxed_slice();
         let mut engine =
-            SynthEngineWithMemory::<_, 1>::new_with_effects_memory(48_000.0, effects).unwrap();
+            SynthWithMemory::<_, 1>::new_with_effects_memory(48_000.0, effects).unwrap();
         engine.set_measured_bank(MeasuredBankId::Monologue);
         engine.set_source_engine(SourceEngineKind::Measured);
         engine.set_filter_type(FilterType::PassThrough);

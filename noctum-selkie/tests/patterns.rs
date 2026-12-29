@@ -12,7 +12,7 @@ use noctum_core::{
     },
 };
 use noctum_selkie::{
-    ExciterEngine, GlobalParam, ParamId, Patch, ResonatorEngine, SynthEngine, delay_memory_len,
+    ExciterEngine, GlobalParam, ParamId, Patch, ResonatorEngine, Synth, delay_memory_len,
     pattern_target_index,
 };
 
@@ -22,7 +22,7 @@ const SAMPLE_RATE: f32 = 48_000.0;
 /// A sixteenth note at 120 beats per minute.
 const STEP: usize = 6_000;
 
-type Engine = SynthEngine<Vec<f32>, Box<PatternBank>>;
+type Engine = Synth<Vec<f32>, Box<PatternBank>>;
 
 #[test]
 fn a_pattern_plays_the_same_samples_in_any_block_size() {

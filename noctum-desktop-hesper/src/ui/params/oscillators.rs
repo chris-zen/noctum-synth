@@ -13,7 +13,7 @@ use noctum_hesper::instrument::{
 };
 
 use crate::{
-    engine::SynthEngineControl,
+    engine::SynthControl,
     ui::{
         params::apply_param,
         widgets::{
@@ -41,11 +41,7 @@ const UNISON_CELL_H: f32 = 80.0;
 /// Detune knob travel in cents: the whole range the engine and Rev2 NRPN accept.
 const UNISON_DETUNE_RANGE: RangeInclusive<f32> = 0.0..=UNISON_DETUNE_MAX_CENTS;
 
-pub(crate) fn oscillators_module(
-    ui: &mut egui::Ui,
-    layer: &mut LayerPatch,
-    engine: &SynthEngineControl,
-) {
+pub(crate) fn oscillators_module(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthControl) {
     fixed_panel_scroll(ui, "oscillators_grid_scroll", OSC_GRID_WIDTH, |ui| {
         egui::Grid::new("oscillators_grid")
             .num_columns(12)
@@ -490,7 +486,7 @@ pub(crate) fn source_engine_combo(
     selected: &mut SourceEngineKind,
     blep_method: &mut BandlimitingMethod,
     measured_bank: &mut MeasuredBankId,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
 ) {
     egui::ComboBox::from_id_salt("source_engine")
         .selected_text(selected.selection_name(*blep_method, *measured_bank))
@@ -546,7 +542,7 @@ fn wave_selector_cell(
     enabled: &mut bool,
     waveform_param: ParamId,
     enabled_param: ParamId,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
 ) {
     ui.allocate_ui_with_layout(
         egui::vec2(WAVE_CELL_W, CONTROL_CELL_H),
@@ -580,7 +576,7 @@ fn wave_selector_cell(
     );
 }
 
-fn linked_glide_knob(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthEngineControl) {
+fn linked_glide_knob(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthControl) {
     let mode = layer.glide_mode;
     let mut glide = (layer.osc1.glide + layer.osc2.glide) * 0.5;
     if linked_param_knob_f32_custom(

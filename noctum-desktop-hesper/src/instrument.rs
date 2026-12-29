@@ -27,7 +27,7 @@ use noctum_desktop_core::{
 use crate::{
     audio_render::EngineOptions,
     config::{Config, HesperConfig, INSTRUMENT},
-    engine::{MidiUiUpdate, SequencerPlaybackStatus, SynthEngineBridge},
+    engine::{MidiUiUpdate, SequencerPlaybackStatus, SynthBridge},
     mcp::{
         RenderSnapshot,
         answer::{Reply, answer},
@@ -52,7 +52,7 @@ use crate::{
 /// waits, [`Self::finish_tick`], [`Self::undo`] or
 /// [`Self::redo`], [`Self::apply_keys`], then the page of the tab.
 pub struct Hesper {
-    engine: SynthEngineBridge,
+    engine: SynthBridge,
     config: Config,
     /// The live program with its library, history and browser.
     deck: PatchDeck,
@@ -89,7 +89,7 @@ impl Hesper {
     /// its volume, so that a MIDI input can play. [`Self::start`] does the rest.
     ///
     /// Start the audio with `engine` first: what this sends waits in its queue.
-    pub fn new(engine: SynthEngineBridge, config: Config, host: &HostState) -> Self {
+    pub fn new(engine: SynthBridge, config: Config, host: &HostState) -> Self {
         let filter_type = Arc::new(Mutex::new(config.filter_type));
         if !host.synth_muted() {
             engine
@@ -174,7 +174,7 @@ impl Hesper {
     /// output, and closes the output. [`Self::start`] is what follows, if Hesper is
     /// selected again.
     pub fn leave(&mut self) {
-        let SynthEngineBridge { control, view } = &self.engine;
+        let SynthBridge { control, view } = &self.engine;
         control.stop_all();
         control.set_midi_output_port(None);
         control.midi_output().forget_program();
@@ -741,7 +741,7 @@ mod tests {
 
     use crate::{
         config::{Config, INSTRUMENT},
-        engine::{AudioCommand, SynthEngineAudio, SynthEngineBridge},
+        engine::{AudioCommand, SynthAudio, SynthBridge},
         instrument::Hesper,
         render_threads::RenderThreads,
     };
@@ -788,7 +788,7 @@ mod tests {
             };
             settings.window.monitor = monitor;
             let host = HostState::new(SettingsFile::new(PathBuf::new(), settings));
-            let bridge = SynthEngineBridge::new();
+            let bridge = SynthBridge::new();
             let mut audio = bridge.rebind();
             let config = crate::load_config(dir.path()).unwrap();
             let mut rev2 = Hesper::new(bridge, config, &host);
@@ -928,7 +928,7 @@ mod tests {
         dir: TempDir,
         ctx: egui::Context,
         host: HostState,
-        audio: SynthEngineAudio,
+        audio: SynthAudio,
         rev2: Hesper,
     }
 
@@ -942,7 +942,7 @@ mod tests {
             let ctx = egui::Context::default();
             let desktop = SettingsFile::new(PathBuf::new(), DesktopSettings::default());
             let host = HostState::new(desktop);
-            let bridge = SynthEngineBridge::new();
+            let bridge = SynthBridge::new();
             let audio = bridge.rebind();
             let config = Config::load(dir.path().join("config.json")).unwrap();
             let mut rev2 = Hesper::new(bridge, config, &host);
@@ -958,7 +958,7 @@ mod tests {
             app
         }
 
-        fn control(&self) -> &crate::engine::SynthEngineControl {
+        fn control(&self) -> &crate::engine::SynthControl {
             &self.rev2.engine.control
         }
 
@@ -1015,7 +1015,7 @@ mod tests {
         }
     }
 
-    fn volumes(audio: &mut SynthEngineAudio) -> Vec<f32> {
+    fn volumes(audio: &mut SynthAudio) -> Vec<f32> {
         let mut volumes = Vec::new();
         audio.control.drain(|command| {
             if let AudioCommand::Control(message) = command

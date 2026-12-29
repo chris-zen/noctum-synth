@@ -11,7 +11,7 @@ use noctum_hesper::instrument::{
 };
 
 use crate::{
-    engine::SynthEngineControl,
+    engine::SynthControl,
     ui::{
         params::{apply_param, state::ParamsState},
         widgets::{
@@ -29,7 +29,7 @@ pub(crate) fn lfo_module(
     ui: &mut egui::Ui,
     state: &mut ParamsState,
     layer: &mut LayerPatch,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
 ) {
     fixed_panel_scroll(ui, "lfo_panel_scroll", LFO_PANEL_WIDTH, |ui| {
         ui.horizontal_top(|ui| {
@@ -148,7 +148,7 @@ fn lfo_shape_selector(
     ui: &mut egui::Ui,
     state: &mut ParamsState,
     layer: &mut LayerPatch,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
 ) {
     let index = state.selected_lfo;
     let names = ["Triangle", "Sawtooth", "Rev Saw", "Square", "Random"];
@@ -163,7 +163,7 @@ fn lfo_destination_selector(
     ui: &mut egui::Ui,
     state: &mut ParamsState,
     layer: &mut LayerPatch,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
 ) {
     let index = state.selected_lfo;
     ui.label(egui::RichText::new("Destination").strong());
@@ -259,7 +259,7 @@ fn param_knob_lfo_sync_division(
     ui: &mut egui::Ui,
     division: &mut LfoSyncDivision,
     param: ParamId,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
 ) {
     let mut index = division.index();
     let names = LfoSyncDivision::ALL.map(LfoSyncDivision::name);

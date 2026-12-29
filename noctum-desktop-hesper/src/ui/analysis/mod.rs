@@ -13,7 +13,7 @@ use parking_lot::Mutex;
 use noctum_core::dsp::FilterType;
 
 use crate::{
-    engine::SynthEngineControl,
+    engine::SynthControl,
     ui::analysis::{filter_design::FilterDesignState, osc_design::OscillatorViewState},
 };
 
@@ -33,7 +33,7 @@ pub struct DesignState {
 pub struct AnalysisViews {
     pub(crate) state: Arc<Mutex<DesignState>>,
     pub(crate) filter_type: Arc<Mutex<FilterType>>,
-    pub(crate) control: SynthEngineControl,
+    pub(crate) control: SynthControl,
 }
 
 impl AnalysisViews {

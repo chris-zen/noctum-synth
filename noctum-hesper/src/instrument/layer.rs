@@ -51,7 +51,7 @@ pub const MIDI_CC_FILTER_CUTOFF: u8 = 74;
 pub type VoicePool<const PACKS: usize = VOICE_PACKS> = voice::VoicePool<VoiceBlock, PACKS>;
 
 /// Logical state and processing for one synth layer.
-pub struct LayerEngine<const PACKS: usize = VOICE_PACKS> {
+pub struct Layer<const PACKS: usize = VOICE_PACKS> {
     /// Plays keys, arpeggiator and sequencer notes on the layer's voices.
     player: NotePlayer<PACKS, MAX_ROWS>,
     glide_enabled: bool,
@@ -73,16 +73,16 @@ pub struct LayerEngine<const PACKS: usize = VOICE_PACKS> {
     program_volume: ParameterSmoother,
 }
 
-impl<const PACKS: usize> LayerEngine<PACKS> {
+impl<const PACKS: usize> Layer<PACKS> {
     const _VALID_PACK_COUNT: () = assert!(PACKS > 0, "layer must contain at least one voice pack");
 
     /// Creates a layer for a pool of at most 32 voices, the capacity of the
     /// voice bookkeeping. A larger pool is rejected at compile time:
     ///
     /// ```compile_fail
-    /// use noctum_hesper::instrument::LayerEngine;
+    /// use noctum_hesper::instrument::Layer;
     ///
-    /// let _ = LayerEngine::<64>::new(48_000.0);
+    /// let _ = Layer::<64>::new(48_000.0);
     /// ```
     pub fn new(sample_rate: f32) -> Self {
         let () = Self::_VALID_PACK_COUNT;
@@ -752,7 +752,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
 }
 
 #[cfg(test)]
-pub(crate) use test_support::TestLayerEngine;
+pub(crate) use test_support::TestLayer;
 
 #[cfg(test)]
 mod test_support {
@@ -767,19 +767,19 @@ mod test_support {
         voice::{PerformanceModulation, VoiceBlock},
     };
 
-    use super::{ActiveNotes, LayerEngine, VoicePool};
+    use super::{ActiveNotes, Layer, VoicePool};
 
-    pub(crate) struct TestLayerEngine<const PACKS: usize = VOICE_PACKS> {
+    pub(crate) struct TestLayer<const PACKS: usize = VOICE_PACKS> {
         pool: VoicePool<PACKS>,
-        layer: LayerEngine<PACKS>,
+        layer: Layer<PACKS>,
         patterns: PatternBank,
     }
 
-    impl<const PACKS: usize> TestLayerEngine<PACKS> {
+    impl<const PACKS: usize> TestLayer<PACKS> {
         pub(crate) fn new(sample_rate: f32) -> Self {
             Self {
                 pool: VoicePool::new(sample_rate),
-                layer: LayerEngine::new(sample_rate),
+                layer: Layer::new(sample_rate),
                 patterns: PatternBank::default(),
             }
         }
@@ -869,21 +869,21 @@ mod test_support {
         }
     }
 
-    impl<const PACKS: usize> core::ops::Deref for TestLayerEngine<PACKS> {
-        type Target = LayerEngine<PACKS>;
+    impl<const PACKS: usize> core::ops::Deref for TestLayer<PACKS> {
+        type Target = Layer<PACKS>;
 
         fn deref(&self) -> &Self::Target {
             &self.layer
         }
     }
 
-    impl<const PACKS: usize> core::ops::DerefMut for TestLayerEngine<PACKS> {
+    impl<const PACKS: usize> core::ops::DerefMut for TestLayer<PACKS> {
         fn deref_mut(&mut self) -> &mut Self::Target {
             &mut self.layer
         }
     }
 
-    impl<const PACKS: usize> core::ops::Index<usize> for TestLayerEngine<PACKS> {
+    impl<const PACKS: usize> core::ops::Index<usize> for TestLayer<PACKS> {
         type Output = VoiceBlock;
 
         fn index(&self, index: usize) -> &Self::Output {
@@ -891,7 +891,7 @@ mod test_support {
         }
     }
 
-    impl<const PACKS: usize> core::ops::IndexMut<usize> for TestLayerEngine<PACKS> {
+    impl<const PACKS: usize> core::ops::IndexMut<usize> for TestLayer<PACKS> {
         fn index_mut(&mut self, index: usize) -> &mut Self::Output {
             &mut self.pool.region_mut(self.layer.player.region())[index]
         }
@@ -1012,26 +1012,26 @@ mod tests {
         pattern
     }
 
-    fn run<const PACKS: usize>(voices: &mut TestLayerEngine<PACKS>, command: TransportCommand) {
+    fn run<const PACKS: usize>(voices: &mut TestLayer<PACKS>, command: TransportCommand) {
         voices.handle_control(ControlMessage::RunSequencer {
             target: LayerTarget::Edit,
             command,
         });
     }
 
-    fn process_frames<const PACKS: usize>(voices: &mut TestLayerEngine<PACKS>, frames: usize) {
+    fn process_frames<const PACKS: usize>(voices: &mut TestLayer<PACKS>, frames: usize) {
         let mut ctx = noctum_core::create_render_context!();
         for _ in 0..frames {
             voices.next(&mut ctx);
         }
     }
 
-    fn render_once<const PACKS: usize>(voices: &mut TestLayerEngine<PACKS>) {
+    fn render_once<const PACKS: usize>(voices: &mut TestLayer<PACKS>) {
         process_frames(voices, 1);
     }
 
     fn find_gated_note<const PACKS: usize>(
-        voices: &TestLayerEngine<PACKS>,
+        voices: &TestLayer<PACKS>,
         note: u8,
     ) -> Option<(usize, usize)> {
         for (block_idx, block) in voices.iter().enumerate() {
@@ -1044,7 +1044,7 @@ mod tests {
         None
     }
 
-    fn enable_unison<const PACKS: usize>(voices: &mut TestLayerEngine<PACKS>, mode: UnisonMode) {
+    fn enable_unison<const PACKS: usize>(voices: &mut TestLayer<PACKS>, mode: UnisonMode) {
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Voice(VoiceParam::UnisonMode),
             mode.index() as f32,
@@ -1057,7 +1057,7 @@ mod tests {
 
     #[test]
     fn a_key_sounds_without_a_pattern() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(48_000.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(48_000.0);
         voices.apply_patch(&LayerPatch::default());
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
@@ -1069,7 +1069,7 @@ mod tests {
 
     #[test]
     fn stopping_a_pattern_leaves_the_same_note_of_a_key() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(48_000.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(48_000.0);
         voices.apply_patch_with_pattern(&LayerPatch::default(), &chord(&[60]));
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
@@ -1098,7 +1098,7 @@ mod tests {
 
     #[test]
     fn keys_do_not_transpose_a_pattern_by_default() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(100.0);
         voices.apply_patch_with_pattern(&LayerPatch::default(), &chord(&[60]));
         run(&mut voices, TransportCommand::Start);
         render_once(&mut voices);
@@ -1137,7 +1137,7 @@ mod tests {
             unison_chord: ChordMemory::from_notes([60, 64, 67]),
             ..LayerPatch::default()
         };
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(48_000.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(48_000.0);
         voices.apply_patch_with_pattern(&patch, &chord(&[62]));
         run(&mut voices, TransportCommand::Start);
 
@@ -1165,10 +1165,7 @@ mod tests {
 
     #[test]
     fn a_chord_of_a_pattern_that_steals_voices_leaves_no_note_behind() {
-        for mut voices in [
-            TestLayerEngine::<1>::new(48_000.0),
-            TestLayerEngine::<1>::new(48_000.0),
-        ] {
+        for mut voices in [TestLayer::<1>::new(48_000.0), TestLayer::<1>::new(48_000.0)] {
             let pattern = chord(&[60, 61, 62, 63, 64, 65]);
             voices.apply_patch_with_pattern(&LayerPatch::default(), &pattern);
             run(&mut voices, TransportCommand::Start);
@@ -1183,7 +1180,7 @@ mod tests {
     fn a_stopped_pattern_ignores_the_pedal_and_the_arpeggiator_plays_again() {
         let mut patch = LayerPatch::default();
         patch.arp.enabled = true;
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(48_000.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(48_000.0);
         voices.apply_patch_with_pattern(&patch, &chord(&[67]));
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
@@ -1201,7 +1198,7 @@ mod tests {
 
     #[test]
     fn repeated_play_stop_and_program_changes_leave_no_note_behind() {
-        let mut voices = TestLayerEngine::<2>::new(48_000.0);
+        let mut voices = TestLayer::<2>::new(48_000.0);
         let patterns = [chord(&[60, 64, 67]), chord(&[61, 65, 68])];
         let patch = LayerPatch::default();
         voices.apply_patch_with_pattern(&patch, &patterns[0]);
@@ -1217,7 +1214,7 @@ mod tests {
         }
     }
 
-    fn configure_glide<const PACKS: usize>(voices: &mut TestLayerEngine<PACKS>, mode: GlideMode) {
+    fn configure_glide<const PACKS: usize>(voices: &mut TestLayer<PACKS>, mode: GlideMode) {
         voices.handle_control(ControlMessage::edit_param(
             ParamId::hesper_osc(OscSlot::Osc1, OscParam::Glide),
             1.0,
@@ -1232,10 +1229,7 @@ mod tests {
         ));
     }
 
-    fn gated_note_frequency<const PACKS: usize>(
-        voices: &mut TestLayerEngine<PACKS>,
-        note: u8,
-    ) -> f32 {
+    fn gated_note_frequency<const PACKS: usize>(voices: &mut TestLayer<PACKS>, note: u8) -> f32 {
         voices.update_oscillator_controls();
         let (block, lane) = find_gated_note(voices, note).expect("note should be gated");
         voices[block].source().osc1_frequency_hz().lane(lane)
@@ -1244,7 +1238,7 @@ mod tests {
     #[test]
     fn allocation_and_stealing_stay_inside_the_assigned_region() {
         let mut pool = VoicePool::<4>::new(44_100.0);
-        let mut layer = LayerEngine::<4>::new(44_100.0);
+        let mut layer = Layer::<4>::new(44_100.0);
         layer.player.set_region(VoiceRegion::from_packs(1, 2));
 
         for note in 36..60 {
@@ -1277,7 +1271,7 @@ mod tests {
 
     #[test]
     fn auto_glide_requires_a_physically_held_key() {
-        let mut staccato = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut staccato = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         configure_glide(&mut staccato, GlideMode::FixedTimeAuto);
         staccato.handle_control(ControlMessage::NoteOn {
             note: 60,
@@ -1294,7 +1288,7 @@ mod tests {
                 < 0.1
         );
 
-        let mut legato = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut legato = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         configure_glide(&mut legato, GlideMode::FixedTimeAuto);
         legato.handle_control(ControlMessage::NoteOn {
             note: 60,
@@ -1312,7 +1306,7 @@ mod tests {
 
     #[test]
     fn non_auto_glide_uses_the_previous_staccato_note() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         configure_glide(&mut voices, GlideMode::FixedTime);
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
@@ -1332,7 +1326,7 @@ mod tests {
 
     #[test]
     fn polyphonic_note_on_does_not_cancel_a_sibling_lane_glide() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         configure_glide(&mut voices, GlideMode::FixedTime);
         for note in [60, 72] {
             voices.handle_control(ControlMessage::NoteOn {
@@ -1359,7 +1353,7 @@ mod tests {
     #[test]
     fn every_unison_stack_size_uses_the_requested_voice_count() {
         for (index, mode) in UnisonMode::ALL[..16].iter().copied().enumerate() {
-            let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+            let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
             enable_unison(&mut voices, mode);
             voices.handle_control(ControlMessage::NoteOn {
                 note: 60,
@@ -1373,7 +1367,7 @@ mod tests {
     #[test]
     #[cfg(feature = "wide-4")]
     fn unison_detune_is_symmetric_and_centered() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Voice(VoiceParam::UnisonDetune),
             16.0,
@@ -1405,7 +1399,7 @@ mod tests {
 
     #[test]
     fn low_priority_retunes_legato_and_falls_back_on_release() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         enable_unison(&mut voices, UnisonMode::V2);
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
@@ -1436,7 +1430,7 @@ mod tests {
 
     #[test]
     fn retrigger_key_modes_restart_unison_group_in_place() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Voice(VoiceParam::KeyMode),
             KeyMode::LowRetrigger.index() as f32,
@@ -1459,7 +1453,7 @@ mod tests {
 
     #[test]
     fn last_retrigger_unison_glides_without_a_pending_voice_steal() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(48_000.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(48_000.0);
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Voice(VoiceParam::KeyMode),
             KeyMode::LastRetrigger.index() as f32,
@@ -1488,7 +1482,7 @@ mod tests {
     #[test]
     fn unison_last_retrigger_legato_does_not_click_from_dsp_reset() {
         let sample_rate = 44_100.0;
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(sample_rate);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(sample_rate);
         let mut patch = LayerPatch::default();
         patch.osc1.waveform = 3;
         patch.osc1.enabled = true;
@@ -1564,7 +1558,7 @@ mod tests {
     #[test]
     fn legato_velocity_change_does_not_click_amp_gain() {
         let sample_rate = 44_100.0;
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(sample_rate);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(sample_rate);
         let mut patch = LayerPatch::default();
         patch.osc1.waveform = 3;
         patch.osc1.enabled = true;
@@ -1633,7 +1627,7 @@ mod tests {
     #[cfg(any(feature = "wide-4", feature = "wide-8"))]
     #[test]
     fn repeated_unison_note_waits_for_click_safe_shutdown_and_keeps_detune() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Voice(VoiceParam::UnisonDetune),
             12.0,
@@ -1671,7 +1665,7 @@ mod tests {
     #[test]
     fn high_and_last_priority_follow_the_documented_selection_rules() {
         for (mode, expected, fallback) in [(KeyMode::High, 67, 60), (KeyMode::Last, 55, 67)] {
-            let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+            let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
             voices.handle_control(ControlMessage::edit_param(
                 ParamId::Voice(VoiceParam::KeyMode),
                 mode.index() as f32,
@@ -1692,7 +1686,7 @@ mod tests {
     #[cfg(any(feature = "wide-4", feature = "wide-8"))]
     #[test]
     fn live_detune_update_changes_pitch_without_retriggering() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         enable_unison(&mut voices, UnisonMode::V2);
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
@@ -1720,7 +1714,7 @@ mod tests {
 
     #[test]
     fn chord_memory_transposes_voicing_and_omits_overflow() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         let chord = ChordMemory::from_notes([60, 64, 67]);
         voices.handle_control(ControlMessage::edit_unison_chord(chord));
         enable_unison(&mut voices, UnisonMode::Chord);
@@ -1742,7 +1736,7 @@ mod tests {
 
     #[test]
     fn unison_sustain_holds_group_until_pedal_release() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         enable_unison(&mut voices, UnisonMode::V4);
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
@@ -1757,7 +1751,7 @@ mod tests {
 
     #[test]
     fn disabling_unison_revoices_all_physically_held_keys_polyphonically() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Voice(VoiceParam::KeyMode),
             KeyMode::Last.index() as f32,
@@ -1782,7 +1776,7 @@ mod tests {
 
     #[test]
     fn repeated_note_on_retriggers_existing_voice() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -1804,7 +1798,7 @@ mod tests {
 
     #[test]
     fn note_on_reuses_silent_voice_before_stealing_held_voice() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -1832,7 +1826,7 @@ mod tests {
         feature = "voice-block-1"
     )))]
     fn four_notes_are_rendered_as_distinct_simd_lanes() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         for note in [60, 64, 67, 72] {
             voices.handle_control(ControlMessage::NoteOn {
                 note,
@@ -1864,7 +1858,7 @@ mod tests {
 
     #[test]
     fn pitch_bend_transposes_both_oscillators_by_two_semitones() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -1884,7 +1878,7 @@ mod tests {
 
     #[test]
     fn pitch_bend_remains_available_as_a_mod_matrix_source() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::SetModulation {
             target: LayerTarget::Edit,
             slot: ModRoute::Free(0).slot(),
@@ -1917,7 +1911,7 @@ mod tests {
 
     #[test]
     fn physical_voices_use_the_rev2_pan_pattern() {
-        let voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         for voice_index in 0..VOICE_COUNT {
             let VoiceLocation {
                 block_index: block,
@@ -1936,13 +1930,13 @@ mod tests {
     #[test]
     #[cfg(any(feature = "voice-block-4", feature = "wide-4"))]
     fn pan_pattern_scales_with_configured_voice_count() {
-        let four_voices = TestLayerEngine::<1>::new(44_100.0);
+        let four_voices = TestLayer::<1>::new(44_100.0);
         assert_eq!(
             four_voices[0].lanes().pan_positions_array(),
             [1.0, -1.0, 0.5, -0.5]
         );
 
-        let eight_voices = TestLayerEngine::<2>::new(44_100.0);
+        let eight_voices = TestLayer::<2>::new(44_100.0);
         assert_eq!(
             eight_voices[0].lanes().pan_positions_array(),
             [1.0, -1.0, 0.75, -0.75]
@@ -1962,13 +1956,13 @@ mod tests {
         feature = "voice-block-1"
     )))]
     fn pan_pattern_scales_with_configured_voice_count() {
-        let eight_voices = TestLayerEngine::<1>::new(44_100.0);
+        let eight_voices = TestLayer::<1>::new(44_100.0);
         assert_eq!(
             eight_voices[0].lanes().pan_positions_array(),
             [1.0, -1.0, 0.75, -0.75, 0.5, -0.5, 0.25, -0.25]
         );
 
-        let sixteen_voices = TestLayerEngine::<2>::new(44_100.0);
+        let sixteen_voices = TestLayer::<2>::new(44_100.0);
         assert_eq!(
             sixteen_voices[0].lanes().pan_positions_array(),
             [1.0, -1.0, 0.875, -0.875, 0.75, -0.75, 0.625, -0.625]
@@ -1984,7 +1978,7 @@ mod tests {
         if VOICES_PER_BLOCK < 2 {
             return;
         }
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth),
             1.0,
@@ -2032,7 +2026,7 @@ mod tests {
 
     #[test]
     fn lfo_key_sync_phase_is_independent_for_voices_in_other_blocks() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth),
             1.0,
@@ -2073,7 +2067,7 @@ mod tests {
 
     #[test]
     fn rebuilding_held_notes_does_not_reset_key_synced_lfos() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth),
             1.0,
@@ -2106,7 +2100,7 @@ mod tests {
 
     #[test]
     fn steals_oldest_voice_when_polyphony_exhausted() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -2150,7 +2144,7 @@ mod tests {
 
     #[test]
     fn stolen_voice_starts_after_five_millisecond_shutdown() {
-        let mut voices = TestLayerEngine::<1>::new(44_100.0);
+        let mut voices = TestLayer::<1>::new(44_100.0);
         let steal_note = 60 + VOICES_PER_BLOCK as u8;
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Env(EnvId::Amp, EnvParam::Attack),
@@ -2188,7 +2182,7 @@ mod tests {
 
     #[test]
     fn note_off_cancels_a_pending_stolen_note() {
-        let mut voices = TestLayerEngine::<1>::new(44_100.0);
+        let mut voices = TestLayer::<1>::new(44_100.0);
         let steal_note = 60 + VOICES_PER_BLOCK as u8;
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Env(EnvId::Amp, EnvParam::Attack),
@@ -2216,7 +2210,7 @@ mod tests {
 
     #[test]
     fn sustain_holds_and_then_cancels_a_pending_stolen_note() {
-        let mut voices = TestLayerEngine::<1>::new(44_100.0);
+        let mut voices = TestLayer::<1>::new(44_100.0);
         let steal_note = 60 + VOICES_PER_BLOCK as u8;
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Env(EnvId::Amp, EnvParam::Attack),
@@ -2246,7 +2240,7 @@ mod tests {
 
     #[test]
     fn one_voice_pack_limits_polyphony_to_the_block_size() {
-        let mut voices = TestLayerEngine::<1>::new(44_100.0);
+        let mut voices = TestLayer::<1>::new(44_100.0);
         let steal_note = 60 + VOICES_PER_BLOCK as u8;
         for note in 60..=steal_note {
             voices.handle_control(ControlMessage::NoteOn {
@@ -2265,7 +2259,7 @@ mod tests {
 
     #[test]
     fn allocates_across_voice_blocks() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         let last_note = 60 + VOICES_PER_BLOCK as u8;
         for note in 60..=last_note {
             voices.handle_control(ControlMessage::NoteOn {
@@ -2281,7 +2275,7 @@ mod tests {
 
     #[test]
     fn zero_velocity_note_on_is_note_off() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -2297,7 +2291,7 @@ mod tests {
 
     #[test]
     fn all_notes_off_clears_active_voices() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         for note in [60, 64, 67] {
             voices.handle_control(ControlMessage::NoteOn {
                 note,
@@ -2313,7 +2307,7 @@ mod tests {
 
     #[test]
     fn standard_filter_control_changes_update_every_voice_block() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
 
         voices.handle_control(ControlMessage::ControlChange {
             controller: MIDI_CC_FILTER_CUTOFF,
@@ -2333,7 +2327,7 @@ mod tests {
 
     #[test]
     fn partial_modulation_updates_activate_complete_routes() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(
             ModulationParam::Source(ModSource::Lfo1).message(LayerTarget::Edit, ModRoute::Free(0)),
         );
@@ -2354,7 +2348,7 @@ mod tests {
 
     #[test]
     fn sustain_defers_note_off_until_pedal_release() {
-        let mut voices = TestLayerEngine::<1>::new(44_100.0);
+        let mut voices = TestLayer::<1>::new(44_100.0);
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -2374,7 +2368,7 @@ mod tests {
 
     #[test]
     fn pedal_release_keeps_physically_held_notes_gated() {
-        let mut voices = TestLayerEngine::<1>::new(44_100.0);
+        let mut voices = TestLayer::<1>::new(44_100.0);
         voices.handle_control(ControlMessage::SustainPedal { pressed: true });
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
@@ -2394,7 +2388,7 @@ mod tests {
 
     #[test]
     fn sustained_voice_is_stolen_before_held_voice() {
-        let mut voices = TestLayerEngine::<1>::new(44_100.0);
+        let mut voices = TestLayer::<1>::new(44_100.0);
         let steal_note = 60 + VOICES_PER_BLOCK as u8;
         for note in 60..steal_note {
             voices.handle_control(ControlMessage::NoteOn {
@@ -2419,7 +2413,7 @@ mod tests {
 
     #[test]
     fn retrigger_preserves_physical_voice_pan_position() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Amp(AmpParam::PanSpread),
             1.0,
@@ -2444,7 +2438,7 @@ mod tests {
 
     #[test]
     fn reuses_fully_silent_lane_after_release() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Env(EnvId::Amp, EnvParam::Release),
             0.0005,
@@ -2478,7 +2472,7 @@ mod tests {
 
     #[test]
     fn staccato_c3_to_c5_triggers_glide_in_fixed_rate_mode() {
-        let mut voices = TestLayerEngine::<4>::new(44_100.0);
+        let mut voices = TestLayer::<4>::new(44_100.0);
         voices.handle_control(ControlMessage::edit_param(
             ParamId::hesper_osc(OscSlot::Osc1, OscParam::Glide),
             1.0,
@@ -2543,7 +2537,7 @@ mod tests {
         let sample_rate = 44_100.0f32;
         let bps = 120.0 / 60.0;
         let step = (sample_rate / (bps * 1.0)) as usize;
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(sample_rate);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(sample_rate);
 
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Filter(FilterParam::Cutoff),
@@ -2615,7 +2609,7 @@ mod tests {
         let sample_rate = 44_100.0f32;
         let bps = 120.0 / 60.0;
         let step = (sample_rate / (bps * 1.0)) as usize;
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(sample_rate);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(sample_rate);
 
         // Keep filter wide open for audibility
         let mut ctx = noctum_core::create_render_context!();
@@ -2706,7 +2700,7 @@ mod tests {
     fn arp_adding_notes_mid_cycle_eventually_plays_them() {
         let sample_rate = 44_100.0f32;
         let step = (sample_rate / (120.0 / 60.0 * 1.0)) as usize;
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(sample_rate);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(sample_rate);
 
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Filter(FilterParam::Cutoff),
@@ -2773,7 +2767,7 @@ mod tests {
         let bps = 120.0 / 60.0;
         // Sixteenth = 4 steps per quarter
         let step = (sample_rate / (bps * 4.0)) as usize;
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(sample_rate);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(sample_rate);
 
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Filter(FilterParam::Cutoff),
@@ -2795,7 +2789,7 @@ mod tests {
             ParamId::Arp(ArpParam::Mode),
             noctum_core::arp::ArpMode::Up.index() as f32,
         ));
-        // ClockDivide is routed through SynthEngine, not set_param; call directly
+        // ClockDivide is routed through Synth, not set_param; call directly
         voices.set_clock_division(noctum_core::tempo::ClockDivision::Sixteenth);
 
         voices.handle_control(ControlMessage::NoteOn {
@@ -2835,7 +2829,7 @@ mod tests {
     fn arp_note_off_removes_note_from_cycle() {
         let sample_rate = 44_100.0f32;
         let step = (sample_rate / (120.0 / 60.0 * 1.0)) as usize;
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(sample_rate);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(sample_rate);
 
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Filter(FilterParam::Cutoff),
@@ -2896,7 +2890,7 @@ mod tests {
     fn arp_with_hold_persists_after_key_release() {
         let sample_rate = 44_100.0f32;
         let step = (sample_rate / (120.0 / 60.0 * 1.0)) as usize;
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(sample_rate);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(sample_rate);
 
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Filter(FilterParam::Cutoff),
@@ -2949,7 +2943,7 @@ mod tests {
     fn arp_enable_disable_preserves_held_notes_on_reenable() {
         let sample_rate = 44_100.0f32;
         let _step = (sample_rate / (120.0 / 60.0 * 1.0)) as usize;
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(sample_rate);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(sample_rate);
 
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Filter(FilterParam::Cutoff),
@@ -3018,7 +3012,7 @@ mod tests {
         ];
         for frames_between_events in [0, 1, 32, 256] {
             for release_order in release_orders {
-                let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(48_000.0);
+                let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(48_000.0);
                 voices.apply_patch(&patch);
                 for note in [59, 48, 72] {
                     voices.handle_control(ControlMessage::NoteOn {
@@ -3043,7 +3037,7 @@ mod tests {
     #[test]
     fn patch_rebuild_cannot_resurrect_released_pending_notes() {
         let patch = unison_glide_retrigger_patch();
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(48_000.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(48_000.0);
 
         voices.handle_control(ControlMessage::NoteOn {
             note: 59,
@@ -3069,7 +3063,7 @@ mod tests {
     fn last_retrigger_glides_in_place_without_pending_voices() {
         let mut patch = unison_glide_retrigger_patch();
         patch.key_mode = KeyMode::LastRetrigger;
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(48_000.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(48_000.0);
         voices.apply_patch(&patch);
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
@@ -3116,7 +3110,7 @@ mod tests {
     fn unison_glide_final_release_reaches_idle() {
         let patch = unison_glide_retrigger_patch();
         const SAMPLE_RATE: f32 = 1_000.0;
-        let mut voices = TestLayerEngine::<2>::new(SAMPLE_RATE);
+        let mut voices = TestLayer::<2>::new(SAMPLE_RATE);
         voices.apply_patch(&patch);
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
@@ -3152,7 +3146,7 @@ mod tests {
                 let mut patch = base_patch.clone();
                 patch.key_mode = key_mode;
                 patch.glide_mode = glide_mode;
-                let mut voices = TestLayerEngine::<2>::new(48_000.0);
+                let mut voices = TestLayer::<2>::new(48_000.0);
                 voices.apply_patch(&patch);
                 let mut pressed = heapless::Vec::<u8, 128>::new();
                 let mut random = 0x6d2b_79f5_u32;

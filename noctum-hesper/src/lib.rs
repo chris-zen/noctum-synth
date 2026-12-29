@@ -12,9 +12,9 @@
 //!
 //! ```
 //! use noctum_core::{DEFAULT_SAMPLE_RATE, VOICE_PACKS};
-//! use noctum_hesper::instrument::SynthEngine;
+//! use noctum_hesper::instrument::Synth;
 //!
-//! let mut engine = SynthEngine::<VOICE_PACKS>::new(DEFAULT_SAMPLE_RATE);
+//! let mut engine = Synth::<VOICE_PACKS>::new(DEFAULT_SAMPLE_RATE);
 //! engine.note_on(60, 1.0);
 //!
 //! let mut mono = [0.0f32; 256];

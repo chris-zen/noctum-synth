@@ -10,9 +10,9 @@ use noctum_core::{
     voice::SequenceSlides,
 };
 
-use crate::instrument::layer::{LayerEngine, VoicePool};
+use crate::instrument::layer::{Layer, VoicePool};
 
-impl<const PACKS: usize> LayerEngine<PACKS> {
+impl<const PACKS: usize> Layer<PACKS> {
     pub(super) fn apply_pattern_event(&mut self, pool: &mut VoicePool<PACKS>, event: PatternEvent) {
         self.end_pattern_notes(pool, event.note_off);
         if event.note_on != 0 {
@@ -234,7 +234,7 @@ mod tests {
 
     use crate::instrument::{
         ArpParam, ControlMessage, LayerPatch, LayerTarget, ModDestination, ModMatrixSlot,
-        ModSource, ParamId, TransportCommand, VoiceParam, layer::TestLayerEngine,
+        ModSource, ParamId, TransportCommand, VoiceParam, layer::TestLayer,
         units::MATRIX_OSC_FREQ_SEMITONES_AT_FULL,
     };
 
@@ -267,7 +267,7 @@ mod tests {
             let mut pattern = pattern(&[(60, &[0, 1])]);
             pattern.rows[0].note_steps_mut()[1].pitch = 7;
             pattern.rows[0].note_steps_mut()[1].slide = slide;
-            let mut layer = TestLayerEngine::new(SAMPLE_RATE);
+            let mut layer = TestLayer::new(SAMPLE_RATE);
             layer.apply_patch_with_pattern(&LayerPatch::default(), &pattern);
             transport(&mut layer, TransportCommand::Start);
             play(&mut layer, STEP - 1);
@@ -447,7 +447,7 @@ mod tests {
             unison_enabled: true,
             ..LayerPatch::default()
         };
-        let mut layer = TestLayerEngine::new(SAMPLE_RATE);
+        let mut layer = TestLayer::new(SAMPLE_RATE);
         let mut pattern = pattern(&[(60, &[])]);
         pattern.keys.transpose = Transpose::On;
         layer.apply_patch_with_pattern(&patch, &pattern);
@@ -657,7 +657,7 @@ mod tests {
 
     #[test]
     fn the_pedal_holds_keys_for_the_gate_but_no_step() {
-        let pedal = |layer: &mut TestLayerEngine, pressed| {
+        let pedal = |layer: &mut TestLayer, pressed| {
             layer.handle_control(ControlMessage::SustainPedal { pressed });
         };
         for unison_enabled in [false, true] {
@@ -687,7 +687,7 @@ mod tests {
 
     #[test]
     fn a_pattern_stops_when_it_loses_the_keys_that_only_the_pedal_held() {
-        type Change = fn(&mut TestLayerEngine);
+        type Change = fn(&mut TestLayer);
         let changes: [Change; 4] = [
             |layer| edit(layer, PatternEdit::RemoveRow { row: 1 }),
             |layer| {
@@ -716,7 +716,7 @@ mod tests {
                 },
             });
             let patterns = [gated, pattern_that_keys_run()];
-            let mut layer = TestLayerEngine::new(SAMPLE_RATE);
+            let mut layer = TestLayer::new(SAMPLE_RATE);
             layer.apply_patch_with_patterns(
                 &LayerPatch::default(),
                 PatternBank::from_patterns(patterns, 0),
@@ -804,7 +804,7 @@ mod tests {
             }
             pattern.rows[0].note_steps_mut()[1].slide = true;
             pattern.rows[0].note_steps_mut()[1].pitch = 4;
-            let mut layer = TestLayerEngine::new(SAMPLE_RATE);
+            let mut layer = TestLayer::new(SAMPLE_RATE);
             layer.apply_patch_with_pattern(&patch, &pattern);
             press(&mut layer, 60);
             if !unison_enabled {
@@ -916,7 +916,7 @@ mod tests {
         let mut second = Pattern::default();
         second.apply(insert_param(ModDestination::Osc1Frequency, 10.0));
         second.apply(set_value(0, 50.0));
-        let mut layer = TestLayerEngine::new(SAMPLE_RATE);
+        let mut layer = TestLayer::new(SAMPLE_RATE);
         let bank = PatternBank::from_patterns([first, second], 0);
         layer.apply_patch_with_patterns(&LayerPatch::default(), bank);
         transport(&mut layer, TransportCommand::Start);
@@ -932,7 +932,7 @@ mod tests {
 
     #[test]
     fn an_empty_pattern_is_silence_while_another_has_rows() {
-        let mut layer = TestLayerEngine::new(SAMPLE_RATE);
+        let mut layer = TestLayer::new(SAMPLE_RATE);
         let bank = PatternBank::from_patterns([melody(), Pattern::default()], 1);
         layer.apply_patch_with_patterns(&LayerPatch::default(), bank);
         transport(&mut layer, TransportCommand::Start);
@@ -942,7 +942,7 @@ mod tests {
 
     /// A layer whose pattern has only a gate row, with its steps on at the full
     /// velocity and then changed.
-    fn gated(run: RunMode, change: impl Fn(&mut [NoteStep])) -> TestLayerEngine {
+    fn gated(run: RunMode, change: impl Fn(&mut [NoteStep])) -> TestLayer {
         let mut pattern = Pattern::default();
         pattern.apply(insert_gate());
         pattern.keys.run = run;
@@ -952,7 +952,7 @@ mod tests {
             ..step_on()
         });
         change(steps);
-        let mut layer = TestLayerEngine::new(SAMPLE_RATE);
+        let mut layer = TestLayer::new(SAMPLE_RATE);
         layer.apply_patch_with_pattern(&LayerPatch::default(), &pattern);
         layer
     }
@@ -968,10 +968,10 @@ mod tests {
     }
 
     /// A layer that plays [`melody`], stopped.
-    fn with_keys(run: RunMode, transpose: Transpose) -> TestLayerEngine {
+    fn with_keys(run: RunMode, transpose: Transpose) -> TestLayer {
         let mut pattern = melody();
         pattern.keys = KeySettings { run, transpose };
-        let mut layer = TestLayerEngine::new(SAMPLE_RATE);
+        let mut layer = TestLayer::new(SAMPLE_RATE);
         layer.apply_patch_with_pattern(&LayerPatch::default(), &pattern);
         layer
     }
@@ -995,19 +995,19 @@ mod tests {
         ControlMessage::edit_param(ParamId::Arp(ArpParam::Enabled), value)
     }
 
-    fn press(layer: &mut TestLayerEngine, note: u8) {
+    fn press(layer: &mut TestLayer, note: u8) {
         layer.handle_control(ControlMessage::NoteOn {
             note,
             velocity: 1.0,
         });
     }
 
-    fn release(layer: &mut TestLayerEngine, note: u8) {
+    fn release(layer: &mut TestLayer, note: u8) {
         layer.handle_control(ControlMessage::NoteOff { note });
     }
 
-    fn layer(patch: &LayerPatch, rows: &[(u8, &[u8])]) -> TestLayerEngine {
-        let mut layer = TestLayerEngine::new(SAMPLE_RATE);
+    fn layer(patch: &LayerPatch, rows: &[(u8, &[u8])]) -> TestLayer {
+        let mut layer = TestLayer::new(SAMPLE_RATE);
         layer.apply_patch_with_pattern(patch, &pattern(rows));
         layer
     }
@@ -1055,7 +1055,7 @@ mod tests {
     }
 
     /// Semitones by which modulation moves oscillator 1 after a frame.
-    fn moved_pitch(layer: &mut TestLayerEngine) -> f32 {
+    fn moved_pitch(layer: &mut TestLayer) -> f32 {
         play(layer, 1);
         layer.osc1_pitch_modulation()
     }
@@ -1079,25 +1079,25 @@ mod tests {
         }
     }
 
-    fn edit(layer: &mut TestLayerEngine, edit: PatternEdit) {
+    fn edit(layer: &mut TestLayer, edit: PatternEdit) {
         layer.edit_pattern(edit);
     }
 
-    fn transport(layer: &mut TestLayerEngine, command: TransportCommand) {
+    fn transport(layer: &mut TestLayer, command: TransportCommand) {
         layer.handle_control(ControlMessage::RunSequencer {
             target: LayerTarget::Edit,
             command,
         });
     }
 
-    fn play(layer: &mut TestLayerEngine, frames: usize) {
+    fn play(layer: &mut TestLayer, frames: usize) {
         let mut context = create_render_context!();
         for _ in 0..frames {
             layer.next(&mut context);
         }
     }
 
-    fn sounding(layer: &TestLayerEngine) -> Vec<u8> {
+    fn sounding(layer: &TestLayer) -> Vec<u8> {
         let mut notes: Vec<_> = layer.active_notes().iter().collect();
         notes.sort_unstable();
         notes

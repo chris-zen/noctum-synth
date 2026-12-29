@@ -3,11 +3,11 @@
 //! applies a frame's events at once, the phases plan a period ahead and apply
 //! each event when the voices reach its frame.
 //!
-//! [`LayerEngine::plan_frame`] takes no pool: the borrow checker is the proof
+//! [`Layer::plan_frame`] takes no pool: the borrow checker is the proof
 //! that the sequencer state machines (`pattern`, `arp`) read
 //! no voice state. Their inputs are their own state, the held keys and the
 //! patch, which only control messages change, and those are applied between
-//! periods. Applying an event ([`LayerEngine::apply_planned_event`]) changes
+//! periods. Applying an event ([`Layer::apply_planned_event`]) changes
 //! only the pool and which voices the `player` uses, never the held keys or
 //! the sequencers, so the plan for a frame does not depend on the events applied
 //! before it.
@@ -18,7 +18,7 @@ use noctum_core::{
     voice::NoteGlide,
 };
 
-use crate::instrument::layer::{LayerEngine, VoicePool};
+use crate::instrument::layer::{Layer, VoicePool};
 
 /// The most events one layer raises in a frame: the arpeggiator can play a note
 /// that steps the pattern.
@@ -37,7 +37,7 @@ pub(crate) enum LayerEvent {
     },
 }
 
-impl<const PACKS: usize> LayerEngine<PACKS> {
+impl<const PACKS: usize> Layer<PACKS> {
     /// Advances the sequencers by one frame, as the per-sample render does
     /// before its voices, and reports the events of that frame.
     ///

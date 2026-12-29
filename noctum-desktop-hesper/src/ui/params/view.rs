@@ -11,7 +11,7 @@ use noctum_desktop_core::{
 use noctum_hesper::instrument::{LayerId, LayerPatch, LayerPlaybackStatus, ParamId, VoiceParam};
 
 use crate::{
-    engine::{SequencerPlaybackStatus, SynthEngineControl},
+    engine::{SequencerPlaybackStatus, SynthControl},
     patch_player::{HesperPlayer, PatchDeck},
     ui::{
         params::{
@@ -43,7 +43,7 @@ pub fn show(
     playback_status: LayerPlaybackStatus,
     sequencer_playback: [SequencerPlaybackStatus; 2],
     pattern_view: &mut PatternView,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
     filter_type: &mut FilterType,
     midi_output_port: Option<&str>,
     muted: bool,
@@ -159,7 +159,7 @@ pub fn show(
         });
 }
 
-fn misc_module(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthEngineControl) {
+fn misc_module(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthControl) {
     ui.horizontal(|ui| {
         control_cell(ui, |ui| {
             param_knob_f32(

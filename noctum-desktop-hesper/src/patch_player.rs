@@ -9,7 +9,7 @@ use noctum_hesper::instrument::{
 };
 
 use crate::{
-    engine::{MAX_PATTERN_EDITS, MidiProgram, SynthEngineControl},
+    engine::{MAX_PATTERN_EDITS, MidiProgram, SynthControl},
     patch_format::HesperPatches,
 };
 
@@ -21,7 +21,7 @@ const PREVIEW_VELOCITY: f32 = 0.8;
 pub type PatchDeck = deck::PatchDeck<HesperPatches, LayerId>;
 
 pub(crate) struct HesperPlayer<'a> {
-    pub engine: &'a SynthEngineControl,
+    pub engine: &'a SynthControl,
     /// The layer on screen: A after a load.
     pub edit_layer: &'a mut LayerId,
     pub muted: bool,
@@ -259,7 +259,7 @@ mod tests {
     };
 
     use crate::{
-        engine::{MidiProgram, SynthEngineBridge, create_synth_engine_bridge},
+        engine::{MidiProgram, SynthBridge, create_synth_engine_bridge},
         patch_format::History,
         patch_player::{Changes, HesperPlayer, PatchDeck, changes, show_midi_program},
         patch_store,
@@ -405,7 +405,7 @@ mod tests {
     /// [`MINE`] loaded.
     struct Fixture {
         root: TempDir,
-        bridge: SynthEngineBridge,
+        bridge: SynthBridge,
         edit_layer: LayerId,
         deck: PatchDeck,
     }

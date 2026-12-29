@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use noctum_core::dsp::FilterOversampling;
 use noctum_core::{VOICE_PACKS, profiling::RenderStage};
-use noctum_hesper::instrument::{SynthEngineWithMemory, stress::Torture};
+use noctum_hesper::instrument::{SynthWithMemory, stress::Torture};
 use noctum_parallel::{ParallelEngine, PoolConfig, ThreadTimes};
 
 use crate::{
@@ -28,7 +28,7 @@ const REFERENCE_WARMUP_BLOCKS: usize = 128;
 const REFERENCE_MEASURED_BLOCKS: usize = 512;
 const REFERENCE_PROFILED_BLOCKS: usize = 256;
 
-pub type BenchCore = SynthEngineWithMemory<Vec<f32>, RPI_VOICE_PACKS, RPI_LAYERS>;
+pub type BenchCore = SynthWithMemory<Vec<f32>, RPI_VOICE_PACKS, RPI_LAYERS>;
 /// The engine as the audio loop renders it, on the threads [`init`] set up.
 /// Its profiled render stays on the calling thread: stage times are the work
 /// of the whole engine, not the time of a period.

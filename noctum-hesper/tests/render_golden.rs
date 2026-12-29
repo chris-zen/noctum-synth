@@ -26,7 +26,7 @@ use noctum_hesper::instrument::{
     ControlMessage, GatedDestination, GatedSequencerMode, GatedStep, GlobalParam, LayerId,
     LayerMode, LayerParam, LayerPatch, LayerSequence, LayerTarget, ModDestination, ModMatrixSlot,
     ModSource, ParamId, Patch, PolyLaneStep, PolyNote, PolyVelocity, ProgramPatterns,
-    SequencerType, SynthEngineWithMemory, TransportCommand, UnisonMode,
+    SequencerType, SynthWithMemory, TransportCommand, UnisonMode,
     sequencer::convert::write_patterns,
     stress::{OVERSAMPLING_MATRIX, TestSteps, Torture, TortureMode, fill_test_patterns},
 };
@@ -34,8 +34,8 @@ use noctum_hesper::instrument::{
 use executor::{Executor, Renderer};
 use golden::{Golden, RenderHash};
 
-type Engine = SynthEngineWithMemory<Vec<f32>, VOICE_PACKS, 2>;
-type OneLayerEngine = SynthEngineWithMemory<Vec<f32>, VOICE_PACKS, 1>;
+type Engine = SynthWithMemory<Vec<f32>, VOICE_PACKS, 2>;
+type OneLayer = SynthWithMemory<Vec<f32>, VOICE_PACKS, 1>;
 
 const SAMPLE_RATE: f32 = 48_000.0;
 /// Period lengths in frames, used in turn: one frame, odd lengths, and
@@ -770,8 +770,8 @@ fn one_layer_unison_case(exec: Executor) -> RenderHash {
     layer.unison_detune = 4.0;
     layer.clock_divide = ClockDivision::Sixteenth;
     layer.bpm = 200.0;
-    let mut engine = exec
-        .wrap(OneLayerEngine::new_with_effects_memory(SAMPLE_RATE, vec![0.0; 48_000 * 2]).unwrap());
+    let mut engine =
+        exec.wrap(OneLayer::new_with_effects_memory(SAMPLE_RATE, vec![0.0; 48_000 * 2]).unwrap());
     let patterns = patterns_for(
         &gated_sequence(GatedSequencerMode::Normal),
         layer.clock_divide,
@@ -809,7 +809,7 @@ fn engine() -> Engine {
 }
 
 fn render<const LAYERS: usize>(
-    engine: &mut Renderer<SynthEngineWithMemory<Vec<f32>, VOICE_PACKS, LAYERS>>,
+    engine: &mut Renderer<SynthWithMemory<Vec<f32>, VOICE_PACKS, LAYERS>>,
     period: u32,
     channels: usize,
     hash: &mut RenderHash,
@@ -826,7 +826,7 @@ fn blessing() -> bool {
 }
 
 fn start_transport<const LAYERS: usize>(
-    engine: &mut SynthEngineWithMemory<Vec<f32>, VOICE_PACKS, LAYERS>,
+    engine: &mut SynthWithMemory<Vec<f32>, VOICE_PACKS, LAYERS>,
     layer: LayerId,
 ) {
     engine.handle_control(ControlMessage::RunSequencer {

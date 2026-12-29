@@ -13,8 +13,7 @@ use noctum_core::{
     dsp::{FilterType, Waveform},
 };
 use noctum_hesper::instrument::{
-    EnvId, EnvParam, HesperParam, OscParam, OscSlot, ParamId, SourceEngineKind,
-    SynthEngineWithMemory,
+    EnvId, EnvParam, HesperParam, OscParam, OscSlot, ParamId, SourceEngineKind, SynthWithMemory,
 };
 
 const PACKS: usize = 4;
@@ -200,11 +199,10 @@ fn configured_engine(
     sample_rate_hz: f32,
     voice_count: usize,
     slop: bool,
-) -> SynthEngineWithMemory<Box<[f32]>, PACKS> {
+) -> SynthWithMemory<Box<[f32]>, PACKS> {
     let effects = vec![0.0; (sample_rate_hz as usize * 2).max(96_000)].into_boxed_slice();
-    let mut engine =
-        SynthEngineWithMemory::<_, PACKS>::new_with_effects_memory(sample_rate_hz, effects)
-            .expect("valid effects memory");
+    let mut engine = SynthWithMemory::<_, PACKS>::new_with_effects_memory(sample_rate_hz, effects)
+        .expect("valid effects memory");
     engine.set_filter_type(FilterType::PassThrough);
     engine.set_measured_bank(bank);
     engine.set_source_engine(SourceEngineKind::Measured);

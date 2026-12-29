@@ -10,7 +10,7 @@ use noctum_core::{
     dsp::{FilterOversampling, FilterType},
     midi::clock::MidiClockStatus,
 };
-use noctum_hesper::instrument::{GlobalParam, ProgramPatterns, SynthEngineWithMemory};
+use noctum_hesper::instrument::{GlobalParam, ProgramPatterns, SynthWithMemory};
 use noctum_parallel::ParallelEngine;
 
 use noctum_desktop_core::{
@@ -19,7 +19,7 @@ use noctum_desktop_core::{
 };
 
 use crate::{
-    engine::{AudioCommand, SequencerPlaybackStatus, SynthEngineAudio},
+    engine::{AudioCommand, SequencerPlaybackStatus, SynthAudio},
     render_threads::RenderThreads,
 };
 
@@ -34,14 +34,14 @@ pub struct EngineOptions {
     pub render_threads: RenderThreads,
 }
 
-type Engine = SynthEngineWithMemory<Box<[f32]>, VOICE_PACKS, 2, Box<ProgramPatterns>>;
+type Engine = SynthWithMemory<Box<[f32]>, VOICE_PACKS, 2, Box<ProgramPatterns>>;
 
 /// Renders the synth on the audio thread and reports what plays to the UI.
 ///
 /// The callback's thread belongs to the audio system. It is the conductor of
 /// the engine's workers, which take over its real-time constraint.
 pub struct Renderer {
-    engine_audio: SynthEngineAudio,
+    engine_audio: SynthAudio,
     engine: ParallelEngine<Engine>,
     /// Frames of the callback whose constraint the workers have; 0 before the
     /// first.
@@ -54,7 +54,7 @@ pub struct Renderer {
 impl Renderer {
     /// The engine that reads `engine_audio`, for one audio session.
     pub fn new(
-        engine_audio: SynthEngineAudio,
+        engine_audio: SynthAudio,
         setup: &RenderSetup,
         EngineOptions {
             filter_oversampling,
@@ -239,7 +239,7 @@ mod tests {
 
     use crate::{
         audio_render::{EngineOptions, Renderer},
-        engine::{MidiProgram, SynthEngineBridge, create_synth_engine_bridge},
+        engine::{MidiProgram, SynthBridge, create_synth_engine_bridge},
         patch_player::HesperPlayer,
         render_threads::RenderThreads,
     };
@@ -445,7 +445,7 @@ mod tests {
     /// A renderer with the app's side of its queues.
     struct Played {
         renderer: Renderer,
-        bridge: SynthEngineBridge,
+        bridge: SynthBridge,
         edit_layer: LayerId,
     }
 

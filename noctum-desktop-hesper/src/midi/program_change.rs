@@ -21,7 +21,7 @@ use noctum_hesper::instrument::{
 };
 
 use crate::{
-    engine::{MidiProgram, SynthEngineControl},
+    engine::{MidiProgram, SynthControl},
     patch_store::{self, REV2_FACTORY_BANKS},
 };
 
@@ -73,7 +73,7 @@ impl ProgramInput {
 
 /// Starts the thread that loads the programs sent to it from the library in the
 /// Rev2's `folder`. It ends when nothing can send to it any more.
-pub fn start_loader(control: SynthEngineControl, folder: PathBuf) -> Sender<ProgramChange> {
+pub fn start_loader(control: SynthControl, folder: PathBuf) -> Sender<ProgramChange> {
     let (sender, changes) = channel();
     let started = thread::Builder::new()
         .name("midi-programs".to_owned())
@@ -88,7 +88,7 @@ pub fn start_loader(control: SynthEngineControl, folder: PathBuf) -> Sender<Prog
 
 fn run_loader(
     changes: &Receiver<ProgramChange>,
-    control: &SynthEngineControl,
+    control: &SynthControl,
     read: impl Fn(ProgramChange) -> Result<(LibraryPath, Program), String>,
 ) {
     while let Ok(first) = changes.recv() {
@@ -148,7 +148,7 @@ mod tests {
     };
 
     use crate::{
-        engine::{AudioCommand, MidiUiUpdate, SynthEngineBridge, create_synth_engine_bridge},
+        engine::{AudioCommand, MidiUiUpdate, SynthBridge, create_synth_engine_bridge},
         midi::{
             MidiReceiver,
             program_change::{ProgramInput, run_loader},
@@ -312,7 +312,7 @@ mod tests {
     }
 
     /// Has the loader take `changes` at once, and returns what the UI is told.
-    fn load(changes: &[ProgramChange]) -> (SynthEngineBridge, Vec<MidiUiUpdate>) {
+    fn load(changes: &[ProgramChange]) -> (SynthBridge, Vec<MidiUiUpdate>) {
         let (_audio, bridge) = create_synth_engine_bridge(16);
         run(&bridge, changes);
         let mut shown = Vec::new();
@@ -322,7 +322,7 @@ mod tests {
         (bridge, shown)
     }
 
-    fn run(bridge: &SynthEngineBridge, changes: &[ProgramChange]) {
+    fn run(bridge: &SynthBridge, changes: &[ProgramChange]) {
         let output = bridge.control.midi_output();
         output.send_program(&Program::default());
         let (sender, receiver) = channel();
@@ -363,7 +363,7 @@ mod tests {
         }
     }
 
-    fn cached_mode(bridge: &SynthEngineBridge) -> LayerMode {
+    fn cached_mode(bridge: &SynthBridge) -> LayerMode {
         bridge.control.midi_output().cached_program().unwrap().mode
     }
 }

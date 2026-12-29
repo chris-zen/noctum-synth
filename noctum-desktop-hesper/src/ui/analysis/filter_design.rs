@@ -12,7 +12,7 @@ use noctum_core::{
 
 use noctum_desktop_core::analysis::spectrum::{self, SpectrumConfig};
 
-use crate::engine::SynthEngineControl;
+use crate::engine::SynthControl;
 
 /// Small impulse used to keep analysis mostly in the filter's linear region.
 const ANALYSIS_IMPULSE_GAIN: f32 = 1.0e-4;
@@ -186,7 +186,7 @@ impl FilterDesignViewConfig {
 pub fn show(
     ui: &mut egui::Ui,
     state: &mut FilterDesignState,
-    control: &SynthEngineControl,
+    control: &SynthControl,
     filter_type: &mut FilterType,
 ) {
     let old_hash = param_hash(state, *filter_type);

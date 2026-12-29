@@ -3,7 +3,7 @@
 //! [`Hesper`] is the instrument: its live patch with library and history, its
 //! panels, its MIDI output, its answers to MCP clients and its settings. The app shows it in a
 //! window and calls it on the UI thread. [`Renderer`] is its engine from
-//! `noctum-hesper` on the audio thread, and [`SynthEngineBridge`] the queues
+//! `noctum-hesper` on the audio thread, and [`SynthBridge`] the queues
 //! between the two. All of it is built on the generic host in
 //! `noctum-desktop-core`.
 //!
@@ -31,7 +31,7 @@ mod ui;
 
 pub use audio_render::{EngineOptions, Renderer};
 pub use config::{Config, HesperConfig, app_settings, load as load_config};
-pub use engine::{SynthEngineAudio, SynthEngineBridge};
+pub use engine::{SynthAudio, SynthBridge};
 pub use instrument::Hesper;
 pub use midi::{MidiInput, MidiReceiver};
 pub use ui::analysis::AnalysisViews;

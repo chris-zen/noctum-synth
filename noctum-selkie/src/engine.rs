@@ -33,7 +33,7 @@ use crate::{
 
 /// Samples between updates of the macros, which are smoothed in between.
 pub const CONTROL_PERIOD: usize = 32;
-/// The lowest sample rate [`SynthEngine::new`] takes, in hertz.
+/// The lowest sample rate [`Synth::new`] takes, in hertz.
 pub const MIN_SAMPLE_RATE: f32 = 8_000.0;
 
 /// Voices of the build: one on the Daisy, which is mono.
@@ -60,7 +60,7 @@ const OUTPUT_GAIN: f32 = 0.96 / SOFT_LIMIT_CEILING;
 /// What voice and effects together stay under, so that the output does too.
 const EFFECTS_CEILING: f32 = 0.999 / OUTPUT_GAIN;
 
-/// Samples of delay memory that [`SynthEngine::new`] needs at `sample_rate`:
+/// Samples of delay memory that [`Synth::new`] needs at `sample_rate`:
 /// at 48 kHz, 53 kB of `f32` for each of the [`VOICES`] first and 461 kB for
 /// the delay and the reverb of each of the [`TIMBRES`] after them.
 pub const fn delay_memory_len(sample_rate: f32) -> usize {
@@ -102,7 +102,7 @@ impl core::error::Error for EngineInitError {}
 /// `Patterns` is how the host hands over the patterns of the sequencer, which are large:
 /// a reference to memory of its own, or a `Box`. [`Self::with_patterns`] makes an engine
 /// for another type than the default one.
-pub struct SynthEngine<Memory, Patterns = &'static mut PatternBank> {
+pub struct Synth<Memory, Patterns = &'static mut PatternBank> {
     memory: Memory,
     memory_per_voice: usize,
     effects_memory: usize,
@@ -124,7 +124,7 @@ pub struct SynthEngine<Memory, Patterns = &'static mut PatternBank> {
     tempo_bpm: f32,
 }
 
-impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
+impl<Memory: AsMut<[f32]>> Synth<Memory> {
     /// An engine with one timbre of the default patch and no patterns. `memory` may
     /// hold anything, and more than [`delay_memory_len`] samples of it are not used.
     pub fn new(sample_rate: f32, memory: Memory) -> Result<Self, EngineInitError> {
@@ -132,12 +132,12 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
     }
 }
 
-impl<Memory, Patterns> SynthEngine<Memory, Patterns>
+impl<Memory, Patterns> Synth<Memory, Patterns>
 where
     Memory: AsMut<[f32]>,
     Patterns: BorrowMut<PatternBank>,
 {
-    /// As [`SynthEngine::new`], for any type of patterns.
+    /// As [`Synth::new`], for any type of patterns.
     pub fn with_patterns(sample_rate: f32, mut memory: Memory) -> Result<Self, EngineInitError> {
         if !(sample_rate.is_finite() && sample_rate >= MIN_SAMPLE_RATE) {
             return Err(EngineInitError::InvalidSampleRate(sample_rate));
@@ -803,7 +803,7 @@ fn write_stereo(frame: &mut [f32], left: f32, right: f32) {
 /// With more than one voice, the voices are what a runner shares out; the rest
 /// of the engine stays on the calling thread. `noctum-parallel` runs them on
 /// several.
-impl<Memory, Patterns> PhasedEngine for SynthEngine<Memory, Patterns>
+impl<Memory, Patterns> PhasedEngine for Synth<Memory, Patterns>
 where
     Memory: AsMut<[f32]>,
     Patterns: BorrowMut<PatternBank>,
@@ -854,7 +854,7 @@ mod tests {
         patches[1].resonator.engine = ResonatorEngine::Modal;
 
         let memory: Vec<f32> = vec![0.0; delay_memory_len(SAMPLE_RATE)];
-        let mut engine = SynthEngine::new(SAMPLE_RATE, memory).unwrap();
+        let mut engine = Synth::new(SAMPLE_RATE, memory).unwrap();
         engine.apply_patch(&patches[0]);
         for key in [40, 47, 52] {
             engine.note_on(key, 1.0);
@@ -918,7 +918,7 @@ mod tests {
         }
 
         let memory: Vec<f32> = vec![0.0; delay_memory_len(SAMPLE_RATE)];
-        let mut engine = SynthEngine::<_, Box<PatternBank>>::with_patterns(SAMPLE_RATE, memory);
+        let mut engine = Synth::<_, Box<PatternBank>>::with_patterns(SAMPLE_RATE, memory);
         let engine = engine.as_mut().unwrap();
         engine.set_param(ParamId::Bpm, 247.0);
         engine.set_patterns(Some(Box::new(PatternBank::from_patterns([pattern], 0))));
@@ -941,27 +941,27 @@ mod tests {
         }
     }
 
-    fn applies<Patterns>(engine: &mut SynthEngine<Vec<f32>, Patterns>) -> u32 {
+    fn applies<Patterns>(engine: &mut Synth<Vec<f32>, Patterns>) -> u32 {
         engine.pool.blocks_mut()[0].applies()
     }
 
-    fn engine_with(params: &[(ParamId, f32)]) -> SynthEngine<Vec<f32>, Box<PatternBank>> {
+    fn engine_with(params: &[(ParamId, f32)]) -> Synth<Vec<f32>, Box<PatternBank>> {
         let memory: Vec<f32> = vec![0.0; delay_memory_len(SAMPLE_RATE)];
-        let mut engine = SynthEngine::with_patterns(SAMPLE_RATE, memory).unwrap();
+        let mut engine = Synth::with_patterns(SAMPLE_RATE, memory).unwrap();
         for &(id, value) in params {
             engine.set_param(id, value);
         }
         engine
     }
 
-    fn press(engine: &mut SynthEngine<Vec<f32>, Box<PatternBank>>, keys: &[u8]) {
+    fn press(engine: &mut Synth<Vec<f32>, Box<PatternBank>>, keys: &[u8]) {
         for &note in keys {
             engine.note_on(note, 1.0);
         }
     }
 
     /// The note of each voice that plays one.
-    fn notes(engine: &SynthEngine<Vec<f32>, Box<PatternBank>>) -> Vec<u8> {
+    fn notes(engine: &Synth<Vec<f32>, Box<PatternBank>>) -> Vec<u8> {
         let mut notes = Vec::new();
         engine.timbres[0]
             .player
@@ -970,7 +970,7 @@ mod tests {
         notes
     }
 
-    fn render(engine: &mut SynthEngine<Vec<f32>, Box<PatternBank>>, frames: usize) -> Vec<f32> {
+    fn render(engine: &mut Synth<Vec<f32>, Box<PatternBank>>, frames: usize) -> Vec<f32> {
         let mut buffer = vec![0.0; 2 * frames];
         engine.process_interleaved(&mut buffer, 2);
         buffer
@@ -1062,7 +1062,7 @@ mod tests {
     }
 
     /// Two timbres, the upper keys for the second.
-    fn split() -> SynthEngine<Vec<f32>, Box<PatternBank>> {
+    fn split() -> Synth<Vec<f32>, Box<PatternBank>> {
         let mut engine = engine_with(&[POLY]);
         engine.set_timbre_count(2);
         engine.set_edit_timbre(1);
@@ -1098,7 +1098,7 @@ mod tests {
         let mut engine = split();
         press(&mut engine, &[36, 40, 72]);
         render(&mut engine, 256);
-        let notes_of = |engine: &SynthEngine<Vec<f32>, Box<PatternBank>>, timbre: usize| {
+        let notes_of = |engine: &Synth<Vec<f32>, Box<PatternBank>>, timbre: usize| {
             let mut notes = Vec::new();
             engine.timbres[timbre]
                 .player

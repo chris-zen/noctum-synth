@@ -29,7 +29,7 @@ use noctum::{
 use noctum_core::{VOICE_PACKS, VOICES_PER_BLOCK, jobs::PhasedEngine, midi::MidiChannel};
 use noctum_hesper::instrument::{
     ControlMessage, GlobalParam, LayerId, LayerMode, LayerTarget, Patch, Program, ProgramPatterns,
-    SynthEngineWithMemory, master_volume_from_step,
+    SynthWithMemory, master_volume_from_step,
 };
 use noctum_hesper_panel::{
     Host, PatchMirror, UiStatus,
@@ -62,7 +62,7 @@ const ENGINE_STACK_BYTES: usize = 16 * 1024 * 1024;
 const RPI_VOICE_PACKS: usize = VOICE_PACKS;
 const RPI_LAYERS: usize = 2;
 
-type Engine = SynthEngineWithMemory<Box<[f32]>, RPI_VOICE_PACKS, RPI_LAYERS, Box<ProgramPatterns>>;
+type Engine = SynthWithMemory<Box<[f32]>, RPI_VOICE_PACKS, RPI_LAYERS, Box<ProgramPatterns>>;
 
 pub(crate) enum AudioCommand {
     Control(ControlMessage),

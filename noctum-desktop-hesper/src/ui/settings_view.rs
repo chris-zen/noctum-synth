@@ -11,9 +11,7 @@ use noctum_core::{
 use noctum_desktop_core::settings::{list, panel};
 use noctum_hesper::instrument::{LayerId, MultiMode, ReverbAlgorithm, SourceEngineKind};
 
-use crate::{
-    audio_render::EngineOptions, engine::SynthEngineControl, render_threads::RenderThreads,
-};
+use crate::{audio_render::EngineOptions, engine::SynthControl, render_threads::RenderThreads};
 
 /// Number of MIDI channels.
 const MIDI_CHANNELS: u8 = 16;
@@ -94,7 +92,7 @@ pub fn show(
     ui: &mut egui::Ui,
     settings: &mut Settings,
     filter_type: FilterType,
-    control: &SynthEngineControl,
+    control: &SynthControl,
     render_threads: &[RenderThreads],
     list_height: f32,
 ) {
@@ -148,7 +146,7 @@ fn oversampling_panel(
     ui: &mut egui::Ui,
     width: f32,
     settings: &mut Settings,
-    control: &SynthEngineControl,
+    control: &SynthControl,
     list_height: f32,
 ) {
     panel(ui, width, "Filter Oversampling", |ui, width| {
@@ -174,7 +172,7 @@ fn reverb_panel(
     ui: &mut egui::Ui,
     width: f32,
     settings: &mut Settings,
-    control: &SynthEngineControl,
+    control: &SynthControl,
     list_height: f32,
 ) {
     panel(ui, width, "Reverb Algorithm", |ui, width| {
@@ -195,7 +193,7 @@ fn control_rate_panel(
     ui: &mut egui::Ui,
     width: f32,
     settings: &mut Settings,
-    control: &SynthEngineControl,
+    control: &SynthControl,
     list_height: f32,
 ) {
     panel(ui, width, "Modulation Rate", |ui, width| {
@@ -222,7 +220,7 @@ fn filter_voicing_panel(
     width: f32,
     settings: &mut Settings,
     filter_type: FilterType,
-    control: &SynthEngineControl,
+    control: &SynthControl,
     list_height: f32,
 ) {
     panel(ui, width, "Filter Voicing", |ui, width| {

@@ -17,7 +17,7 @@ use noctum_hesper::instrument::{
 };
 
 use crate::{
-    engine::SynthEngineControl,
+    engine::SynthControl,
     ui::{
         params::apply_param,
         widgets::{
@@ -32,7 +32,7 @@ const FILTER_GRID_WIDTH: f32 = 360.0;
 pub(crate) fn filter_model_combo(
     ui: &mut egui::Ui,
     filter_type: &mut FilterType,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
 ) {
     egui::ComboBox::from_id_salt("filter_model")
         .selected_text(filter_type.name())
@@ -53,11 +53,7 @@ pub(crate) fn filter_model_combo(
         });
 }
 
-pub(crate) fn filter_module(
-    ui: &mut egui::Ui,
-    layer: &mut LayerPatch,
-    engine: &SynthEngineControl,
-) {
+pub(crate) fn filter_module(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthControl) {
     fixed_panel_scroll(ui, "filter_grid_scroll", FILTER_GRID_WIDTH, |ui| {
         egui::Grid::new("filter_grid")
             .num_columns(6)
@@ -203,7 +199,7 @@ pub(crate) fn filter_module(
     });
 }
 
-fn pole_toggle(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthEngineControl) {
+fn pole_toggle(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthControl) {
     let four_pole = layer.filter.poles >= 4;
     if framed_selectable(ui, four_pole, "4 Pole").clicked() {
         apply_param(

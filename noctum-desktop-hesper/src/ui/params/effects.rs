@@ -6,7 +6,7 @@ use noctum_desktop_core::layout::{
 use noctum_hesper::instrument::{EffectParam, EffectType, LayerPatch, ParamId};
 
 use crate::{
-    engine::SynthEngineControl,
+    engine::SynthControl,
     ui::{
         params::state::ParamsState,
         widgets::{param_knob_f32, param_toggle_sized},
@@ -22,7 +22,7 @@ pub(crate) fn effects_module(
     ui: &mut egui::Ui,
     state: &mut ParamsState,
     layer: &mut LayerPatch,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
     single_row: bool,
 ) {
     let width = TOGGLE_W + CONTROL_GAP + TYPE_W;
@@ -84,7 +84,7 @@ fn toggle_cell(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
     );
 }
 
-fn effect_knobs(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthEngineControl) {
+fn effect_knobs(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthControl) {
     control_cell(ui, |ui| {
         param_knob_f32(
             ui,
@@ -126,7 +126,7 @@ fn effect_type_selector(
     ui: &mut egui::Ui,
     state: &mut ParamsState,
     layer: &mut LayerPatch,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
 ) {
     ui.allocate_ui_with_layout(
         egui::vec2(TYPE_W, CONTROL_CELL_H),
