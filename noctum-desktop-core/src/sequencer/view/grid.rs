@@ -120,7 +120,7 @@ impl PatternView {
             && now >= self.hold_until
             && pattern.keys.run != RunMode::KeyStep
         {
-            let x = f32::from(position.sixteenth) * self.zoom;
+            let x = followed_sixteenth(pattern, position) * self.zoom;
             if x < viewport.left() || x + self.zoom > viewport.right() {
                 let left = content.left() + x;
                 // As high as the view, so that it scrolls only sideways.
@@ -464,7 +464,7 @@ impl PatternView {
         if let Some(position) = position
             && pattern.keys.run != RunMode::KeyStep
         {
-            let x = x_of(f32::from(position.sixteenth));
+            let x = x_of(followed_sixteenth(pattern, position));
             painter.vline(
                 x + 1.5,
                 rect.y_range(),
@@ -537,6 +537,26 @@ fn pattern_sixteenths(pattern: &Pattern) -> f32 {
         beats.ceil() * 4.0
     });
     rows.fold(f32::from(pattern.repeat.length), f32::max)
+}
+
+/// Where the playback is in the grid, in sixteenth notes. That is the place in the
+/// loop, unless rows run on past its end: then it is the step of the longest one.
+pub(super) fn followed_sixteenth(pattern: &Pattern, position: PatternPosition) -> f32 {
+    let width =
+        |row: &PatternRow| f32::from(row.settings.step_count) * row.settings.rate.sixteenths();
+    let longest = pattern
+        .rows
+        .iter()
+        .zip(position.steps)
+        .max_by(|(a, _), (b, _)| width(a).total_cmp(&width(b)));
+    match longest {
+        Some((row, Some(step)))
+            if !pattern.repeat.restart_rows && width(row) > f32::from(pattern.repeat.length) =>
+        {
+            f32::from(step) * row.settings.rate.sixteenths()
+        }
+        _ => f32::from(position.sixteenth),
+    }
 }
 
 /// The value that a parameter row holds when it comes to its first step again.

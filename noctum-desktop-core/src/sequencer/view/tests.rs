@@ -4,15 +4,15 @@ use noctum_core::{
     control::ModDestinationIndex,
     sequencer::{
         BankEdit, Direction, KeyEvent, MAX_ROWS, MAX_STEPS, NoteStep, NoteValue, ParamSettings,
-        ParamStep, ParamTarget, Pattern, PatternBank, PatternEdit, Percent, Rate, RateFeel,
-        RowKind, RowSettings, Scale, ScaleKind, StepLength, StepOffset,
+        ParamStep, ParamTarget, Pattern, PatternBank, PatternEdit, PatternPosition, Percent, Rate,
+        RateFeel, RowKind, RowSettings, Scale, ScaleKind, StepLength, StepOffset,
     },
 };
 
 use crate::sequencer::{
     test_host::{CUTOFF, FakeHost, PAN, PITCH},
     view::{
-        grid::{held_at_start, row_height, row_top},
+        grid::{followed_sixteenth, held_at_start, row_height, row_top},
         stroke::DRAW_MARGIN,
         values::{ParamValue, StepValue, bar_height, full_semitones},
     },
@@ -79,6 +79,22 @@ fn the_cursor_wraps_in_a_row_and_stops_at_the_last_one() {
     assert_eq!(view.cursor(), Cursor { row: 0, step: 0 });
     view.keys(&[PatternKey::Row(1), PatternKey::Row(1)]);
     assert_eq!(view.cursor(), Cursor { row: 1, step: 0 });
+}
+
+#[test]
+fn the_playback_is_followed_along_a_row_that_runs_past_the_loop() {
+    let mut pattern = View::with_rows(1).pattern().clone();
+    let mut position = PatternPosition {
+        sixteenth: 3,
+        ..PatternPosition::default()
+    };
+    position.steps[0] = Some(19);
+    assert_eq!(followed_sixteenth(&pattern, position), 3.0);
+    pattern.rows[0].settings.step_count = 32;
+    pattern.repeat.restart_rows = false;
+    assert_eq!(followed_sixteenth(&pattern, position), 19.0);
+    pattern.repeat.restart_rows = true;
+    assert_eq!(followed_sixteenth(&pattern, position), 3.0);
 }
 
 #[test]
