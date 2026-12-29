@@ -6,9 +6,10 @@ use std::ops::RangeInclusive;
 use eframe::egui;
 
 use noctum_core::sequencer::{
-    Direction, KeySettings, MAX_STEPS, NoteStep, ParamSettings, ParamStep, ParamTarget, Pattern,
-    PatternEdit, Percent, Rate, RowKind, RowSettings, RowSteps, RunMode, Scale, ScaleKind,
-    ScaleSettings, StepLength, StepOffset, Swing, Transpose, pattern::MAX_REPEATS,
+    Direction, MAX_STEPS, NoteStep, ParamSettings, ParamStep, ParamTarget, Pattern, PatternEdit,
+    Percent, Rate, RowKind, RowSettings, RowSteps, RunMode, Scale, ScaleKind, ScaleSettings,
+    StepLength, StepOffset, Swing, Transpose,
+    pattern::{MAX_LOOP_LENGTH, MAX_REPEATS},
 };
 
 use crate::{
@@ -23,6 +24,7 @@ use crate::{
             },
         },
     },
+    widgets::segmented::{segment, segmented},
 };
 
 /// Space between the lines of settings of the row and the step.
@@ -30,32 +32,6 @@ const SETTING_GAP: f32 = 8.0;
 const ROOT_NAMES: [&str; 12] = [
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
 ];
-const NOTE_KEYS: &str = "\
-Arrows: move
-Enter: step on or off
-Backspace: clear the step
-1-6: choose what the steps show
-Shift + up, down: change it
-Shift + drag: draw it on the notes
-Shift + left, right: length
-7: slide
-M: mute the row
-Page up, down: other pattern
-Space: play or stop
-R: record";
-const PARAM_KEYS: &str = "\
-Arrows: move
-Enter: step on or off
-Backspace: clear the step
-1-2: choose what the steps show
-Shift + up, down: change it
-Shift + drag: draw it
-7: glide
-M: mute the row
-Page up, down: other pattern
-Space: play or stop
-R: record";
-
 impl PatternView {
     /// What of the pattern is shown, and how. None of it changes the pattern.
     pub(super) fn view_options(
@@ -67,17 +43,27 @@ impl PatternView {
         let cursor = self.cursor[editor.layer].within(editor.pattern());
         let on_param_row = cursor
             .is_some_and(|cursor| editor.pattern().rows[cursor.row].settings.param().is_some());
-        if on_param_row {
-            for value in ParamValue::ALL {
-                ui.selectable_value(&mut self.shown_param, value, value.name())
-                    .on_hover_text(help);
+        segmented(ui, |ui| {
+            if on_param_row {
+                let count = ParamValue::ALL.len();
+                for (index, value) in ParamValue::ALL.into_iter().enumerate() {
+                    let button = switch(self.shown_param == value, value.name());
+                    let button = segment(ui, button, index, count);
+                    if ui.add(button).on_hover_text(help).clicked() {
+                        self.shown_param = value;
+                    }
+                }
+            } else {
+                let count = StepValue::ALL.len();
+                for (index, value) in StepValue::ALL.into_iter().enumerate() {
+                    let button = switch(self.shown == value, value.name());
+                    let button = segment(ui, button, index, count);
+                    if ui.add(button).on_hover_text(help).clicked() {
+                        self.shown = value;
+                    }
+                }
             }
-        } else {
-            for value in StepValue::ALL {
-                ui.selectable_value(&mut self.shown, value, value.name())
-                    .on_hover_text(help);
-            }
-        }
+        });
         ui.separator();
         ui.label("Zoom");
         ui.add(egui::Slider::new(&mut self.zoom, ZOOM).show_value(false));
@@ -90,69 +76,97 @@ impl PatternView {
         }
         ui.checkbox(&mut self.follow, "Follow")
             .on_hover_text("Scroll with the playback");
-        ui.separator();
-        ui.weak("Shortcuts")
-            .on_hover_text(if on_param_row { PARAM_KEYS } else { NOTE_KEYS });
     }
 }
 
-/// What makes the pattern play, and when it starts over.
+/// What makes the pattern play, and what played keys do to it.
 pub(super) fn playback_settings(
     ui: &mut egui::Ui,
     editor: &mut PatternEditor<'_, impl SequencerHost>,
 ) {
-    let mut run = editor.pattern().keys.run;
-    ui.label("Starts with");
-    let key_start = match run {
-        RunMode::KeyStart { .. } => run,
+    let mut keys = editor.pattern().keys;
+    let key_start = match keys.run {
+        RunMode::KeyStart { .. } => keys.run,
         _ => RunMode::KeyStart { rewind: true },
     };
-    for mode in [RunMode::Free, key_start, RunMode::KeyStep] {
-        if ui
-            .add(switch(run == mode, run_name(mode)))
-            .on_hover_text(run_help(mode))
-            .clicked()
-        {
-            run = mode;
+    let blocked = editor.host.arp_takes_keys(editor.layer);
+    segmented(ui, |ui| {
+        let modes = [RunMode::Free, key_start, RunMode::KeyStep];
+        for (index, mode) in modes.into_iter().enumerate() {
+            let enabled = !(blocked && matches!(mode, RunMode::KeyStart { .. }));
+            let button = switch(keys.run == mode, run_name(mode));
+            let button = segment(ui, button, index, modes.len());
+            if ui
+                .add_enabled(enabled, button)
+                .on_hover_text(run_help(mode))
+                .on_disabled_hover_text("The arpeggiator has the keys. Turn it off to use this")
+                .clicked()
+            {
+                keys.run = mode;
+            }
+        }
+    });
+    if let RunMode::KeyStart { rewind } = &mut keys.run {
+        toggle(
+            ui,
+            rewind,
+            "Retrigger",
+            "A new key starts again. Off, it goes on with the next step",
+        );
+    }
+    let mut transposes = keys.transpose == Transpose::On;
+    let by = if editor.pattern().scale.scale.is_some() {
+        "notes of the scale"
+    } else {
+        "semitones"
+    };
+    let help =
+        format!("Keys move the notes by {by} and do not sound themselves. Middle C is no change");
+    toggle(ui, &mut transposes, "Transpose", &help);
+    keys.transpose = if transposes {
+        Transpose::On
+    } else {
+        Transpose::Off
+    };
+    // Neither the loop nor its length matter to a step for each key.
+    if keys.run != RunMode::KeyStep {
+        let mut repeat = editor.pattern().repeat;
+        ui.label("Loop");
+        ui.add(
+            egui::DragValue::new(&mut repeat.length)
+                .range(1..=MAX_LOOP_LENGTH)
+                .speed(0.1),
+        )
+        .on_hover_text("Length in sixteenth notes: 16 is a bar");
+        toggle(
+            ui,
+            &mut repeat.restart_rows,
+            "Restart",
+            "Every row goes back to its start when the loop ends",
+        );
+        if repeat != editor.pattern().repeat {
+            editor.apply(PatternEdit::SetLoop(repeat));
         }
     }
-    if let RunMode::KeyStart { rewind } = &mut run {
-        ui.checkbox(rewind, "New keys restart it")
-            .on_hover_text("Off, a new key goes on with the next step");
-    }
-    let keys = KeySettings {
-        run,
-        ..editor.pattern().keys
-    };
     if keys != editor.pattern().keys {
         editor.apply(PatternEdit::SetKeys(keys));
     }
-    if run == RunMode::KeyStep {
-        // Neither the loop nor its length matter then.
-        return;
-    }
+}
 
-    ui.separator();
-    let mut repeat = editor.pattern().repeat;
-    ui.label("Loop");
-    ui.add(
-        egui::DragValue::new(&mut repeat.length)
-            .range(1..=noctum_core::sequencer::pattern::MAX_LOOP_LENGTH)
-            .speed(0.1)
-            .suffix(" /16"),
-    )
-    .on_hover_text("Length in sixteenth notes: 16 is a bar");
-    ui.checkbox(&mut repeat.restart_rows, "Restart rows")
-        .on_hover_text("Every row goes back to its start when the loop ends");
-    if repeat != editor.pattern().repeat {
-        editor.apply(PatternEdit::SetLoop(repeat));
+/// A [`switch`] that turns `on` over.
+fn toggle(ui: &mut egui::Ui, on: &mut bool, label: &str, help: &str) {
+    if ui.add(switch(*on, label)).on_hover_text(help).clicked() {
+        *on = !*on;
     }
 }
 
-/// What changes the notes on their way from the steps.
-pub(super) fn note_settings(ui: &mut egui::Ui, editor: &mut PatternEditor<'_, impl SequencerHost>) {
+/// The scale that the notes are fitted to.
+pub(super) fn scale_settings(
+    ui: &mut egui::Ui,
+    editor: &mut PatternEditor<'_, impl SequencerHost>,
+) {
     ui.label("Scale");
-    let ScaleSettings { mut scale, mut fit } = editor.pattern().scale;
+    let scale = editor.pattern().scale.scale;
     let mut root = scale.map_or(0, |scale| scale.root);
     let mut kind = scale.map(|scale| scale.kind);
     if kind.is_some() {
@@ -174,55 +188,28 @@ pub(super) fn note_settings(ui: &mut egui::Ui, editor: &mut PatternEditor<'_, im
             for option in ScaleKind::ALL {
                 ui.selectable_value(&mut kind, Some(option), option.name());
             }
-        });
-    scale = kind.map(|kind| Scale { root, kind });
-    ui.add_enabled(
-        scale.is_some(),
-        egui::Checkbox::new(&mut fit, "Fit to scale"),
-    )
-    .on_hover_text("Plays the nearest note of the scale. The steps stay as they are");
-    let settings = ScaleSettings { scale, fit };
+        })
+        .response
+        .on_hover_text("Notes play as the nearest one of the scale");
+    let settings = ScaleSettings {
+        scale: kind.map(|kind| Scale { root, kind }),
+    };
     if settings != editor.pattern().scale {
         editor.apply(PatternEdit::SetScale(settings));
-    }
-
-    ui.separator();
-    let mut transposes = editor.pattern().keys.transpose == Transpose::On;
-    let by = if fit && scale.is_some() {
-        "notes of the scale"
-    } else {
-        "semitones"
-    };
-    let changed = ui
-        .checkbox(&mut transposes, "Keys transpose")
-        .on_hover_text(format!(
-            "Keys move the notes by {by} and do not sound themselves. Middle C is no change"
-        ))
-        .changed();
-    if changed {
-        let transpose = if transposes {
-            Transpose::On
-        } else {
-            Transpose::Off
-        };
-        editor.apply(PatternEdit::SetKeys(KeySettings {
-            transpose,
-            ..editor.pattern().keys
-        }));
     }
 }
 
 const fn run_name(run: RunMode) -> &'static str {
     match run {
-        RunMode::Free => "Play button",
-        RunMode::KeyStart { .. } => "Held keys",
-        RunMode::KeyStep => "Each key a step",
+        RunMode::Free => "Sequence",
+        RunMode::KeyStart { .. } => "Key",
+        RunMode::KeyStep => "Step",
     }
 }
 
 const fn run_help(run: RunMode) -> &'static str {
     match run {
-        RunMode::Free => "Play and Stop, or MIDI Start and Stop",
+        RunMode::Free => "Play and Stop, or MIDI Start and Stop start it",
         RunMode::KeyStart { .. } => "It plays while a key is held",
         RunMode::KeyStep => "Every key plays the next step of all rows",
     }
@@ -249,7 +236,7 @@ pub(super) fn row_panel(
                 ui.strong(format!("Row {}: gate for the held keys", row + 1));
             }
         }
-        remove = ui.button("Remove row").clicked();
+        remove = ui.button("Remove").clicked();
     });
     header_gap(ui);
     egui::Grid::new("pattern_row_settings")

@@ -84,6 +84,13 @@ impl SequencerHost for SelkieSequencer<'_> {
         }
     }
 
+    /// It leaves them only to a pattern that just moves parameters.
+    fn arp_takes_keys(&self, layer: usize) -> bool {
+        let program = &self.multi.layer(layer).program;
+        let mut rows = program.patterns.selected().rows.iter();
+        program.patch.arp.enabled && rows.any(|row| row.settings.param().is_none())
+    }
+
     fn set_bpm(&mut self, layer: usize, bpm: f32) {
         self.set_param(layer, ParamId::Bpm, bpm);
     }

@@ -9,9 +9,10 @@ use noctum_core::sequencer::{
 use crate::{
     sequencer::{
         SequencerHost,
-        view::{Cursor, PatternEditor, PatternView, keys::PatternKey, switch},
+        view::{Cursor, PatternEditor, PatternView, switch},
     },
     theme,
+    widgets::segmented::{segment, segmented},
 };
 
 impl PatternView {
@@ -102,41 +103,37 @@ impl PatternView {
         let playback = host.playback(layer);
         let mut editor = PatternEditor::new(host, layer);
         let mut mode = editor.pattern().record;
-        ui.label("Rows");
-        egui::ComboBox::from_id_salt("pattern_record_mode")
-            .width(150.0)
-            .selected_text(record_name(mode))
-            .show_ui(ui, |ui| {
-                for option in [RecordMode::RowPerNote, RecordMode::Mono, RecordMode::Chord] {
-                    ui.selectable_value(&mut mode, option, record_name(option))
-                        .on_hover_text(record_help(option));
+        segmented(ui, |ui| {
+            let options = [RecordMode::RowPerNote, RecordMode::Mono, RecordMode::Chord];
+            for (index, option) in options.into_iter().enumerate() {
+                let button = switch(mode == option, record_name(option));
+                let button = segment(ui, button, index, options.len());
+                if ui.add(button).on_hover_text(record_help(option)).clicked() {
+                    mode = option;
                 }
-            })
-            .response
-            .on_hover_text(record_help(mode));
+            }
+        });
         if mode != editor.pattern().record {
             editor.apply(PatternEdit::SetRecordMode(mode));
         }
-        ui.checkbox(&mut self.replace, "Replace").on_hover_text(
-            "Stopped, a new note takes the place of what was in the step. While the pattern \
+        if ui
+            .add(switch(self.replace, "Replace"))
+            .on_hover_text(
+                "Stopped, a new note takes the place of what was in the step. While the pattern \
                  plays, the first new note clears the old ones. Off, notes are added",
-        );
-        ui.checkbox(&mut self.on_grid, "On the grid")
-            .on_hover_text("Puts notes exactly on the steps, however they were played");
-        let stopped = playback.recording && playback.pattern.is_none();
-        let mut button = |label: &str, help: &str| {
-            ui.add_enabled(stopped, egui::Button::new(label))
-                .on_hover_text(help)
-                .on_disabled_hover_text("For recording while the pattern is stopped")
-                .clicked()
-        };
-        let rest = button("Rest", "Leaves the step empty (-)");
-        let tie = button("Tie", "Has the last notes sound for another step (=)");
-        for (clicked, key) in [(rest, PatternKey::Rest), (tie, PatternKey::Tie)] {
-            if clicked {
-                self.handle_key(key, host, layer);
-            }
+            )
+            .clicked()
+        {
+            self.replace = !self.replace;
         }
+        if ui
+            .add(switch(self.on_grid, "Quantize"))
+            .on_hover_text("Puts notes exactly on the steps, however they were played")
+            .clicked()
+        {
+            self.on_grid = !self.on_grid;
+        }
+        let stopped = playback.recording && playback.pattern.is_none();
         if stopped {
             let cursor = self.cursor[layer];
             let pattern = host.bank(layer).selected();
@@ -151,8 +148,8 @@ impl PatternView {
 
 const fn record_name(mode: RecordMode) -> &'static str {
     match mode {
-        RecordMode::RowPerNote => "Drums or piano",
-        RecordMode::Mono => "Mono line",
+        RecordMode::RowPerNote => "Per pitch",
+        RecordMode::Mono => "Mono",
         RecordMode::Chord => "Chords",
     }
 }

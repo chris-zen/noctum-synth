@@ -11,6 +11,7 @@ use crate::{
     icons::{ICON_WIDTH, Icon, icon_button},
     sequencer::SequencerHost,
     theme,
+    widgets::segmented::segment,
 };
 
 const PATTERN_WIDTH: f32 = 36.0;
@@ -87,18 +88,17 @@ fn pattern_tiles(
     let mut dragged = None;
     let mut dropped = None;
     let mut chosen = None;
-    for pattern in 0..patterns.bank().patterns().len() as u8 {
+    let count = patterns.bank().patterns().len();
+    let spacing = ui.spacing().item_spacing;
+    ui.spacing_mut().item_spacing.x = 1.0;
+    for pattern in 0..count as u8 {
         let PatternMarks { text, waits } = PatternMarks::new(patterns, pattern, playing);
         let tile = egui::Button::selectable(pattern == selected, text)
-            .frame_when_inactive(true)
             .min_size(vec2(PATTERN_WIDTH, 0.0))
             .sense(Sense::click_and_drag());
         let help = pattern_help(waits);
-        let response = ui.add(tile).on_hover_text(if waits {
-            help.to_owned()
-        } else {
-            format!("{help}. Drag to move it")
-        });
+        let tile = segment(ui, tile, pattern.into(), count);
+        let response = ui.add(tile).on_hover_text(help);
         tiles.push(response.rect);
         if response.clicked() {
             chosen = Some((pattern, waits));
@@ -110,6 +110,8 @@ fn pattern_tiles(
             dropped = Some(pattern);
         }
     }
+    ui.spacing_mut().item_spacing = spacing;
+    ui.add_space(spacing.x);
     let full = patterns.bank().is_full();
     let add = ui
         .add_enabled(

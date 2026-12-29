@@ -3,6 +3,8 @@
 
 use eframe::egui;
 
+use crate::widgets::segmented::{segment, segmented};
+
 use crate::note_name::NoteNaming;
 
 /// Where one layer is played.
@@ -32,12 +34,14 @@ pub struct LayerStripResponse {
 /// The buttons that choose the edited layer, numbered from 1.
 pub fn layer_tabs(ui: &mut egui::Ui, count: usize, edit: usize) -> Option<usize> {
     let mut selected = None;
-    for layer in 0..count {
-        let button = egui::Button::selectable(layer == edit, format!("Layer {}", layer + 1));
-        if ui.add(button).clicked() && layer != edit {
-            selected = Some(layer);
+    segmented(ui, |ui| {
+        for layer in 0..count {
+            let button = egui::Button::selectable(layer == edit, format!("Layer {}", layer + 1));
+            if ui.add(segment(ui, button, layer, count)).clicked() && layer != edit {
+                selected = Some(layer);
+            }
         }
-    }
+    });
     selected
 }
 
@@ -61,12 +65,15 @@ pub fn layer_strip(
             ui.set_min_width((width - 20.0).max(0.0));
             ui.horizontal_wrapped(|ui| {
                 ui.strong("Layers");
-                for &choice in counts {
-                    let button = egui::Button::selectable(choice == count, choice.to_string());
-                    if ui.add(button).clicked() && choice != count {
-                        response.count = Some(choice);
+                segmented(ui, |ui| {
+                    for (index, &choice) in counts.iter().enumerate() {
+                        let button = egui::Button::selectable(choice == count, choice.to_string());
+                        let button = segment(ui, button, index, counts.len());
+                        if ui.add(button).clicked() && choice != count {
+                            response.count = Some(choice);
+                        }
                     }
-                }
+                });
             });
             if count < 2 {
                 return;

@@ -429,11 +429,10 @@ fn pattern_key_case(exec: Executor) -> RenderHash {
             pattern.rows.truncate(3);
             pattern.repeat.length = 3;
             pattern.scale = ScaleSettings {
-                scale: Some(Scale {
+                scale: fit.then_some(Scale {
                     root: 2,
                     kind: ScaleKind::Minor,
                 }),
-                fit,
             };
             pattern.apply(PatternEdit::InsertRow {
                 row: 0,

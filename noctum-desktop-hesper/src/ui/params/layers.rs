@@ -1,5 +1,6 @@
 use eframe::egui;
 
+use noctum_desktop_core::widgets::segmented::{segment, segmented};
 use noctum_hesper::instrument::{LayerId, LayerMode, LayerPlaybackStatus, MAX_SPLIT_POINT, Patch};
 
 use noctum_desktop_core::note_name::NoteNaming;
@@ -24,21 +25,25 @@ pub(crate) fn layer_control_bar(
                 ui.separator();
                 ui.label("Mode");
                 let multi_mode = engine.multi_mode();
-                for (mode, label) in [
-                    (LayerMode::Normal, "Normal"),
-                    (LayerMode::Stack, "Stack"),
-                    (LayerMode::Split, "Split"),
-                ] {
-                    let button = egui::Button::selectable(patch.mode == mode, label);
-                    if ui
-                        .add_enabled(multi_mode.is_none(), button)
-                        .on_disabled_hover_text("Multi Mode is on in the MIDI settings")
-                        .clicked()
-                    {
-                        patch.mode = mode;
-                        engine.set_layer_mode(mode);
+                segmented(ui, |ui| {
+                    let modes = [
+                        (LayerMode::Normal, "Normal"),
+                        (LayerMode::Stack, "Stack"),
+                        (LayerMode::Split, "Split"),
+                    ];
+                    for (index, (mode, label)) in modes.into_iter().enumerate() {
+                        let button = egui::Button::selectable(patch.mode == mode, label);
+                        let button = segment(ui, button, index, modes.len());
+                        if ui
+                            .add_enabled(multi_mode.is_none(), button)
+                            .on_disabled_hover_text("Multi Mode is on in the MIDI settings")
+                            .clicked()
+                        {
+                            patch.mode = mode;
+                            engine.set_layer_mode(mode);
+                        }
                     }
-                }
+                });
                 if let Some(multi_mode) = multi_mode {
                     let [a, b] =
                         [LayerId::A, LayerId::B].map(|layer| multi_mode.channel(layer).number());
@@ -47,16 +52,20 @@ pub(crate) fn layer_control_bar(
 
                 ui.separator();
                 ui.label("Edit");
-                for (layer, label) in [(LayerId::A, "Layer A"), (LayerId::B, "Layer B")] {
-                    if ui
-                        .add(egui::Button::selectable(*edit_layer == layer, label))
-                        .clicked()
-                        && *edit_layer != layer
-                    {
-                        select_ui_edit_layer(edit_layer, layer);
-                        engine.set_edit_layer(layer);
+                segmented(ui, |ui| {
+                    let layers = [(LayerId::A, "Layer A"), (LayerId::B, "Layer B")];
+                    for (index, (layer, label)) in layers.into_iter().enumerate() {
+                        let button = egui::Button::selectable(*edit_layer == layer, label);
+                        if ui
+                            .add(segment(ui, button, index, layers.len()))
+                            .clicked()
+                            && *edit_layer != layer
+                        {
+                            select_ui_edit_layer(edit_layer, layer);
+                            engine.set_edit_layer(layer);
+                        }
                     }
-                }
+                });
 
                 ui.separator();
                 ui.label("Split");

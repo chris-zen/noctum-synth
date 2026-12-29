@@ -3,22 +3,25 @@ rect [8.0 8.0 886.0 36.0] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2
 text [19.0 17.0 36.8 18.0] #000000ff@13.0 "Layers"
 line [66.8 17.0 0.0 18.0] n 2 from 66.8 17.0 to 66.8 35.0 mean 66.8 26.0 stroke 1.0 #bebebeff
 text [19.0 17.0 92.3 18.0] #505050ff@13.0 "Mode"
-rect [119.3 17.0 50.8 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+rect [119.3 17.0 50.8 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 0, 2, 0]
 text [123.3 18.5 42.8 15.0] #00537dff@13.0 "Normal"
-text [182.1 18.5 30.8 15.0] #3c3c3cff@13.0 "Stack"
-text [228.9 18.5 25.7 15.0] #3c3c3cff@13.0 "Split"
-line [269.6 17.0 0.0 18.0] n 2 from 269.6 17.0 to 269.6 35.0 mean 269.6 26.0 stroke 1.0 #bebebeff
-text [19.0 17.0 284.5 18.0] #505050ff@13.0 "Edit"
-rect [311.5 17.0 50.6 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [315.5 18.5 42.6 15.0] #00537dff@13.0 "Layer A"
-text [374.1 18.5 42.4 15.0] #3c3c3cff@13.0 "Layer B"
-line [431.6 17.0 0.0 18.0] n 2 from 431.6 17.0 to 431.6 35.0 mean 431.6 26.0 stroke 1.0 #bebebeff
-text [19.0 17.0 449.3 18.0] #505050ff@13.0 "Split"
-rect [476.3 22.0 100.0 8.0] fill #73737380 stroke 0.0 #00000000 Outside round [2, 2, 2, 2]
-rect [520.9 18.8 10.8 14.4] fill #73737380 stroke 1.0 #1e1e1e80 Inside round [2, 2, 2, 2]
-text [19.0 17.0 620.1 18.0] #505050ff@13.0mono "C3 (60)"
-line [650.1 17.0 0.0 18.0] n 2 from 650.1 17.0 to 650.1 35.0 mean 650.1 26.0 stroke 1.0 #bebebeff
-text [19.0 17.0 695.1 18.0] #505050ff@13.0 "Playing A"
+rect [171.1 17.0 38.8 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [0, 0, 0, 0]
+text [175.1 18.5 30.8 15.0] #3c3c3cff@13.0 "Stack"
+rect [210.9 17.0 33.7 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [0, 2, 0, 2]
+text [214.9 18.5 25.7 15.0] #3c3c3cff@13.0 "Split"
+line [255.6 17.0 0.0 18.0] n 2 from 255.6 17.0 to 255.6 35.0 mean 255.6 26.0 stroke 1.0 #bebebeff
+text [19.0 17.0 270.5 18.0] #505050ff@13.0 "Edit"
+rect [297.5 17.0 50.6 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 0, 2, 0]
+text [301.5 18.5 42.6 15.0] #00537dff@13.0 "Layer A"
+rect [349.1 17.0 50.4 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [0, 2, 0, 2]
+text [353.1 18.5 42.4 15.0] #3c3c3cff@13.0 "Layer B"
+line [410.6 17.0 0.0 18.0] n 2 from 410.6 17.0 to 410.6 35.0 mean 410.6 26.0 stroke 1.0 #bebebeff
+text [19.0 17.0 428.3 18.0] #505050ff@13.0 "Split"
+rect [455.3 22.0 100.0 8.0] fill #73737380 stroke 0.0 #00000000 Outside round [2, 2, 2, 2]
+rect [499.9 18.8 10.8 14.4] fill #73737380 stroke 1.0 #1e1e1e80 Inside round [2, 2, 2, 2]
+text [19.0 17.0 599.1 18.0] #505050ff@13.0mono "C3 (60)"
+line [629.1 17.0 0.0 18.0] n 2 from 629.1 17.0 to 629.1 35.0 mean 629.1 26.0 stroke 1.0 #bebebeff
+text [19.0 17.0 674.1 18.0] #505050ff@13.0 "Playing A"
 rect [8.0 55.0 886.0 36.0] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
 text [19.0 65.5 61.3 15.0] #000000ff@13.0 "Sequencer"
 line [91.3 64.0 0.0 18.0] n 2 from 91.3 64.0 to 91.3 82.0 mean 91.3 73.0 stroke 1.0 #bebebeff
@@ -34,7 +37,7 @@ rect [329.6 64.0 72.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2,
 text [353.7 65.5 23.8 15.0] #3c3c3cff@13.0 "Play"
 rect [409.6 64.0 49.2 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
 text [413.6 65.5 41.2 15.0] #3c3c3cff@13.0 "Record"
-rect [8.0 102.0 886.0 160.0] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
+rect [8.0 102.0 886.0 134.0] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
 text [19.0 112.5 43.8 15.0] #000000ff@13.0 "Pattern"
 line [73.8 111.0 0.0 18.0] n 2 from 73.8 111.0 to 73.8 129.0 mean 73.8 120.0 stroke 1.0 #bebebeff
 rect [84.8 111.0 26.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
@@ -70,49 +73,40 @@ line [235.1 118.5 0.0 5.5] n 2 from 235.1 118.5 to 235.1 124.0 mean 235.1 121.3 
 line [257.8 111.0 0.0 18.0] n 2 from 257.8 111.0 to 257.8 129.0 mean 257.8 120.0 stroke 1.0 #bebebeff
 rect [268.8 111.0 45.2 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
 text [272.8 112.5 37.2 15.0] #00537dff@13.0 "Empty"
-rect [322.0 111.0 26.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [331.3 112.5 7.3 15.0] #3c3c3cff@13.0 "+"
+rect [323.0 111.0 26.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [332.3 112.5 7.3 15.0] #3c3c3cff@13.0 "+"
 line [19.0 135.0 864.0 0.0] n 2 from 19.0 135.0 to 883.0 135.0 mean 451.0 135.0 stroke 1.0 #bebebeff
 text [19.0 142.5 50.4 15.0] #505050ff@13.0 "Playback"
-text [99.0 141.0 62.4 18.0] #505050ff@13.0 "Starts with"
-rect [169.4 141.0 74.8 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [173.4 142.5 66.8 15.0] #00537dff@13.0 "Play button"
-rect [252.1 141.0 63.3 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [256.1 142.5 55.3 15.0] #3c3c3cff@13.0 "Held keys"
-rect [323.4 141.0 95.8 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [327.4 142.5 87.8 15.0] #3c3c3cff@13.0 "Each key a step"
-line [430.1 141.0 0.0 18.0] n 2 from 430.1 141.0 to 430.1 159.0 mean 430.1 150.0 stroke 1.0 #bebebeff
-text [99.0 141.0 371.4 18.0] #505050ff@13.0 "Loop"
-rect [478.4 141.0 44.9 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [482.4 142.5 14.7 15.0] #3c3c3cff@13.0 "16"
-text [497.0 142.5 22.3 15.0] #3c3c3cff@13.0 " /16"
-text [549.3 142.5 73.3 15.0] #3c3c3cff@13.0 "Restart rows"
-rect [531.3 143.0 14.0 14.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [534.3 146.0 8.0 8.0] n 3 from 534.3 150.0 to 542.3 146.0 mean 538.3 150.0 closed false fill #00000000 stroke 1.0 #3c3c3cff
-text [99.0 167.0 29.8 18.0] #505050ff@13.0 "Scale"
-rect [136.8 167.0 150.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [270.9 172.9 9.8 6.3] n 3 from 270.9 172.9 to 275.8 179.2 mean 275.8 175.0 closed true fill #3c3c3cff stroke 0.0 #00000000
-text [140.8 168.5 31.3 15.0] #3c3c3cff@13.0 "None"
-text [312.8 168.5 62.0 15.0] #1e1e1e80@13.0 "Fit to scale"
-rect [294.8 169.0 14.0 14.0] fill #73737380 stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-line [385.8 167.0 0.0 18.0] n 2 from 385.8 167.0 to 385.8 185.0 mean 385.8 176.0 stroke 1.0 #bebebeff
-text [414.8 168.5 86.9 15.0] #3c3c3cff@13.0 "Keys transpose"
-rect [396.8 169.0 14.0 14.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-line [19.0 191.0 864.0 0.0] n 2 from 19.0 191.0 to 883.0 191.0 mean 451.0 191.0 stroke 1.0 #bebebeff
-text [19.0 198.5 59.1 15.0] #505050ff@13.0 "Recording"
-text [99.0 197.0 31.3 18.0] #505050ff@13.0 "Rows"
-rect [138.3 197.0 150.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [272.4 202.9 9.8 6.3] n 3 from 272.4 202.9 to 277.3 209.2 mean 277.3 205.0 closed true fill #3c3c3cff stroke 0.0 #00000000
-text [142.3 198.5 88.8 15.0] #3c3c3cff@13.0 "Drums or piano"
-text [314.3 198.5 45.8 15.0] #3c3c3cff@13.0 "Replace"
-rect [296.3 199.0 14.0 14.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [386.0 198.5 65.9 15.0] #3c3c3cff@13.0 "On the grid"
-rect [368.0 199.0 14.0 14.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-rect [459.9 197.0 33.8 18.0] fill #73737380 stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [463.9 198.5 25.8 15.0] #1e1e1e80@13.0 "Rest"
-rect [501.7 197.0 25.3 18.0] fill #73737380 stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [505.7 198.5 17.3 15.0] #1e1e1e80@13.0 "Tie"
-line [19.0 221.0 864.0 0.0] n 2 from 19.0 221.0 to 883.0 221.0 mean 451.0 221.0 stroke 1.0 #bebebeff
-rect [19.0 231.0 160.0 22.0] fill #e4e4e4ff stroke 0.0 #00000000 Inside round [4, 4, 4, 4]
-text [95.3 234.5 7.3 15.0] #3c3c3cff@13.0 "+"
-text [187.0 234.5 253.7 15.0] #505050ff@13.0 "Empty pattern. Add a row or record to start."
+rect [99.0 141.0 64.4 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 0, 2, 0]
+text [103.0 142.5 56.4 15.0] #00537dff@13.0 "Sequence"
+rect [164.4 141.0 29.1 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [0, 0, 0, 0]
+text [168.4 142.5 21.1 15.0] #3c3c3cff@13.0 "Key"
+rect [194.5 141.0 34.5 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [0, 2, 0, 2]
+text [198.5 142.5 26.5 15.0] #3c3c3cff@13.0 "Step"
+rect [237.0 141.0 67.4 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [241.0 142.5 59.4 15.0] #3c3c3cff@13.0 "Transpose"
+text [99.0 141.0 242.6 18.0] #505050ff@13.0 "Loop"
+rect [349.6 141.0 40.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [362.3 142.5 14.7 15.0] #3c3c3cff@13.0 "16"
+rect [397.6 141.0 50.3 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [401.6 142.5 42.3 15.0] #00537dff@13.0 "Restart"
+text [99.0 141.0 386.6 18.0] #505050ff@13.0 "Scale"
+rect [493.6 141.0 150.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+path [627.7 146.9 9.8 6.3] n 3 from 627.7 146.9 to 632.6 153.2 mean 632.6 149.0 closed true fill #3c3c3cff stroke 0.0 #00000000
+text [497.6 142.5 31.3 15.0] #3c3c3cff@13.0 "None"
+line [19.0 165.0 864.0 0.0] n 2 from 19.0 165.0 to 883.0 165.0 mean 451.0 165.0 stroke 1.0 #bebebeff
+text [19.0 172.5 59.1 15.0] #505050ff@13.0 "Recording"
+rect [99.0 171.0 59.7 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 0, 2, 0]
+text [103.0 172.5 51.7 15.0] #00537dff@13.0 "Per pitch"
+rect [159.7 171.0 41.8 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [0, 0, 0, 0]
+text [163.7 172.5 33.8 15.0] #3c3c3cff@13.0 "Mono"
+rect [202.5 171.0 48.9 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [0, 2, 0, 2]
+text [206.5 172.5 40.9 15.0] #3c3c3cff@13.0 "Chords"
+rect [259.4 171.0 53.8 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [263.4 172.5 45.8 15.0] #3c3c3cff@13.0 "Replace"
+rect [321.2 171.0 60.6 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [325.2 172.5 52.6 15.0] #3c3c3cff@13.0 "Quantize"
+line [19.0 195.0 864.0 0.0] n 2 from 19.0 195.0 to 883.0 195.0 mean 451.0 195.0 stroke 1.0 #bebebeff
+rect [19.0 205.0 160.0 22.0] fill #e4e4e4ff stroke 0.0 #00000000 Inside round [4, 4, 4, 4]
+text [95.3 208.5 7.3 15.0] #3c3c3cff@13.0 "+"
+text [187.0 208.5 253.7 15.0] #505050ff@13.0 "Empty pattern. Add a row or record to start."

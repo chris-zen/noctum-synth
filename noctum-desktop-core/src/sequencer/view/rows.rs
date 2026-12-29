@@ -15,8 +15,8 @@ use crate::{
     sequencer::{
         SequencerHost,
         view::{
-            ADD_ROW_HEIGHT, Cursor, HEADER_WIDTH, MUTE_WIDTH, NOTE_ROW_HEIGHT, PatternEditor,
-            PatternView, ROW_GAP, ROW_NAME_WIDTH, RULER_HEIGHT,
+            Cursor, HEADER_WIDTH, MUTE_WIDTH, NOTE_ROW_HEIGHT, PatternEditor, PatternView, ROW_GAP,
+            ROW_NAME_WIDTH, RULER_HEIGHT,
             grid::{row_height, row_top, visible_rows},
             values::{note_name, percent_text, target_name},
         },
@@ -68,9 +68,7 @@ impl PatternView {
             let header = line.with_max_x(line.left() + ROW_NAME_WIDTH);
 
             let id = ui.id().with(("pattern_row", layer, index));
-            let response = ui
-                .interact(header, id, Sense::click_and_drag())
-                .on_hover_text("Drag to move the row");
+            let response = ui.interact(header, id, Sense::click_and_drag());
             if response.drag_started_by(egui::PointerButton::Primary) {
                 self.dragged_row = Some(index);
             }
@@ -222,13 +220,17 @@ impl PatternView {
         &mut self,
         ui: &mut egui::Ui,
         editor: &mut PatternEditor<'_, impl SequencerHost>,
+        size: egui::Vec2,
     ) {
         let button = egui::Button::new("+")
             .fill(theme::row_header(ui.visuals()))
-            .corner_radius(4.0)
-            .min_size(vec2(ROW_NAME_WIDTH, ADD_ROW_HEIGHT));
+            .corner_radius(4.0);
+        // Sized from outside, which centres the sign.
         let button = ui
-            .add_enabled(!editor.pattern().rows.is_full(), button)
+            .add_enabled_ui(!editor.pattern().rows.is_full(), |ui| {
+                ui.add_sized(size, button)
+            })
+            .inner
             .on_hover_text("Add a row")
             .on_disabled_hover_text(format!("A pattern has up to {MAX_ROWS} rows"));
         let has_gate = editor.pattern().gate_row().is_some();

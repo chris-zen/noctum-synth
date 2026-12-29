@@ -315,7 +315,8 @@ impl Serialize for ScaleSettings {
         ScaleFields {
             root: self.scale.map_or(0, |scale| scale.root),
             kind: self.scale.map(|scale| scale.kind),
-            fit: self.fit,
+            // Builds that could leave a scale unfitted read this.
+            fit: self.scale.is_some(),
         }
         .serialize(serializer)
     }
@@ -323,10 +324,9 @@ impl Serialize for ScaleSettings {
 
 impl<'de> Deserialize<'de> for ScaleSettings {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let ScaleFields { root, kind, fit } = ScaleFields::deserialize(deserializer)?;
+        let ScaleFields { root, kind, fit: _ } = ScaleFields::deserialize(deserializer)?;
         Ok(Self {
             scale: kind.map(|kind| Scale { root, kind }),
-            fit,
         })
     }
 }
@@ -744,7 +744,6 @@ mod tests {
                     root: 2,
                     kind: ScaleKind::HarmonicMinor,
                 }),
-                fit: true,
             },
             record: RecordMode::Mono,
             name: PatternName::new("Bass \"1\""),

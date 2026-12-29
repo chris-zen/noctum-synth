@@ -35,8 +35,6 @@ pub enum PatternKey {
     /// Select the pattern this many places on.
     Pattern(i8),
     Record,
-    Rest,
-    Tie,
 }
 
 /// Removes the editor's keys from `input` before egui sees them, so they do not
@@ -104,8 +102,6 @@ fn pattern_key(key: Key, modifiers: Modifiers) -> Option<PatternKey> {
         (Key::Num7, false) => PatternKey::Slide,
         (Key::M, false) => PatternKey::Mute,
         (Key::R, false) => PatternKey::Record,
-        (Key::Minus, false) => PatternKey::Rest,
-        (Key::Equals, false) => PatternKey::Tie,
         (Key::PageUp, false) => PatternKey::Pattern(-1),
         (Key::PageDown, false) => PatternKey::Pattern(1),
         _ => return None,
@@ -121,26 +117,9 @@ impl PatternView {
         host: &mut impl SequencerHost,
         layer: usize,
     ) -> Option<String> {
-        match key {
-            PatternKey::Record => {
-                self.toggle_recording(host, layer);
-                return None;
-            }
-            PatternKey::Rest | PatternKey::Tie => {
-                let playback = host.playback(layer);
-                if playback.recording && playback.pattern.is_none() {
-                    self.record(host, layer, |recorder, bank, cursor, edits| {
-                        let send = |edit| edits.push(edit);
-                        if key == PatternKey::Rest {
-                            recorder.rest(bank, cursor, send);
-                        } else {
-                            recorder.tie(bank, cursor, send);
-                        }
-                    });
-                }
-                return None;
-            }
-            _ => {}
+        if key == PatternKey::Record {
+            self.toggle_recording(host, layer);
+            return None;
         }
         if let PatternKey::Pattern(delta) = key {
             let bank = host.bank(layer);
@@ -229,7 +208,7 @@ impl PatternView {
                 }
                 None => {}
             },
-            PatternKey::Pattern(_) | PatternKey::Record | PatternKey::Rest | PatternKey::Tie => {}
+            PatternKey::Pattern(_) | PatternKey::Record => {}
         }
         copied
     }

@@ -21,6 +21,7 @@ use crate::library::{
         rename::Renaming,
     },
 };
+use crate::widgets::segmented::{segment, segmented};
 
 const DEFAULT_HEIGHT: f32 = 220.0;
 const MIN_HEIGHT: f32 = 120.0;
@@ -347,18 +348,23 @@ impl Browser {
             |ui| {
                 ui.toggle_value(&mut self.settings.preview_note, "♪")
                     .on_hover_text("Play a short note on each patch you pick");
-                for (origin, label) in [
-                    (Origin::User, "User"),
-                    (Origin::Factory, "Factory"),
-                    (Origin::All, "All"),
-                ] {
-                    let button = egui::Button::selectable(self.settings.origin == origin, label)
-                        .frame_when_inactive(true);
-                    if ui.add(button).clicked() {
-                        self.settings.origin = origin;
-                        self.reveal = true;
+                segmented(ui, |ui| {
+                    // Laid out from the right.
+                    let origins = [
+                        (Origin::User, "User"),
+                        (Origin::Factory, "Factory"),
+                        (Origin::All, "All"),
+                    ];
+                    for (index, (origin, label)) in origins.into_iter().enumerate() {
+                        let selected = self.settings.origin == origin;
+                        let button = egui::Button::selectable(selected, label);
+                        let button = segment(ui, button, origins.len() - 1 - index, origins.len());
+                        if ui.add(button).clicked() {
+                            self.settings.origin = origin;
+                            self.reveal = true;
+                        }
                     }
-                }
+                });
                 // Keeps its room while hidden, so the search box does not move.
                 let clear = ui.add_visible(!self.query.is_empty(), egui::Button::new("✖"));
                 if clear.on_hover_text("Clear").clicked() {

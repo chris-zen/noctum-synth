@@ -28,7 +28,7 @@ use crate::sequencer::{
     list::{self, BankEditor},
     view::{
         keys::CopiedStep,
-        panels::{note_settings, playback_settings, row_panel, step_panel},
+        panels::{playback_settings, row_panel, scale_settings, step_panel},
         stroke::Drawing,
         values::{ParamValue, StepValue},
     },
@@ -40,17 +40,19 @@ const HEADER_WIDTH: f32 = 200.0;
 const MUTE_WIDTH: f32 = 28.0;
 /// Width of a row header without its mute button and the gaps.
 const ROW_NAME_WIDTH: f32 = HEADER_WIDTH - 8.0 - MUTE_WIDTH - 4.0;
+/// How close to the end of the loop a drag on the ruler takes it.
+const LOOP_GRIP: f32 = 10.0;
 const RULER_HEIGHT: f32 = 20.0;
 const NOTE_ROW_HEIGHT: f32 = 36.0;
 /// Height of the button that adds a row.
 const ADD_ROW_HEIGHT: f32 = 22.0;
+/// Height of the line under the rows.
+const BAR_HEIGHT: f32 = 30.0;
 const ROW_GAP: f32 = 4.0;
 /// Height of the settings of the row and the step.
 const PANEL_HEIGHT: f32 = 98.0;
 /// Wide enough for a row of any kind, so that the step beside it stays in place.
 const ROW_PANEL_WIDTH: f32 = 336.0;
-/// Space between the lines of a part of the section.
-const PART_GAP: f32 = 5.0;
 /// Width of the names of the parts of the section.
 const LABEL_WIDTH: f32 = 72.0;
 /// Width of a sixteenth note.
@@ -81,6 +83,8 @@ pub struct PatternView {
     copied_pattern: Option<Pattern>,
     drawing: Option<Drawing>,
     dragged_row: Option<usize>,
+    /// The end of the loop is being dragged on the ruler.
+    dragging_loop: bool,
     /// What was drawn or moved, for the history.
     done: Option<String>,
     /// Where the section would end if it filled the window without scrolling.
@@ -109,7 +113,7 @@ impl Default for PatternView {
             shown: StepValue::Pitch,
             shown_param: ParamValue::Value,
             zoom: 48.0,
-            fit: false,
+            fit: true,
             follow: true,
             cursor_moved: false,
             hold_until: 0.0,
@@ -117,6 +121,7 @@ impl Default for PatternView {
             copied_pattern: None,
             drawing: None,
             dragged_row: None,
+            dragging_loop: false,
             done: None,
             bottom: 0.0,
             #[cfg(test)]
@@ -136,7 +141,7 @@ impl Default for PatternView {
 impl PatternView {
     /// Whether the user is drawing. All of it is one change for the history.
     pub fn is_drawing(&self, ctx: &egui::Context) -> bool {
-        self.drawing.is_some()
+        (self.drawing.is_some() || self.dragging_loop)
             && ctx.input(|input| input.pointer.primary_down() || input.pointer.primary_released())
     }
 
@@ -184,10 +189,10 @@ impl PatternView {
         }
         ui.separator();
         let mut editor = PatternEditor::new(host, layer);
-        part(ui, "Playback", |ui| playback_settings(ui, &mut editor));
-        ui.add_space(PART_GAP);
-        // The second line of the same part.
-        part(ui, "", |ui| note_settings(ui, &mut editor));
+        part(ui, "Playback", |ui| {
+            playback_settings(ui, &mut editor);
+            scale_settings(ui, &mut editor);
+        });
         ui.separator();
         part(ui, "Recording", |ui| {
             self.record_settings(ui, host, layer);
@@ -199,19 +204,13 @@ impl PatternView {
         ui.add_space(4.0);
         if editor.pattern().rows.is_empty() {
             ui.horizontal(|ui| {
-                self.add_row_menu(ui, &mut editor);
+                self.add_row_menu(ui, &mut editor, vec2(ROW_NAME_WIDTH, ADD_ROW_HEIGHT));
                 ui.label("Empty pattern. Add a row or record to start.");
             });
             return;
         }
         self.grid(ui, &mut editor, position);
-        ui.add_space(ROW_GAP);
-        ui.horizontal_wrapped(|ui| {
-            self.add_row_menu(ui, &mut editor);
-            // The rest starts where the steps do.
-            ui.add_space(HEADER_WIDTH - ROW_NAME_WIDTH - ui.spacing().item_spacing.x);
-            self.view_options(ui, &editor);
-        });
+        self.bottom_bar(ui, &mut editor);
         let Some(cursor) = self.cursor[layer].within(editor.pattern()) else {
             return;
         };
@@ -232,6 +231,25 @@ impl PatternView {
         {
             self.right = _settings.response.rect.right();
         }
+    }
+
+    /// The button that adds a row, under the names, and how the steps are shown,
+    /// under the steps.
+    fn bottom_bar(
+        &mut self,
+        ui: &mut egui::Ui,
+        editor: &mut PatternEditor<'_, impl SequencerHost>,
+    ) {
+        ui.horizontal_top(|ui| {
+            // As wide as a row header with its mute button, and as high as the line.
+            let size = vec2(HEADER_WIDTH - 8.0, BAR_HEIGHT);
+            self.add_row_menu(ui, editor, size);
+            ui.add_space(8.0 - ui.spacing().item_spacing.x);
+            ui.horizontal_wrapped(|ui| {
+                ui.set_min_height(BAR_HEIGHT);
+                self.view_options(ui, editor);
+            });
+        });
     }
 
     fn move_cursor(&mut self, layer: usize, cursor: Cursor) {

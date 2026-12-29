@@ -57,28 +57,21 @@ fn transport(engine: &mut Engine, command: TransportCommand) {
 fn every_sequence_has_every_row_that_is_written() {
     for factory in &FACTORY_PATCHES {
         let sequence = factory.sequence;
-        let rows = usize::from(!sequence.notes.is_empty()) + sequence.lanes.len();
+        let rows = sequence.note_rows().count() + sequence.lanes.len();
         let pattern = factory.pattern();
         assert!(rows > 0, "{}", factory.path);
         assert_eq!(pattern.rows.len(), rows, "{}", factory.path);
-        let longest = sequence.notes.len().max(
-            sequence
-                .lanes
-                .iter()
-                .map(|lane| lane.values.len())
-                .max()
-                .unwrap_or(0),
-        );
+        let written: Vec<usize> = sequence
+            .note_rows()
+            .map(<[_]>::len)
+            .chain(sequence.lanes.iter().map(|lane| lane.values.len()))
+            .collect();
+        let longest = written.iter().copied().max().unwrap_or(0);
         assert!(longest <= 32, "{}: {longest}", factory.path);
         let steps: Vec<usize> = pattern
             .rows
             .iter()
             .map(|row| usize::from(row.settings.step_count))
-            .collect();
-        let written: Vec<usize> = (!sequence.notes.is_empty())
-            .then_some(sequence.notes.len())
-            .into_iter()
-            .chain(sequence.lanes.iter().map(|lane| lane.values.len()))
             .collect();
         assert_eq!(steps, written, "{}", factory.path);
     }

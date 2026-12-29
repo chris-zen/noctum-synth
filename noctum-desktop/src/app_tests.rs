@@ -269,7 +269,7 @@ fn the_app_opens_as_an_older_build_was_left() {
     std::fs::write(&path, old).unwrap();
 
     let mut app = Noctum::open(dir);
-    assert!(app.shows("Restart rows"), "not the Sequencer");
+    assert!(app.shows("Restart"), "not the Sequencer");
     app.play();
     app.key(Key::A, true);
     assert!(app.play().peak > AUDIBLE, "Keys is off");

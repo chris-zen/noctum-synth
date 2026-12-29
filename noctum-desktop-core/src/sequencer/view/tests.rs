@@ -4,15 +4,15 @@ use noctum_core::{
     control::ModDestinationIndex,
     sequencer::{
         BankEdit, Direction, KeyEvent, MAX_ROWS, MAX_STEPS, NoteStep, NoteValue, ParamSettings,
-        ParamStep, ParamTarget, Pattern, PatternBank, PatternEdit, Percent, Rate, RateFeel,
-        RowKind, RowSettings, Scale, ScaleKind, StepLength, StepOffset,
+        ParamStep, ParamTarget, Pattern, PatternBank, PatternEdit, PatternPosition, Percent, Rate,
+        RateFeel, RowKind, RowSettings, Scale, ScaleKind, StepLength, StepOffset,
     },
 };
 
 use crate::sequencer::{
     test_host::{CUTOFF, FakeHost, PAN, PITCH},
     view::{
-        grid::{held_at_start, row_height, row_top},
+        grid::{followed_sixteenth, held_at_start, row_height, row_top},
         stroke::DRAW_MARGIN,
         values::{ParamValue, StepValue, bar_height, full_semitones},
     },
@@ -79,6 +79,41 @@ fn the_cursor_wraps_in_a_row_and_stops_at_the_last_one() {
     assert_eq!(view.cursor(), Cursor { row: 0, step: 0 });
     view.keys(&[PatternKey::Row(1), PatternKey::Row(1)]);
     assert_eq!(view.cursor(), Cursor { row: 1, step: 0 });
+}
+
+#[test]
+fn the_playback_is_followed_along_a_row_that_runs_past_the_loop() {
+    let mut pattern = View::with_rows(1).pattern().clone();
+    let mut position = PatternPosition {
+        sixteenth: 3,
+        ..PatternPosition::default()
+    };
+    position.steps[0] = Some(19);
+    assert_eq!(followed_sixteenth(&pattern, position), 3.0);
+    pattern.rows[0].settings.step_count = 32;
+    pattern.repeat.restart_rows = false;
+    assert_eq!(followed_sixteenth(&pattern, position), 19.0);
+    pattern.repeat.restart_rows = true;
+    assert_eq!(followed_sixteenth(&pattern, position), 3.0);
+}
+
+#[test]
+fn dragging_the_end_of_the_loop_on_the_ruler_changes_its_length() {
+    let mut view = View::with_rows(1);
+    view.frame(Vec::new());
+    let at = |view: &View, sixteenth: f32| {
+        pos2(
+            view.view.grid_left + HEADER_WIDTH + sixteenth * view.view.zoom,
+            view.view.grid_top + RULER_HEIGHT / 2.0,
+        )
+    };
+    let path = [at(&view, 16.0), at(&view, 14.0), at(&view, 12.0)];
+    view.drag(&path, Modifiers::NONE);
+    assert_eq!(view.pattern().repeat.length, 12);
+    assert_eq!(view.played().selected(), view.pattern());
+    // Away from the end a drag does nothing.
+    view.drag(&[at(&view, 4.0), at(&view, 8.0)], Modifiers::NONE);
+    assert_eq!(view.pattern().repeat.length, 12);
 }
 
 #[test]
@@ -512,16 +547,12 @@ fn claimed_keys_leave_the_ones_that_play_notes() {
 }
 
 #[test]
-fn chords_rests_and_ties_fill_an_empty_pattern_at_the_cursor() {
+fn chords_fill_an_empty_pattern_at_the_cursor() {
     let mut view = View::with_rows(0);
-    view.keys(&[PatternKey::Rest]);
-    assert_eq!(view.view.cursor[0].step, 0, "not recording");
     view.keys(&[PatternKey::Record]);
     assert_eq!(view.host.recorded, [(0, true)]);
     view.host.playback[0].recording = true;
-    view.keys(&[PatternKey::Rest]);
     view.chord(&[48, 52]);
-    view.keys(&[PatternKey::Tie]);
     view.chord(&[48]);
     view.frame(Vec::new());
     let on = |view: &View, row: usize| {
@@ -530,12 +561,13 @@ fn chords_rests_and_ties_fill_an_empty_pattern_at_the_cursor() {
         on.map(|(index, step)| (index, step.length.steps()))
             .collect::<Vec<_>>()
     };
-    assert_eq!(on(&view, 0), [(1, 2.0), (3, 1.0)]);
-    assert_eq!(on(&view, 1), [(1, 2.0)]);
-    assert_eq!(view.cursor(), Cursor { row: 0, step: 4 });
+    assert_eq!(on(&view, 0), [(0, 1.0), (1, 1.0)]);
+    assert_eq!(on(&view, 1), [(0, 1.0)]);
+    assert_eq!(view.cursor(), Cursor { row: 0, step: 2 });
     view.view.replace = true;
-    view.keys(&[PatternKey::Step(-1), PatternKey::Rest]);
-    assert_eq!(on(&view, 0), [(1, 2.0)]);
+    view.keys(&[PatternKey::Step(-1)]);
+    view.chord(&[52]);
+    assert_eq!(on(&view, 0), [(0, 1.0)]);
     assert_eq!(view.played(), view.host.banks[0]);
 }
 
@@ -592,7 +624,11 @@ impl View {
         host.played = host.banks.clone();
         Self {
             ctx: egui::Context::default(),
-            view: PatternView::default(),
+            // So that the places of the steps are known before the first frame.
+            view: PatternView {
+                fit: false,
+                ..PatternView::default()
+            },
             host,
             time: 0.0,
             screen: SCREEN,

@@ -86,6 +86,12 @@ pub trait SequencerHost {
 
     fn tempo(&self, layer: usize) -> Tempo;
 
+    /// Whether the arpeggiator has the keys of `layer`, so that they cannot start
+    /// its selected pattern.
+    fn arp_takes_keys(&self, _layer: usize) -> bool {
+        false
+    }
+
     /// Sets the BPM, in the patch and in what plays it.
     fn set_bpm(&mut self, layer: usize, bpm: f32);
 

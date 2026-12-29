@@ -1797,7 +1797,6 @@ mod tests {
                     root: 0,
                     kind: ScaleKind::Major,
                 }),
-                fit: true,
             };
             pattern.rows[0].settings.kind = RowKind::Note { note: 60, fixed };
             let mut player = stopped([pattern]);

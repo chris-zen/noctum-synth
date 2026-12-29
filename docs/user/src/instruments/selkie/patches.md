@@ -3,9 +3,10 @@
 A patch holds the sound, the [patterns](../../features/sequencer.md) and, on the
 desktop, all layers with their zones.
 
-33 factory patches come with it, in the folders Bass, Lead, Wind, Keys, Pluck,
-Mallet, Pad and Arp. Each has a sequence: press Play and hold a key to move it to
-another pitch.
+64 factory patches come with it, in the folders Arp, Bass, FX, Keys, Lead, Mallet,
+Pad, Pluck and Wind. Each has a sequence. For most, press Play and hold a key to
+move it to another pitch; the arpeggios run while you hold keys, and Tap Steps plays
+one step for each key.
 
 On the desktop, the factory patches are read-only: tick **Edit factory patches** in **Settings** > **General** to change them.
 Each is written once: one that you change, rename or remove is not written again. To get it

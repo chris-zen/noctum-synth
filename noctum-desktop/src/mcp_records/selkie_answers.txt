@@ -128,9 +128,9 @@
 > load_patch {"name":"Nobody"}
   failed No patch named "Nobody"; use list_patches to see what is stored
 > list_patches {}
-  {"factory_patches":33,"folders":[{"patches":33,"path":"Factory"},{"patches":4,"path":"Factory/Arp"},{"patches":6,"path":"Factory/Bass"},{"patches":4,"path":"Factory/Keys"},{"patches":5,"path":"Factory/Lead"},{"patches":4,"path":"Factory/Mallet"},{"patches":3,"path":"Factory/Pad"},{"patches":4,"path":"Factory/Pluck"},{"patches":3,"path":"Factory/Wind"},{"patches":2,"path":"Folder"}],"loaded":"Factory/Bass/008-BASS-Round Bass","names":["Factory/Arp/001-ARP-Comb Pulse","Factory/Arp/002-ARP-Glass Steps","Factory/Arp/003-ARP-Random Drops","Factory/Arp/004-ARP-String Run","Factory/Bass/005-BASS-Acid Line","Factory/Bass/006-BASS-Growl","Factory/Bass/007-BASS-Knock Bass","Factory/Bass/008-BASS-Round Bass","Factory/Bass/009-BASS-Rubber Bass","Factory/Bass/010-BASS-Sub Pulse","Factory/Keys/011-KEYS-Drift Organ","Factory/Keys/012-KEYS-Glass Clav","Factory/Keys/015-KEYS-Stiff Piano","Factory/Keys/016-KEYS-Tine Keys","Factory/Lead/017-LEAD-Glide Lead","Factory/Lead/018-LEAD-Step Voltage","Factory/Lead/019-LEAD-Sync Scream","Factory/Lead/021-LEAD-Vowel Talk","Factory/Lead/022-LEAD-Whistler","Factory/Mallet/024-MALLET-Marimba Phase","Factory/Mallet/026-MALLET-Rolled Bar","Factory/Mallet/027-MALLET-Temple Bell","Factory/Mallet/028-MALLET-Tom Circle","Factory/Pad/029-PAD-Bowed Glass","Factory/Pad/030-PAD-Slow Sweep","Factory/Pad/031-PAD-Tide Choir","Factory/Pluck/032-PLUCK-Chorus Harp","Factory/Pluck/033-PLUCK-Koto Bend","Factory/Pluck/035-PLUCK-Nylon Run","Factory/Pluck/036-PLUCK-Rain Wire","Factory/Wind/037-WIND-Breath Flute","Factory/Wind/038-WIND-Hollow Reed","Factory/Wind/039-WIND-Overblow","Folder/Saved","Folder/Tone","Mine","Users"],"total":37,"truncated":false,"user_patches":4}
+  {"factory_patches":64,"folders":[{"patches":64,"path":"Factory"},{"patches":8,"path":"Factory/Arp"},{"patches":9,"path":"Factory/Bass"},{"patches":2,"path":"Factory/FX"},{"patches":8,"path":"Factory/Keys"},{"patches":9,"path":"Factory/Lead"},{"patches":7,"path":"Factory/Mallet"},{"patches":9,"path":"Factory/Pad"},{"patches":7,"path":"Factory/Pluck"},{"patches":5,"path":"Factory/Wind"},{"patches":2,"path":"Folder"}],"loaded":"Factory/Bass/008-BASS-Round Bass","names":["Factory/Arp/001-ARP-Comb Pulse","Factory/Arp/002-ARP-Glass Steps","Factory/Arp/003-ARP-Random Drops","Factory/Arp/004-ARP-String Run","Factory/Arp/040-ARP-Octave Ladder","Factory/Arp/041-ARP-Played Order","Factory/Arp/042-ARP-Pulse Width","Factory/Arp/043-ARP-Triplet Bells","Factory/Bass/005-BASS-Acid Line","Factory/Bass/006-BASS-Growl","Factory/Bass/007-BASS-Knock Bass","Factory/Bass/008-BASS-Round Bass","Factory/Bass/009-BASS-Rubber Bass","Factory/Bass/010-BASS-Sub Pulse","Factory/Bass/044-BASS-Drive Stack","Factory/Bass/045-BASS-Reese Wall","Factory/Bass/046-BASS-Pipe Thump","Factory/FX/069-FX-Dust Signals","Factory/FX/070-FX-Radio Engine","Factory/Keys/011-KEYS-Drift Organ","Factory/Keys/012-KEYS-Glass Clav","Factory/Keys/015-KEYS-Stiff Piano","Factory/Keys/016-KEYS-Tine Keys","Factory/Keys/047-KEYS-Warm Tremolo","Factory/Keys/048-KEYS-Motor Vibes","Factory/Keys/049-KEYS-Sweep Strings","Factory/Keys/050-KEYS-Quill Keys","Factory/Lead/017-LEAD-Glide Lead","Factory/Lead/018-LEAD-Step Voltage","Factory/Lead/019-LEAD-Sync Scream","Factory/Lead/021-LEAD-Vowel Talk","Factory/Lead/022-LEAD-Whistler","Factory/Lead/051-LEAD-Super Stack","Factory/Lead/052-LEAD-Glass Reed","Factory/Lead/053-LEAD-Fifth Flash","Factory/Lead/054-LEAD-Metal Bow","Factory/Mallet/024-MALLET-Marimba Phase","Factory/Mallet/026-MALLET-Rolled Bar","Factory/Mallet/027-MALLET-Temple Bell","Factory/Mallet/028-MALLET-Tom Circle","Factory/Mallet/055-MALLET-Wood Blocks","Factory/Mallet/056-MALLET-Bronze Court","Factory/Mallet/057-MALLET-Glock Drift","Factory/Pad/029-PAD-Bowed Glass","Factory/Pad/030-PAD-Slow Sweep","Factory/Pad/031-PAD-Tide Choir","Factory/Pad/058-PAD-Glass Pipes","Factory/Pad/059-PAD-Night Ocean","Factory/Pad/060-PAD-Sparse Clouds","Factory/Pad/061-PAD-Bow Ensemble","Factory/Pad/062-PAD-High Halo","Factory/Pad/063-PAD-Vowel Bloom","Factory/Pluck/032-PLUCK-Chorus Harp","Factory/Pluck/033-PLUCK-Koto Bend","Factory/Pluck/035-PLUCK-Nylon Run","Factory/Pluck/036-PLUCK-Rain Wire","Factory/Pluck/064-PLUCK-Sweep Harp","Factory/Pluck/065-PLUCK-Drone Sitar","Factory/Pluck/066-PLUCK-Tap Steps","Factory/Wind/037-WIND-Breath Flute","Factory/Wind/038-WIND-Hollow Reed","Factory/Wind/039-WIND-Overblow","Factory/Wind/067-WIND-Soft Horn","Factory/Wind/068-WIND-Stiff Whisper","Folder/Saved","Folder/Tone","Mine","Users"],"total":68,"truncated":false,"user_patches":4}
 > list_patches {"filter":"bass"}
-  {"factory_patches":6,"folders":[{"patches":33,"path":"Factory"},{"patches":4,"path":"Factory/Arp"},{"patches":6,"path":"Factory/Bass"},{"patches":4,"path":"Factory/Keys"},{"patches":5,"path":"Factory/Lead"},{"patches":4,"path":"Factory/Mallet"},{"patches":3,"path":"Factory/Pad"},{"patches":4,"path":"Factory/Pluck"},{"patches":3,"path":"Factory/Wind"},{"patches":2,"path":"Folder"}],"loaded":"Factory/Bass/008-BASS-Round Bass","names":["Factory/Bass/005-BASS-Acid Line","Factory/Bass/006-BASS-Growl","Factory/Bass/007-BASS-Knock Bass","Factory/Bass/008-BASS-Round Bass","Factory/Bass/009-BASS-Rubber Bass","Factory/Bass/010-BASS-Sub Pulse"],"total":6,"truncated":false,"user_patches":0}
+  {"factory_patches":9,"folders":[{"patches":64,"path":"Factory"},{"patches":8,"path":"Factory/Arp"},{"patches":9,"path":"Factory/Bass"},{"patches":2,"path":"Factory/FX"},{"patches":8,"path":"Factory/Keys"},{"patches":9,"path":"Factory/Lead"},{"patches":7,"path":"Factory/Mallet"},{"patches":9,"path":"Factory/Pad"},{"patches":7,"path":"Factory/Pluck"},{"patches":5,"path":"Factory/Wind"},{"patches":2,"path":"Folder"}],"loaded":"Factory/Bass/008-BASS-Round Bass","names":["Factory/Bass/005-BASS-Acid Line","Factory/Bass/006-BASS-Growl","Factory/Bass/007-BASS-Knock Bass","Factory/Bass/008-BASS-Round Bass","Factory/Bass/009-BASS-Rubber Bass","Factory/Bass/010-BASS-Sub Pulse","Factory/Bass/044-BASS-Drive Stack","Factory/Bass/045-BASS-Reese Wall","Factory/Bass/046-BASS-Pipe Thump"],"total":9,"truncated":false,"user_patches":0}
 > create_folder {"path":"Winds/Low"}
   {"folder":"Winds/Low"}
 > move_patch {"from":"Mine","to":"Winds/"}
@@ -229,35 +229,66 @@ library
   patches/Factory/Arp/002-ARP-Glass Steps.selkie
   patches/Factory/Arp/003-ARP-Random Drops.selkie
   patches/Factory/Arp/004-ARP-String Run.selkie
+  patches/Factory/Arp/040-ARP-Octave Ladder.selkie
+  patches/Factory/Arp/041-ARP-Played Order.selkie
+  patches/Factory/Arp/042-ARP-Pulse Width.selkie
+  patches/Factory/Arp/043-ARP-Triplet Bells.selkie
   patches/Factory/Bass/005-BASS-Acid Line.selkie
   patches/Factory/Bass/006-BASS-Growl.selkie
   patches/Factory/Bass/007-BASS-Knock Bass.selkie
   patches/Factory/Bass/008-BASS-Round Bass.selkie
   patches/Factory/Bass/009-BASS-Rubber Bass.selkie
   patches/Factory/Bass/010-BASS-Sub Pulse.selkie
+  patches/Factory/Bass/044-BASS-Drive Stack.selkie
+  patches/Factory/Bass/045-BASS-Reese Wall.selkie
+  patches/Factory/Bass/046-BASS-Pipe Thump.selkie
+  patches/Factory/FX/069-FX-Dust Signals.selkie
+  patches/Factory/FX/070-FX-Radio Engine.selkie
   patches/Factory/Keys/011-KEYS-Drift Organ.selkie
   patches/Factory/Keys/012-KEYS-Glass Clav.selkie
   patches/Factory/Keys/015-KEYS-Stiff Piano.selkie
   patches/Factory/Keys/016-KEYS-Tine Keys.selkie
+  patches/Factory/Keys/047-KEYS-Warm Tremolo.selkie
+  patches/Factory/Keys/048-KEYS-Motor Vibes.selkie
+  patches/Factory/Keys/049-KEYS-Sweep Strings.selkie
+  patches/Factory/Keys/050-KEYS-Quill Keys.selkie
   patches/Factory/Lead/017-LEAD-Glide Lead.selkie
   patches/Factory/Lead/018-LEAD-Step Voltage.selkie
   patches/Factory/Lead/019-LEAD-Sync Scream.selkie
   patches/Factory/Lead/021-LEAD-Vowel Talk.selkie
   patches/Factory/Lead/022-LEAD-Whistler.selkie
+  patches/Factory/Lead/051-LEAD-Super Stack.selkie
+  patches/Factory/Lead/052-LEAD-Glass Reed.selkie
+  patches/Factory/Lead/053-LEAD-Fifth Flash.selkie
+  patches/Factory/Lead/054-LEAD-Metal Bow.selkie
   patches/Factory/Mallet/024-MALLET-Marimba Phase.selkie
   patches/Factory/Mallet/026-MALLET-Rolled Bar.selkie
   patches/Factory/Mallet/027-MALLET-Temple Bell.selkie
   patches/Factory/Mallet/028-MALLET-Tom Circle.selkie
+  patches/Factory/Mallet/055-MALLET-Wood Blocks.selkie
+  patches/Factory/Mallet/056-MALLET-Bronze Court.selkie
+  patches/Factory/Mallet/057-MALLET-Glock Drift.selkie
   patches/Factory/Pad/029-PAD-Bowed Glass.selkie
   patches/Factory/Pad/030-PAD-Slow Sweep.selkie
   patches/Factory/Pad/031-PAD-Tide Choir.selkie
+  patches/Factory/Pad/058-PAD-Glass Pipes.selkie
+  patches/Factory/Pad/059-PAD-Night Ocean.selkie
+  patches/Factory/Pad/060-PAD-Sparse Clouds.selkie
+  patches/Factory/Pad/061-PAD-Bow Ensemble.selkie
+  patches/Factory/Pad/062-PAD-High Halo.selkie
+  patches/Factory/Pad/063-PAD-Vowel Bloom.selkie
   patches/Factory/Pluck/032-PLUCK-Chorus Harp.selkie
   patches/Factory/Pluck/033-PLUCK-Koto Bend.selkie
   patches/Factory/Pluck/035-PLUCK-Nylon Run.selkie
   patches/Factory/Pluck/036-PLUCK-Rain Wire.selkie
+  patches/Factory/Pluck/064-PLUCK-Sweep Harp.selkie
+  patches/Factory/Pluck/065-PLUCK-Drone Sitar.selkie
+  patches/Factory/Pluck/066-PLUCK-Tap Steps.selkie
   patches/Factory/Wind/037-WIND-Breath Flute.selkie
   patches/Factory/Wind/038-WIND-Hollow Reed.selkie
   patches/Factory/Wind/039-WIND-Overblow.selkie
+  patches/Factory/Wind/067-WIND-Soft Horn.selkie
+  patches/Factory/Wind/068-WIND-Stiff Whisper.selkie
   patches/Folder/From buffer.selkie
   patches/Folder/Saved.selkie
   patches/Folder/Tone.selkie

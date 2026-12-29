@@ -2,21 +2,20 @@ use eframe::egui;
 
 use noctum_desktop_core::{
     computer_keyboard::{ComputerKeyboard, OCTAVES, VELOCITY_STEPS, velocity},
-    widgets::{framed_selectable, framed_selectable_sized},
+    widgets::segmented::{segment, segmented},
 };
-
-use crate::ui::source::SEGMENT_GAP;
 
 const OCTAVE_WIDTH: f32 = 34.0;
 const VELOCITY_WIDTH: f32 = 56.0;
 
 /// Segmented control for the computer keyboard: on/off, octave and velocity.
 pub fn keyboard_selector(ui: &mut egui::Ui, keyboard: &mut ComputerKeyboard) {
-    ui.scope(|ui| {
-        ui.spacing_mut().item_spacing.x = SEGMENT_GAP;
+    segmented(ui, |ui| {
         let height = ui.spacing().interact_size.y;
 
-        if framed_selectable(ui, keyboard.enabled, "Keys")
+        let keys = egui::Button::selectable(keyboard.enabled, "Keys");
+        if ui
+            .add(segment(ui, keys, 0, 3))
             .on_hover_text(
                 "Play from the computer keyboard (key names on a US layout)\n\
                  White keys: A S D F G H J K L ;\n\
@@ -29,12 +28,8 @@ pub fn keyboard_selector(ui: &mut egui::Ui, keyboard: &mut ComputerKeyboard) {
             keyboard.enabled = !keyboard.enabled;
         }
 
-        let octave = framed_selectable_sized(
-            ui,
-            egui::vec2(OCTAVE_WIDTH, height),
-            false,
-            octave_label(keyboard.octave),
-        );
+        let octave = egui::Button::selectable(false, octave_label(keyboard.octave));
+        let octave = ui.add_sized(egui::vec2(OCTAVE_WIDTH, height), segment(ui, octave, 1, 3));
         egui::Popup::menu(&octave).show(|ui| {
             for choice in OCTAVES {
                 ui.selectable_value(&mut keyboard.octave, choice, octave_label(choice));
@@ -42,11 +37,11 @@ pub fn keyboard_selector(ui: &mut egui::Ui, keyboard: &mut ComputerKeyboard) {
         });
         octave.on_hover_text("Note of the A key");
 
-        let velocity_button = framed_selectable_sized(
-            ui,
+        let label = format!("Vel {}", velocity_label(keyboard.velocity_step));
+        let velocity_button = egui::Button::selectable(false, label);
+        let velocity_button = ui.add_sized(
             egui::vec2(VELOCITY_WIDTH, height),
-            false,
-            format!("Vel {}", velocity_label(keyboard.velocity_step)),
+            segment(ui, velocity_button, 2, 3),
         );
         egui::Popup::menu(&velocity_button).show(|ui| {
             for choice in VELOCITY_STEPS.rev() {

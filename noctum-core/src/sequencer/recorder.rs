@@ -91,28 +91,7 @@ pub struct PatternRecorder {
     cleared: bool,
     /// The row that took the last note.
     last_row: Option<u8>,
-    /// What a tie lengthens, and where the cursor was left for it.
-    last: heapless::Vec<WrittenNote, MAX_KEYS>,
-    left_at: RecordCursor,
     lost_note: bool,
-}
-
-/// A note that is in a pattern, unless that was edited since.
-#[derive(Debug, Clone, Copy)]
-struct WrittenNote {
-    pattern: u8,
-    at: RecordCursor,
-    note: u8,
-}
-
-impl WrittenNote {
-    fn find(&self, bank: &PatternBank) -> Option<NoteStep> {
-        let row = bank.get(self.pattern)?.rows.get(usize::from(self.at.row))?;
-        let step = row.note_steps().get(usize::from(self.at.step))?;
-        let is_it =
-            matches!(row.settings.kind, RowKind::Note { note, .. } if step.note(note) == self.note);
-        (step.on && is_it).then_some(*step)
-    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -190,53 +169,6 @@ impl PatternRecorder {
         }
     }
 
-    /// Leaves the step at the cursor empty and goes on.
-    pub fn rest(
-        &mut self,
-        bank: &mut PatternBank,
-        cursor: &mut RecordCursor,
-        send: impl FnMut(BankEdit),
-    ) {
-        let mut target = Target { bank, send };
-        if self.replace {
-            target.clear_step(*cursor);
-        }
-        self.last.clear();
-        self.move_on(target.pattern(), cursor);
-    }
-
-    /// Has the notes recorded last sound for another step.
-    pub fn tie(
-        &mut self,
-        bank: &mut PatternBank,
-        cursor: &mut RecordCursor,
-        send: impl FnMut(BankEdit),
-    ) {
-        if self.last.is_empty() || self.left_at != *cursor {
-            self.rest(bank, cursor, send);
-            return;
-        }
-        let mut target = Target { bank, send };
-        if self.replace {
-            target.clear_step(*cursor);
-        }
-        let step_ticks = ticks_of(target.pattern(), usize::from(cursor.row));
-        let selected = target.bank.selected_index();
-        for last in self.last.iter().filter(|last| last.pattern == selected) {
-            let Some(value) = last.find(target.bank) else {
-                continue;
-            };
-            let RecordCursor { row, step } = last.at;
-            let more = step_ticks as f32 / ticks_of(target.pattern(), usize::from(row)) as f32;
-            let value = NoteStep {
-                length: StepLength::from_steps(value.length.steps() + more),
-                ..value
-            };
-            target.edit(PatternEdit::SetNoteStep { row, step, value });
-        }
-        self.move_on(target.pattern(), cursor);
-    }
-
     fn move_on(&mut self, pattern: &Pattern, cursor: &mut RecordCursor) {
         let row = pattern.rows.get(usize::from(cursor.row));
         let steps = row.map_or_else(
@@ -244,7 +176,6 @@ impl PatternRecorder {
             |row| row.settings.step_count,
         );
         cursor.step = (cursor.step + 1) % steps;
-        self.left_at = *cursor;
     }
 
     /// Writes the chord once all of its keys are released.
@@ -267,7 +198,6 @@ impl PatternRecorder {
         if self.replace {
             target.clear_step(*cursor);
         }
-        self.last.clear();
         let pattern = target.bank.selected_index();
         let mut taken = 0;
         for (note, velocity) in chord {
@@ -285,11 +215,6 @@ impl PatternRecorder {
             };
             let step = place.step;
             target.edit_in(pattern, PatternEdit::SetNoteStep { row, step, value });
-            let _ = self.last.push(WrittenNote {
-                pattern,
-                at: RecordCursor { row, step },
-                note,
-            });
         }
         self.move_on(target.pattern(), cursor);
     }
@@ -472,10 +397,6 @@ struct Target<'a, F> {
 impl<F: FnMut(BankEdit)> Target<'_, F> {
     fn pattern(&self) -> &Pattern {
         self.bank.selected()
-    }
-
-    fn edit(&mut self, edit: PatternEdit) {
-        self.edit_in(self.bank.selected_index(), edit);
     }
 
     fn edit_in(&mut self, pattern: u8, edit: PatternEdit) {
@@ -674,68 +595,6 @@ mod tests {
     }
 
     #[test]
-    fn a_stopped_pattern_fills_a_step_per_chord_with_rests_and_ties() {
-        let mut take = Take::stopped(&[]);
-        take.chord(&[60]);
-        take.rest();
-        take.chord(&[62]);
-        take.tie();
-        take.tie();
-        take.chord(&[60]);
-        assert_eq!(take.notes(0), [(0, 60), (5, 60)]);
-        assert_eq!(take.notes(1), [(2, 62)]);
-        let length = take.bank.selected().rows[1].note_steps()[2].length;
-        assert_eq!(length.steps(), 3.0);
-        assert_eq!(take.cursor.step, 6);
-    }
-
-    #[test]
-    fn a_tie_after_the_cursor_moved_is_a_rest() {
-        let mut take = Take::stopped(&[]);
-        take.chord(&[60]);
-        take.cursor.step = 5;
-        take.tie();
-        let step = take.bank.selected().rows[0].note_steps()[0];
-        assert_eq!(step.length, StepLength::ONE);
-        assert_eq!(take.cursor.step, 6);
-    }
-
-    #[test]
-    fn a_tie_in_another_pattern_is_a_rest() {
-        let mut take = Take::stopped(&[RowSettings::for_note(60)]);
-        assert!(take.bank.apply(BankEdit::Duplicate { pattern: 0 }));
-        take.chord(&[60]);
-        let steps = |take: &Take, pattern: usize| {
-            let row = &take.bank.patterns()[pattern].rows[0];
-            row.note_steps()[0]
-        };
-        let before = steps(&take, 0);
-        let other = PatternEdit::SetNoteStep {
-            row: 0,
-            step: 0,
-            value: NoteStep { pitch: 3, ..before },
-        };
-        let edit = |edit| BankEdit::Pattern { pattern: 1, edit };
-        assert!(take.bank.apply(edit(other)));
-        let written = steps(&take, 1);
-        let select = BankEdit::Select {
-            pattern: 1,
-            now: true,
-        };
-        assert!(take.bank.apply(select));
-        take.tie();
-        assert_eq!((steps(&take, 0), steps(&take, 1)), (before, written));
-        assert_eq!(take.cursor.step, 2);
-
-        // The other pattern now has the place of the one that was recorded.
-        take.cursor.step = 1;
-        take.recorder.left_at = take.cursor;
-        assert!(take.bank.apply(BankEdit::Remove { pattern: 0 }));
-        take.tie();
-        assert_eq!(steps(&take, 0), written);
-    }
-
-    #[test]
     fn overlapping_keys_are_one_chord_and_the_cursor_goes_round() {
         let mut take = Take::stopped(&[RowSettings {
             step_count: 2,
@@ -792,13 +651,12 @@ mod tests {
         take.bank.selected_mut().record = RecordMode::Chord;
         take.chord(&[67, 60, 64]);
         take.chord(&[59, 65]);
-        take.tie();
-        take.cursor.step = 2;
+        take.cursor.step = 1;
         take.chord(&[72]);
         assert_eq!(take.notes(0), [(0, 60), (1, 59)]);
         assert_eq!(take.notes(1), [(0, 64), (1, 65)]);
-        // The first two rows still sound.
-        assert_eq!(take.notes(2), [(0, 67), (2, 72)]);
+        // The first two rows have notes at that step.
+        assert_eq!(take.notes(2), [(0, 67), (1, 72)]);
     }
 
     #[test]
@@ -822,9 +680,9 @@ mod tests {
             take.recorder.replace = replace;
             take.cursor.step = 0;
             take.chord(&[62]);
-            take.rest();
+            take.chord(&[62]);
             assert_eq!(take.notes(0), expected);
-            assert_eq!(take.notes(1), [(0, 62)]);
+            assert_eq!(take.notes(1), [(0, 62), (1, 62)]);
         }
     }
 
@@ -1099,14 +957,6 @@ mod tests {
             for edit in edits {
                 let _: RowMask = self.player.edit(&mut self.played, edit);
             }
-        }
-
-        fn rest(&mut self) {
-            self.recorder.rest(&mut self.bank, &mut self.cursor, |_| {});
-        }
-
-        fn tie(&mut self) {
-            self.recorder.tie(&mut self.bank, &mut self.cursor, |_| {});
         }
 
         fn edit(&mut self, edit: PatternEdit) {
