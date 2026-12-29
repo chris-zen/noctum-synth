@@ -1,0 +1,24 @@
+sound 0 voice_1_model 0 12 Kick|Snare|Clap|Hat|Tom|Bell|Skin|Wires|Bar|Plate|Drops|Bubbles|Grains
+sound 1 voice_1_tune 0 1
+sound 2 voice_1_decay 0 1
+sound 3 voice_1_color 0 1
+sound 4 voice_1_shape 0 1
+sound 5 voice_1_own_1 0 1
+sound 6 voice_1_own_2 0 1
+sound 7 voice_1_drive 0 1
+mix 0 voice_1_level 0 1
+mix 1 voice_1_pan -1 1
+mix 2 voice_1_choke 0 4 Off|1|2|3|4
+mix 3 voice_1_note 16 127
+mix 4 voice_1_mute 0 1
+mix 5 voice_1_delay 0 1
+mix 6 voice_1_reverb 0 1
+kit 0 bpm 30 250
+kit 1 drive 0 1
+kit 2 level 0 1
+kit 3 delay_time 0 1
+kit 4 delay_sync 0 11 Off|1/1|1/2 Dot|1/2|1/4 Dot|1/4|1/2 Trip|1/8 Dot|1/8|1/8 Trip|1/16 Dot|1/16
+kit 5 delay_feedback 0 1
+kit 6 delay_tone 0 1
+kit 7 reverb_decay 0 1
+kit 8 reverb_tone 0 1

@@ -60,6 +60,21 @@ message Selkie {
   repeated float values = 1;
 }
 
+// What makes one drum sound, apart from how it is mixed.
+message TalosSound {
+  repeated float values = 1;        // position = parameter of a sound
+}
+
+message TalosVoice {
+  TalosSound sound = 1;
+  repeated float mix = 2;           // position = parameter of its mix
+}
+
+message Talos {
+  repeated TalosVoice voices = 1;
+  repeated float kit = 2;           // position = parameter of the kit
+}
+
 message Layer {
   Common common = 1;
   Mpe mpe = 2;
@@ -69,6 +84,7 @@ message Layer {
   oneof sound {
     Hesper hesper = 10;
     Selkie selkie = 11;
+    Talos talos = 12;
   }
 }
 

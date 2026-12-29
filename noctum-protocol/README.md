@@ -38,6 +38,9 @@ length, a mask of the steps that differ from an untouched one, then those steps,
 A value's place in a list is its meaning, so lists only grow at their ends:
 the parameters of each instrument, its choices and the choices of the sequencer.
 
+A Talos voice has two lists, its sound (model, knobs and drive) and its mix, so
+that a sound can also be kept on its own.
+
 ## Changing the schema
 
 The generated Rust is committed. After a change of the `.proto`, with `protoc`

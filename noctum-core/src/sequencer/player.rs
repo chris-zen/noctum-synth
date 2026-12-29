@@ -137,6 +137,10 @@ pub struct PatternPlayer {
     waiting: Option<u8>,
     /// It does not wait for the end of the loop.
     switch_now: bool,
+    /// See [`Self::set_joins_new_loop`].
+    joins_new_loop: bool,
+    /// The pattern that waits takes over the loop that just began.
+    takes_loop: bool,
     clock: TickClock,
     /// The transport follows MIDI clock pulses.
     external: bool,
@@ -179,6 +183,8 @@ impl PatternPlayer {
             key: MIDDLE_C,
             waiting: None,
             switch_now: false,
+            joins_new_loop: false,
+            takes_loop: false,
             clock: TickClock::new(sample_rate),
             external: false,
             pulses_before_beat: 0,
@@ -252,6 +258,29 @@ impl PatternPlayer {
     /// The pattern that plays.
     pub const fn playing(&self) -> u8 {
         self.playing
+    }
+
+    /// The place in the pattern of the row that plays on `lane`. It is that of an
+    /// event until the next edit or switch.
+    ///
+    /// The note of an event has the pitch of its step in it, so an instrument with
+    /// a sound for each row finds the row this way.
+    pub fn row_on_lane(&self, lane: usize) -> Option<u8> {
+        let rows = &self.rows[..usize::from(self.row_count)];
+        let row = rows.iter().position(|row| usize::from(row.lane) == lane)?;
+        Some(row as u8)
+    }
+
+    /// Chooses what happens to a pattern that is selected, not `now`, up to a
+    /// sixteenth note after a loop began: off, it waits for the end of that loop. On,
+    /// it takes the loop over at once and keeps its beat, so a choice that was meant
+    /// for the first beat may come a little late.
+    ///
+    /// The steps that it missed then play late, but for those of a note that the
+    /// pattern before it already played in this loop. That is for drums, as the notes
+    /// of the pattern before end all the same.
+    pub fn set_joins_new_loop(&mut self, joins: bool) {
+        self.joins_new_loop = joins;
     }
 
     pub fn set_tempo_bpm(&mut self, bpm: f32) {
@@ -492,17 +521,55 @@ impl PatternPlayer {
         let loop_end = self.repeat.end();
         let at_loop_end = self.run != RunMode::KeyStep && self.clock.reached(loop_end);
         let ended = self.end_notes();
+        let takes_loop = self.takes_loop;
+        let old_loop = self.repeat.start;
+        let mut heard = [0; MAX_ROWS];
+        if takes_loop && let (Some(old), Some(new)) = (bank.get(self.playing), bank.get(next)) {
+            for (heard, row) in heard.iter_mut().zip(&new.rows) {
+                *heard = self.heard_until(old, row);
+            }
+        }
         self.take_pattern(next, bank.get(next));
         // The steps before it began with a key, not on a beat.
         let joins_clock = self.runs_free() && !ran_free && self.clock.is_external();
         if was_running && !joins_clock {
-            let now = self.clock.now();
-            self.begin(if at_loop_end { loop_end } else { now });
+            self.begin(if at_loop_end {
+                loop_end
+            } else if takes_loop {
+                old_loop
+            } else {
+                self.clock.now()
+            });
+            for (state, heard) in self.rows.iter_mut().zip(heard) {
+                state.heard_until = heard;
+            }
         } else {
             self.rewind();
             self.skip_midi_clock_ticks(self.pulses_before_beat);
         }
         ended
+    }
+
+    /// The end of the part of this loop in which the note of `row`, a row of another
+    /// pattern, was played, as far as `old` knows, which plays now. 0 if it was not.
+    fn heard_until(&self, old: &Pattern, row: &PatternRow) -> u64 {
+        let RowKind::Note { note, .. } = row.settings.kind else {
+            return 0;
+        };
+        let same = |kind| matches!(kind, RowKind::Note { note: other, .. } if other == note);
+        old.rows
+            .iter()
+            .zip(&self.rows)
+            .filter(|(row, _)| same(row.settings.kind))
+            // What it skipped, because yet another pattern had played it, counts too.
+            .map(|(_, state)| {
+                state
+                    .heard_until
+                    .max(state.note_place.map_or(0, |place| place + 1))
+            })
+            .filter(|end| *end > self.repeat.start)
+            .max()
+            .unwrap_or(0)
     }
 
     /// Changes the patterns while they play on.
@@ -539,6 +606,14 @@ impl PatternPlayer {
         }
         let selected = bank.selected_index();
         self.waiting = (self.switch_now || selected != self.playing).then_some(selected);
+        if let BankEdit::Select { .. } = edit {
+            let since = self.clock.now().saturating_sub(self.repeat.start);
+            self.takes_loop = self.joins_new_loop
+                && self.waiting.is_some()
+                && !self.switch_now
+                && self.run != RunMode::KeyStep
+                && since < TICKS_PER_SIXTEENTH;
+        }
         self.due = self.next_due();
         0
     }
@@ -871,7 +946,7 @@ impl PatternPlayer {
         } else {
             self.clock.reached(self.repeat.end())
         };
-        self.switch_now || !self.running || is_due
+        self.switch_now || self.takes_loop || !self.running || is_due
     }
 
     /// Reads the settings of the pattern to play from now on, and whether it
@@ -880,6 +955,7 @@ impl PatternPlayer {
         self.playing = index;
         self.waiting = None;
         self.switch_now = false;
+        self.takes_loop = false;
         self.row_count = pattern.map_or(0, |pattern| pattern.rows.len() as u8);
         self.gate_row = pattern.and_then(playing_gate_row);
         let keys = pattern.map(|pattern| pattern.keys).unwrap_or_default();
@@ -1026,6 +1102,10 @@ struct RowState {
     restarts: bool,
     /// A key just played the note of the next step.
     skips: bool,
+    /// Another pattern played the notes of the steps before this place.
+    heard_until: u64,
+    /// The place on the grid of the last step that played a note.
+    note_place: Option<u64>,
     /// Steps since `origin`, on or off, up to the next one.
     count: u32,
     /// Where the row's grid starts.
@@ -1069,6 +1149,8 @@ impl RowState {
             back: false,
             restarts: false,
             skips: false,
+            heard_until: 0,
+            note_place: None,
             count: 0,
             origin: 0,
             pass_end: NEVER,
@@ -1333,7 +1415,7 @@ impl RowState {
         }
         self.played = Some(index);
         self.first = false;
-        let skips = core::mem::take(&mut self.skips);
+        let skips = core::mem::take(&mut self.skips) || self.place < self.heard_until;
         let count = self.count;
         self.count += 1;
         let step = match &row.steps {
@@ -1362,6 +1444,7 @@ impl RowState {
         self.long_ticks = (grid.at(count + steps, part) - start) as u32;
         self.step_ticks = (grid.at(count + 1, 0) - start) as u32;
         self.step_start = self.next;
+        self.note_place = Some(self.place);
         self.repeating = index;
         self.repeats = 0;
         self.play_note(row, &step, moment, event);
@@ -1569,6 +1652,108 @@ mod tests {
             starts_of(&play(&mut player, 9 * STEP), 0),
             [0, 4 * STEP, 8 * STEP]
         );
+    }
+
+    #[test]
+    fn a_pattern_chosen_just_after_the_loop_began_can_take_it_over() {
+        for late in [1, 300, STEP - 1] {
+            let mut player = two_patterns(4);
+            player.set_joins_new_loop(true);
+            play(&mut player, 4 * STEP + late);
+            select(&mut player, 1, false);
+            assert!(player.is_switch_due());
+            let events = play(&mut player, 9 * STEP);
+            assert_eq!(notes_of(&events), [72; 3]);
+            // The note it missed plays at once, and the next ones on the beat.
+            let beat = 4 * STEP - late;
+            assert_eq!(starts_of(&events, 0), [0, beat, beat + 4 * STEP]);
+        }
+    }
+
+    #[test]
+    fn a_pattern_chosen_later_waits_also_if_it_may_take_over_a_new_loop() {
+        let mut player = two_patterns(4);
+        player.set_joins_new_loop(true);
+        play(&mut player, 5 * STEP + 1);
+        select(&mut player, 1, false);
+        assert!(!player.is_switch_due());
+        assert_eq!(starts_of(&play(&mut player, 4 * STEP), 0), [3 * STEP - 1]);
+    }
+
+    #[test]
+    fn a_pattern_that_takes_over_a_loop_does_not_repeat_a_note_it_had() {
+        let first = pattern(&[row(36, &[0]), row(42, &[4])]);
+        let second = pattern(&[row(42, &[0, 1]), row(38, &[0]), row(36, &[0, 2])]);
+        let mut player = started([first, second]);
+        player.set_joins_new_loop(true);
+        play(&mut player, 100);
+        select(&mut player, 1, false);
+        let events = play(&mut player, 3 * STEP);
+        assert_eq!(starts_of(&events, 0), [0, STEP - 100]);
+        assert_eq!(starts_of(&events, 1), [0]);
+        assert_eq!(starts_of(&events, 2), [2 * STEP - 100]);
+        // The next loop has all of them.
+        play(&mut player, 13 * STEP - 100);
+        assert_eq!(notes_of(&play(&mut player, 1)), [42, 38, 36]);
+    }
+
+    #[test]
+    fn two_quick_choices_do_not_repeat_a_note_either() {
+        let kick = || pattern(&[row(36, &[0])]);
+        let mut player = started([kick(), kick()]);
+        player.set_joins_new_loop(true);
+        assert_eq!(notes_of(&play(&mut player, 100)), [36]);
+        for pattern in [1, 0] {
+            select(&mut player, pattern, false);
+            assert!(notes_of(&play(&mut player, 100)).is_empty());
+            assert_eq!(player.playing(), pattern);
+        }
+        assert_eq!(
+            starts_of(&play(&mut player, 16 * STEP), 0),
+            [16 * STEP - 300]
+        );
+    }
+
+    #[test]
+    fn a_note_of_the_loop_before_does_not_count_as_played() {
+        let mut first = pattern(&[row(36, &[3])]);
+        first.repeat.length = 4;
+        let mut player = started([first, pattern(&[row(36, &[0])])]);
+        player.set_joins_new_loop(true);
+        play(&mut player, 4 * STEP + 10);
+        select(&mut player, 1, false);
+        assert_eq!(starts_of(&play(&mut player, STEP), 0), [0]);
+    }
+
+    #[test]
+    fn a_choice_taken_back_changes_nothing() {
+        let mut player = two_patterns(4);
+        player.set_joins_new_loop(true);
+        play(&mut player, 10);
+        select(&mut player, 1, false);
+        select(&mut player, 0, false);
+        assert!(!player.is_switch_due());
+        assert_eq!(starts_of(&play(&mut player, 4 * STEP), 0), [4 * STEP - 10]);
+    }
+
+    #[test]
+    fn a_pattern_takes_over_a_loop_that_follows_the_midi_clock() {
+        let mut player = two_patterns(4);
+        player.set_joins_new_loop(true);
+        player.set_external_clock(true);
+        // Six pulses to a sixteenth note.
+        let run = |player: &mut TestPlayer, pulses: usize| {
+            let mut events = Vec::new();
+            for pulse in 0..pulses {
+                player.midi_clock_tick();
+                let played = play(player, STEP / 6);
+                events.extend(notes_of(&played).into_iter().map(|note| (pulse, note)));
+            }
+            events
+        };
+        assert_eq!(run(&mut player, 25), [(0, 60), (24, 60)]);
+        select(&mut player, 1, false);
+        assert_eq!(run(&mut player, 25), [(0, 72), (23, 72)]);
     }
 
     #[test]
@@ -2196,6 +2381,23 @@ mod tests {
         let mut lanes: Vec<_> = player.rows.iter().map(|row| row.lane).collect();
         lanes.sort_unstable();
         assert!(lanes.iter().copied().eq(0..MAX_ROWS as u8));
+    }
+
+    #[test]
+    fn a_lane_tells_its_row_whatever_the_pitch_of_the_step() {
+        let mut high = row(36, &[0]);
+        high.note_steps_mut()[0].pitch = 2;
+        let mut player = player(&[row(50, &[]), high, row(38, &[0])]);
+        let _ = player.edit(PatternEdit::MoveRow { row: 2, to: 0 });
+        let event = player.advance().unwrap();
+        let mut notes: Vec<_> = (0..MAX_ROWS)
+            .filter_map(|lane| Some((player.row_on_lane(lane)?, event.started(lane)?.0)))
+            .collect();
+        notes.sort_unstable();
+        assert_eq!(notes, [(0, 38), (2, 38)]);
+        let _ = player.edit(PatternEdit::RemoveRow { row: 1 });
+        let rows = (0..MAX_ROWS).filter_map(|lane| player.row_on_lane(lane));
+        assert_eq!(rows.count(), 2);
     }
 
     #[test]

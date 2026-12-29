@@ -7,6 +7,7 @@ use noctum_analysis::compare::observation::Difference;
 use noctum_desktop_core::mcp::{analysis::Rendered, render::RenderRequest};
 use noctum_desktop_hesper::mcp as hesper;
 use noctum_desktop_selkie::mcp as selkie;
+use noctum_desktop_talos::mcp as talos;
 
 use crate::instrument::InstrumentKind;
 
@@ -21,6 +22,7 @@ const RENDER_STACK_BYTES: usize = 32 * 1024 * 1024;
 pub enum Snapshot {
     Hesper(hesper::RenderSnapshot),
     Selkie(selkie::RenderSnapshot),
+    Talos(talos::RenderSnapshot),
 }
 
 impl Snapshot {
@@ -29,6 +31,7 @@ impl Snapshot {
         match self {
             Self::Hesper(_) => InstrumentKind::Hesper,
             Self::Selkie(_) => InstrumentKind::Selkie,
+            Self::Talos(_) => InstrumentKind::Talos,
         }
     }
 
@@ -37,6 +40,7 @@ impl Snapshot {
         match self {
             Self::Hesper(snapshot) => &snapshot.name,
             Self::Selkie(snapshot) => &snapshot.name,
+            Self::Talos(snapshot) => &snapshot.name,
         }
     }
 
@@ -45,6 +49,7 @@ impl Snapshot {
         match self {
             Self::Hesper(snapshot) => snapshot.file_name(),
             Self::Selkie(snapshot) => snapshot.file_name(),
+            Self::Talos(snapshot) => snapshot.file_name(),
         }
     }
 
@@ -53,6 +58,7 @@ impl Snapshot {
         match self {
             Self::Hesper(snapshot) => snapshot.sample_rate = sample_rate,
             Self::Selkie(snapshot) => snapshot.sample_rate = sample_rate,
+            Self::Talos(snapshot) => snapshot.sample_rate = sample_rate,
         }
     }
 
@@ -67,6 +73,7 @@ impl Snapshot {
                 let _ = sender.send(match self {
                     Self::Hesper(snapshot) => snapshot.render(&request),
                     Self::Selkie(snapshot) => snapshot.render(&request),
+                    Self::Talos(snapshot) => snapshot.render(&request),
                 });
             })
             .map_err(|error| format!("Could not start the render thread: {error}"))?;
@@ -81,6 +88,7 @@ impl Snapshot {
         match self {
             Self::Hesper(snapshot) => snapshot.hints(difference),
             Self::Selkie(snapshot) => snapshot.hints(difference),
+            Self::Talos(snapshot) => snapshot.hints(difference),
         }
     }
 
@@ -89,8 +97,9 @@ impl Snapshot {
         match (self, other) {
             (Self::Hesper(before), Self::Hesper(after)) => before.changes_to(after),
             (Self::Selkie(before), Self::Selkie(after)) => before.changes_to(after),
+            (Self::Talos(before), Self::Talos(after)) => before.changes_to(after),
             // Each instrument has its own attempts, so these are never compared.
-            (Self::Hesper(_), Self::Selkie(_)) | (Self::Selkie(_), Self::Hesper(_)) => Vec::new(),
+            _ => Vec::new(),
         }
     }
 
@@ -99,6 +108,7 @@ impl Snapshot {
         match self {
             Self::Hesper(snapshot) => snapshot.engine_choices(),
             Self::Selkie(snapshot) => snapshot.engine_choices(),
+            Self::Talos(snapshot) => snapshot.engine_choices(),
         }
     }
 }

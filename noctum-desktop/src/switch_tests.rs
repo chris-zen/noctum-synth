@@ -24,7 +24,7 @@ use noctum_desktop_core::{
 
 use crate::{
     app_tests::{AUDIBLE, Noctum, new_folder},
-    instrument::InstrumentKind::{self, Hesper, Selkie},
+    instrument::InstrumentKind::{self, Hesper, Selkie, Talos},
     load_settings,
 };
 
@@ -293,6 +293,44 @@ fn the_audio_callback_of_selkie_allocates_and_frees_nothing() {
         app.click_bar(source);
         step(&mut app, source);
     }
+    app.click_bar("Stop All");
+    step(&mut app, "Stop All");
+}
+
+#[test]
+fn the_audio_callback_of_talos_allocates_and_frees_nothing() {
+    let ports = plugged_ports();
+    let mut app = Noctum::open_with_ports(folder_with_midi());
+    app.click_bar("Keys");
+    app.switch(Talos);
+    let step = |app: &mut Noctum, what: &str| {
+        let heard = app.play();
+        assert_eq!(heard.allocations, 0, "{what}");
+        heard.peak
+    };
+    step(&mut app, "the kit at the start");
+    for key in [Key::A, Key::S, Key::K] {
+        app.key(key, true);
+        assert!(step(&mut app, "a pad") > AUDIBLE, "{key:?}");
+        app.key(key, false);
+    }
+    // A level, two patterns and two programs.
+    for message in [
+        &[0xb0, 70, 90][..],
+        &[0x90, 1, 90],
+        &[0x90, 36, 90],
+        &[0xc0, 2],
+        &[0xc0, 3],
+    ] {
+        ports.play(KEYS, 0, message);
+        step(&mut app, "a message");
+    }
+    app.key(Key::Space, true);
+    assert!(step(&mut app, "the pattern") > AUDIBLE);
+    app.click("Init");
+    step(&mut app, "the Init program");
+    app.shortcut(Key::Z, false);
+    step(&mut app, "undo");
     app.click_bar("Stop All");
     step(&mut app, "Stop All");
 }

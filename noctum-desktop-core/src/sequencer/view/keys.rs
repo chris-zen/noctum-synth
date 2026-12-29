@@ -151,7 +151,7 @@ impl PatternView {
                 let index = usize::from(index);
                 match editor.pattern().rows[cursor.row].settings.kind {
                     RowKind::Note { .. } | RowKind::Gate => {
-                        self.shown = *StepValue::ALL.get(index).unwrap_or(&self.shown);
+                        self.shown = *StepValue::all(self.drums).get(index).unwrap_or(&self.shown);
                     }
                     RowKind::Param(_) => {
                         self.shown_param = *ParamValue::ALL.get(index).unwrap_or(&self.shown_param);
@@ -177,6 +177,8 @@ impl PatternView {
                     },
                 );
             }
+            // A drum ends by itself.
+            PatternKey::Lengthen(_) if self.drums => {}
             PatternKey::Lengthen(delta) => {
                 editor.change_step(cursor, |step| StepValue::Length.change(step, delta), |_| {});
             }

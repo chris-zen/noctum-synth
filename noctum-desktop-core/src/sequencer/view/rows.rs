@@ -18,7 +18,7 @@ use crate::{
             Cursor, HEADER_WIDTH, MUTE_WIDTH, NOTE_ROW_HEIGHT, PatternEditor, PatternView, ROW_GAP,
             ROW_NAME_WIDTH, RULER_HEIGHT,
             grid::{row_height, row_top, visible_rows},
-            values::{note_name, percent_text, target_name},
+            values::{percent_text, row_name, target_name},
         },
     },
     theme,
@@ -114,7 +114,8 @@ impl PatternView {
                     let scale = editor.pattern().scale.scale;
                     let in_scale = scale.is_none_or(|scale| scale.contains(note));
                     let color = if in_scale { text } else { outside_scale };
-                    label(name, Align2::LEFT_CENTER, note_name(note), 13.0, color);
+                    let shown = row_name(editor.host, note);
+                    label(name, Align2::LEFT_CENTER, shown, 13.0, color);
                 }
                 RowKind::Param(param) => {
                     let target = target_name(editor.host, param.target);
@@ -233,6 +234,10 @@ impl PatternView {
             .inner
             .on_hover_text("Add a row")
             .on_disabled_hover_text(format!("A pattern has up to {MAX_ROWS} rows"));
+        if self.drums {
+            self.add_drum_row(&button, editor);
+            return;
+        }
         let has_gate = editor.pattern().gate_row().is_some();
         let chosen = egui::Popup::menu(&button).show(|ui| {
             let note = menu_item(ui, Icon::Note, "Note", true).on_hover_text("A row of notes");
@@ -248,7 +253,6 @@ impl PatternView {
         };
 
         let above = &editor.pattern().rows;
-        let row = above.len();
         let kind = if note {
             let scale = editor.pattern().scale.scale;
             let next = |note: u8| match scale {
@@ -264,15 +268,46 @@ impl PatternView {
             });
             kind.unwrap_or(RowKind::note(FIRST_NOTE))
         } else if param {
-            RowKind::Param(ParamSettings {
-                glide: Percent::from_percent(FIRST_GLIDE),
-                ..ParamSettings::default()
-            })
+            param_row()
         } else if gate {
             RowKind::Gate
         } else {
             return;
         };
+        self.add_row(editor, kind);
+    }
+
+    /// The menu of a new row where each drum has rows of its own.
+    fn add_drum_row(
+        &mut self,
+        button: &egui::Response,
+        editor: &mut PatternEditor<'_, impl SequencerHost>,
+    ) {
+        let drums = editor.host.drums();
+        let chosen = egui::Popup::menu(button).show(|ui| {
+            let param = menu_item(ui, Icon::Parameter, "Parameter", true)
+                .on_hover_text("A row that moves a parameter");
+            let mut kind = param.clicked().then(param_row);
+            ui.separator();
+            for drum in &drums {
+                if menu_item(ui, Icon::Note, &drum.name, true).clicked() {
+                    kind = Some(RowKind::Note {
+                        note: drum.note,
+                        fixed: true,
+                    });
+                }
+            }
+            kind
+        });
+        if let Some(kind) = chosen.and_then(|chosen| chosen.inner) {
+            self.add_row(editor, kind);
+        }
+    }
+
+    /// Adds a row after the last one, which it is like.
+    fn add_row(&mut self, editor: &mut PatternEditor<'_, impl SequencerHost>, kind: RowKind) {
+        let above = &editor.pattern().rows;
+        let row = above.len();
         let like = above.last().map(|row| row.settings).unwrap_or_default();
         editor.apply(PatternEdit::InsertRow {
             row: row as u8,
@@ -293,6 +328,13 @@ impl PatternView {
         });
         self.move_cursor(editor.layer, Cursor { row, step: 0 });
     }
+}
+
+fn param_row() -> RowKind {
+    RowKind::Param(ParamSettings {
+        glide: Percent::from_percent(FIRST_GLIDE),
+        ..ParamSettings::default()
+    })
 }
 
 /// The place between the rows that is nearest to `y`: above the row of that

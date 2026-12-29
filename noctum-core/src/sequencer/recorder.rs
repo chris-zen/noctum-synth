@@ -85,6 +85,8 @@ pub struct PatternRecorder {
     pub replace: bool,
     /// Notes go exactly on the steps.
     pub on_grid: bool,
+    /// Neither keys nor the scale change the notes of the rows it makes, as for drums.
+    pub fixed_rows: bool,
     held: heapless::Vec<HeldKey, MAX_KEYS>,
     chord: heapless::Vec<(u8, u8), MAX_KEYS>,
     /// `replace` has cleared the pattern since the recording started.
@@ -118,6 +120,7 @@ impl PatternRecorder {
         *self = Self {
             replace: self.replace,
             on_grid: self.on_grid,
+            fixed_rows: self.fixed_rows,
             ..Self::default()
         };
     }
@@ -342,8 +345,9 @@ impl PatternRecorder {
         });
         let mut settings =
             model.map_or_else(|| first_row(pattern), |row| pattern.rows[row].settings);
-        if let RowKind::Note { note: base, .. } = &mut settings.kind {
+        if let RowKind::Note { note: base, fixed } = &mut settings.kind {
             *base = note;
+            *fixed |= self.fixed_rows;
         }
         settings.muted = false;
         let place = model.map_or_else(|| at.place_in_first_row(), |row| at.place_in(pattern, row));

@@ -18,7 +18,7 @@ use crate::{
     app_tests::{AUDIBLE, Noctum},
     instrument::{
         Instrument,
-        InstrumentKind::{self, Hesper, Selkie},
+        InstrumentKind::{self, Hesper, Selkie, Talos},
     },
     mcp_tests::{
         CALLS, Client, compare_with_record, folder_with, raw_post, saved_in, without_revision,
@@ -26,35 +26,27 @@ use crate::{
 };
 
 const SELKIE_CALLS: &str = include_str!("mcp_records/selkie_calls.txt");
+const TALOS_CALLS: &str = include_str!("mcp_records/talos_calls.txt");
 const USER_SELECTED_SELKIE: &str = "The user selected Selkie. Call describe_synth";
 
 #[test]
 fn every_tool_answers_for_selkie_or_says_what_it_lacks() {
-    let dir = folder_with(json!({}));
-    let users = dir.path().join("selkie/patches/Users.selkie");
-    fs::create_dir_all(users.parent().unwrap()).unwrap();
-    fs::write(users, "{}").unwrap();
-    let mut app = Noctum::open(dir);
-    app.switch(Selkie);
-    let client = app.serve(Client::connect);
-    let tools = app.serve(|_| client.request("tools/list", json!({})));
-    let called: BTreeSet<&str> = calls(SELKIE_CALLS).map(|(tool, _)| tool).collect();
-    for tool in tools["result"]["tools"].as_array().unwrap() {
-        let name = tool["name"].as_str().unwrap();
-        assert!(called.contains(name), "{name} is not called");
-    }
+    check_every_tool(Selkie, SELKIE_CALLS, "selkie_answers.txt");
+}
 
-    let mut log = app.serve(|_| call_all(&client, SELKIE_CALLS));
-    let dir = app.quit();
-    log += &saved_in(&dir.path().join("selkie"));
-    let log = log.replace(&dir.path().display().to_string(), "{folder}");
-    compare_with_record("selkie_answers.txt", &without_revision(&log));
+#[test]
+fn every_tool_answers_for_talos_or_says_what_it_lacks() {
+    check_every_tool(Talos, TALOS_CALLS, "talos_answers.txt");
 }
 
 /// Its patch, buffers, attempts, history and files.
 #[test]
 fn no_tool_touches_the_instrument_that_is_not_selected() {
-    for (used, other, calls) in [(Selkie, Hesper, SELKIE_CALLS), (Hesper, Selkie, CALLS)] {
+    for (used, other, calls) in [
+        (Selkie, Hesper, SELKIE_CALLS),
+        (Hesper, Selkie, CALLS),
+        (Talos, Hesper, TALOS_CALLS),
+    ] {
         let mut app = Noctum::open(folder_with(json!({})));
         let client = app.serve(Client::connect);
         if app.app.instrument.selected() != other {
@@ -125,7 +117,7 @@ fn a_client_hears_once_that_the_user_selected_another_instrument() {
     app.serve(|_| {
         let status = client.call("get_status", json!({}));
         assert_eq!(status["instrument"], "Hesper");
-        assert_eq!(status["other_instruments"], json!(["Selkie"]));
+        assert_eq!(status["other_instruments"], json!(["Selkie", "Talos"]));
         client_works(&client);
         // An error that tells nothing does not count.
         let refused = newer.answer("describe_synth", json!({ "groups": ["exciter"] }));
@@ -182,7 +174,7 @@ fn a_client_selects_an_instrument_and_works_on_it() {
     let other = app.serve(Client::connect);
     app.serve(|_| {
         let answer = client.answer("select_instrument", json!({ "instrument": "selkie" }));
-        let start = r#"  {"instrument":"Selkie","other_instruments":["Hesper"],"#;
+        let start = r#"  {"instrument":"Selkie","other_instruments":["Hesper","Talos"],"#;
         assert!(answer.starts_with(start), "{answer}");
         // No refusal for who asked for it, but for the other.
         let patch = client.call("get_patch", json!({}));
@@ -393,6 +385,32 @@ fn files_of(app: &Noctum, kind: InstrumentKind) -> BTreeMap<PathBuf, Vec<u8>> {
         }
     }
     files
+}
+
+/// Calls every tool while `kind` is selected, and compares the answers and the files
+/// with the record. The library starts with a patch that the user made.
+fn check_every_tool(kind: InstrumentKind, listed: &str, record: &str) {
+    let folder = kind.info().folder;
+    let dir = folder_with(json!({}));
+    let users = format!("{folder}/patches/Users.{folder}");
+    let users = dir.path().join(users);
+    fs::create_dir_all(users.parent().unwrap()).unwrap();
+    fs::write(users, "{}").unwrap();
+    let mut app = Noctum::open(dir);
+    app.switch(kind);
+    let client = app.serve(Client::connect);
+    let tools = app.serve(|_| client.request("tools/list", json!({})));
+    let called: BTreeSet<&str> = calls(listed).map(|(tool, _)| tool).collect();
+    for tool in tools["result"]["tools"].as_array().unwrap() {
+        let name = tool["name"].as_str().unwrap();
+        assert!(called.contains(name), "{name} is not called");
+    }
+
+    let mut log = app.serve(|_| call_all(&client, listed));
+    let dir = app.quit();
+    log += &saved_in(&dir.path().join(folder));
+    let log = log.replace(&dir.path().display().to_string(), "{folder}");
+    compare_with_record(record, &without_revision(&log));
 }
 
 fn selkie_patch(app: &Noctum) -> Patch {

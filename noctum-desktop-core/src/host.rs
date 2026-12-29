@@ -24,6 +24,10 @@ pub struct InstrumentInfo {
     /// Whether it has something to show on [`Tab::Sequencer`]. The tab is left
     /// out if not.
     pub sequencer: bool,
+    /// How many pads the computer keyboard plays, instead of notes; see
+    /// [`ComputerKeyboard::set_pads`](crate::computer_keyboard::ComputerKeyboard::set_pads).
+    /// 0 for an instrument that plays notes.
+    pub pads: usize,
     /// Its own views in the analysis window, after the shared one.
     pub analysis_tabs: &'static [&'static str],
 }
@@ -285,6 +289,7 @@ mod tests {
             name: "Synth",
             folder: "synth",
             sequencer,
+            pads: 0,
             analysis_tabs: &[],
         }
     }

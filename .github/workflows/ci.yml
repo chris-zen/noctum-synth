@@ -96,6 +96,12 @@ jobs:
           RUST_MIN_STACK: "16777216"
         run: make -C noctum-selkie test-matrix
 
+      - name: noctum-talos feature matrix
+        if: ${{ !cancelled() }}
+        env:
+          RUST_MIN_STACK: "16777216"
+        run: make -C noctum-talos test-matrix
+
   deny:
     runs-on: ubuntu-24.04
     steps:

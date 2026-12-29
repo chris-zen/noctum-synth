@@ -5,7 +5,7 @@ use noctum_core::{
     sequencer::{BankEdit, Pattern, PatternBank},
 };
 
-use crate::sequencer::{Destination, SequencerHost, SequencerPlaybackStatus, Tempo};
+use crate::sequencer::{Destination, Drum, SequencerHost, SequencerPlaybackStatus, Tempo};
 
 pub const CUTOFF: ModDestinationIndex = ModDestinationIndex(1);
 /// A pitch, which a full row moves by [`PITCH_SEMITONES`].
@@ -29,6 +29,7 @@ pub struct FakeHost {
     pub sent: usize,
     pub recorded: Vec<(usize, bool)>,
     pub run: Vec<(usize, bool)>,
+    pub drums: Vec<Drum>,
 }
 
 impl SequencerHost for FakeHost {
@@ -86,6 +87,10 @@ impl SequencerHost for FakeHost {
 
     fn set_bpm(&mut self, _layer: usize, _bpm: f32) {}
 
+    fn drums(&self) -> Vec<Drum> {
+        self.drums.clone()
+    }
+
     // No arpeggiator, so the defaults for its division stay.
 
     fn unnamed_pattern(&self, pattern: &Pattern) -> &'static str {
@@ -107,7 +112,10 @@ impl SequencerHost for FakeHost {
             PAN => ("Pan", None),
             _ => return None,
         };
-        Some(Destination { name, semitones })
+        Some(Destination {
+            name: name.into(),
+            semitones,
+        })
     }
 
     fn glide_seconds(&self, time: f32) -> f32 {

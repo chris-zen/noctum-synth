@@ -19,7 +19,7 @@ use crate::{
     app_tests::{AUDIBLE, Noctum, new_folder},
     instrument::{
         Instrument,
-        InstrumentKind::{self, Hesper, Selkie},
+        InstrumentKind::{self, Hesper, Selkie, Talos},
     },
 };
 
@@ -350,6 +350,7 @@ fn output_of(kind: InstrumentKind) -> &'static str {
     match kind {
         Hesper => REV2,
         Selkie => MICRO,
+        Talos => unreachable!("no hardware of its own yet"),
     }
 }
 

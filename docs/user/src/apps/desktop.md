@@ -1,9 +1,11 @@
 # The Desktop App
 
-One window plays every instrument: [Hesper](../instruments/hesper/overview.md) and
-[Selkie](../instruments/selkie/overview.md). This page is what they share;
-[Hesper on the Desktop](../instruments/hesper/desktop.md) and
-[Selkie on the Desktop](../instruments/selkie/desktop.md) have each one's controls.
+One window plays every instrument: [Hesper](../instruments/hesper/overview.md),
+[Selkie](../instruments/selkie/overview.md) and
+[Talos](../instruments/talos/overview.md). This page is what they share;
+[Hesper on the Desktop](../instruments/hesper/desktop.md),
+[Selkie on the Desktop](../instruments/selkie/desktop.md) and
+[Talos on the Desktop](../instruments/talos/desktop.md) have each one's controls.
 To start it, see the [quick start](../overview.md#quick-start-on-a-computer).
 A setting in the config file that a build does not know is kept as it is.
 
@@ -131,6 +133,7 @@ Turn on **Keys** in the top bar. It then plays on every view and
 from the Analysis window. `A S D F G H J K L ;` are white keys starting at C,
 and `W E T Y U O P` are the black keys. `Z`/`X` move down or up an octave and
 `C`/`V` lower or raise the velocity; both can also be picked next to **Keys**.
+On Talos `A S D F G H J K` hit its eight voices, and there are no octaves.
 Keys are read by position, so other keyboard languages keep the same shape.
 Nothing plays while a text field has focus or while Cmd, Ctrl or Alt is held.
 
@@ -334,7 +337,7 @@ were left), the autosaved patch
 (`patch.json`), saved patches (`patches/`), the history (`history.json`),
 which patches the AI created (`library.json`), deleted patches (`trash/`)
 and WAV captures from the MCP server (`captures/`). Those of Selkie are in `selkie/`,
-with the controllers of its knobs in `config.json`.
+with the controllers of its knobs in `config.json`, and those of Talos likewise in `talos/`.
 
 A settings file that is damaged stops the app with a message that names it, and is
 left as it is.

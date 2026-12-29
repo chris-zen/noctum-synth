@@ -14,6 +14,7 @@ engine-all = ["engine-analog"]
 [dependencies]
 noctum-analysis = { path = "../noctum-analysis", version = "0.1.0" }
 noctum-desktop-selkie = { path = "../noctum-desktop-selkie", version = "0.1.0" }
+noctum-desktop-talos = { path = "../noctum-desktop-talos", version = "0.1.0" }
 noctum-desktop-core = { path = "../noctum-desktop-core", version = "0.1.0" }
 noctum-desktop-hesper = { path = "../noctum-desktop-hesper", version = "0.1.0", default-features = false }
 
@@ -33,6 +34,8 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "time", "ma
 noctum-selkie = { path = "../noctum-selkie", version = "0.1.0" }
 noctum-core = { path = "../noctum-core", version = "0.1.0" }
 noctum-desktop-selkie = { path = "../noctum-desktop-selkie", version = "0.1.0", features = ["test-support"] }
+noctum-desktop-talos = { path = "../noctum-desktop-talos", version = "0.1.0", features = ["test-support"] }
+noctum-talos = { path = "../noctum-talos", version = "0.1.0" }
 noctum-desktop-core = { path = "../noctum-desktop-core", version = "0.1.0", features = ["test-support"] }
 noctum-desktop-hesper = { path = "../noctum-desktop-hesper", version = "0.1.0", default-features = false, features = ["test-support"] }
 noctum-hesper = { path = "../noctum-hesper", version = "0.1.0" }

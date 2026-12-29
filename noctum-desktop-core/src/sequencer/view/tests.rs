@@ -10,6 +10,8 @@ use noctum_core::{
 };
 
 use crate::sequencer::{
+    Drum,
+    list::BankEditor,
     test_host::{CUTOFF, FakeHost, PAN, PITCH},
     view::{
         grid::{followed_sixteenth, held_at_start, row_height, row_top},
@@ -442,7 +444,7 @@ fn every_setting_can_be_drawn_from_its_lowest_to_its_highest() {
     let drawn = |shown: StepValue, height| {
         let mut step = NoteStep::default();
         shown.draw(&settings, None, &mut step, height);
-        shown.text(&settings, &step)
+        shown.text(&settings, &step, false)
     };
     for (shown, low, high) in [
         (StepValue::Velocity, "1", "127"),
@@ -601,6 +603,54 @@ fn the_largest_pattern_draws_only_what_is_visible() {
     assert!(shapes < steps / 2, "{shapes} shapes for {steps} steps");
 }
 
+/// Each drum has its row from the start, and is called by its name.
+#[test]
+fn a_drum_instrument_has_rows_with_names_and_records_into_them() {
+    let mut view = View::with_rows(0);
+    view.view = PatternView::for_drums();
+    view.host.drums = [(36, "Kick"), (37, "Hat")]
+        .map(|(note, name)| Drum {
+            note,
+            name: name.to_owned(),
+        })
+        .to_vec();
+    view.host.banks[0].apply(BankEdit::Select {
+        pattern: 0,
+        now: false,
+    });
+    BankEditor {
+        host: &mut view.host,
+        layer: 0,
+    }
+    .add(1);
+    view.keys(&[PatternKey::Pattern(1)]);
+    view.chord(&[37]);
+    view.add_row("Kick");
+    let rows: Vec<_> = view.pattern().rows.iter().map(|row| row.settings).collect();
+    assert_eq!(rows, [36, 37, 36].map(RowSettings::for_drum));
+    assert!(view.pattern().rows[1].note_steps()[0].on);
+    assert_eq!(view.played(), view.host.banks[0]);
+
+    let texts = view.texts();
+    for shown in ["Kick", "Hat", "Row 3: Kick", "Offset"] {
+        assert!(texts.iter().any(|text| text == shown), "{shown}: {texts:?}");
+    }
+    for hidden in [
+        "Length",
+        "Scale",
+        "Sequence",
+        "Transpose",
+        "Per pitch",
+        "Fixed notes",
+    ] {
+        assert!(!texts.iter().any(|text| text == hidden), "{hidden}");
+    }
+    // Its length says nothing.
+    let before = view.played();
+    view.keys(&[PatternKey::Lengthen(1)]);
+    assert_eq!(view.played(), before);
+}
+
 /// The editor of layer A, driven frame by frame.
 struct View {
     ctx: egui::Context,
@@ -708,6 +758,15 @@ impl View {
             self.view.show(ui, &mut self.host, 0);
             self.right = self.view.right;
         })
+    }
+
+    fn texts(&mut self) -> Vec<String> {
+        let output = self.frame_with(Vec::new(), Modifiers::NONE);
+        let texts = output.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(it) => Some(it.galley.text().to_owned()),
+            _ => None,
+        });
+        texts.collect()
     }
 
     /// A place in a step, from its lowest value at 0 to its highest at 1.

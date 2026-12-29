@@ -19,7 +19,7 @@ mod write;
 
 pub use generated::noctum_::{
     AssetRef, Common, End, Header, Hesper, Layer, Layer_::Sound, Mod, Mpe,
-    Pattern as PatternMessage, Row, Selkie,
+    Pattern as PatternMessage, Row, Selkie, Talos, TalosSound, TalosVoice,
 };
 pub use read::{Decoder, Omissions, Target, read};
 pub use write::Writer;

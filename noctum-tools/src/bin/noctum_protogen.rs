@@ -21,13 +21,17 @@ const MAX_BYTES: [(&str, u32); 7] = [
 ];
 
 /// Most entries of a repeated field, and the bytes of the steps of a row.
-const MAX_LEN: [(&str, u32); 6] = [
+const MAX_LEN: [(&str, u32); 10] = [
     ("Header.tags", 8),
     ("Layer.assets", 4),
     ("Hesper.values", 128),
     ("Hesper.mods", 24),
     ("Hesper.chord", 16),
     ("Selkie.values", 128),
+    ("TalosSound.values", 16),
+    ("TalosVoice.mix", 12),
+    ("Talos.voices", 8),
+    ("Talos.kit", 32),
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

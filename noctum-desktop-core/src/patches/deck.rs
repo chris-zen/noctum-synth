@@ -100,6 +100,14 @@ impl<F: PatchFormat, V> PatchDeck<F, V> {
             .observe_labelled(&self.patch, self.store.loaded_name(), Source::User, label);
     }
 
+    /// Changes the patch and keeps it out of the history, for what is chosen while
+    /// playing. The next change that is kept brings it in.
+    pub fn change_unrecorded(&mut self, change: impl FnOnce(&mut F::Patch)) {
+        self.record();
+        change(&mut self.patch);
+        self.history.overlook(&self.patch);
+    }
+
     /// Writes the autosave, and the history if it changed.
     pub fn persist(&mut self) {
         self.store.save_autosave(&self.patch);
@@ -501,6 +509,22 @@ mod tests {
         deck.undo(&mut player);
         assert_eq!(deck.patch.cutoff, 2000.0);
         assert_eq!(player.calls.last().unwrap(), "restore 500 to 2000");
+    }
+
+    #[test]
+    fn an_unrecorded_change_makes_no_step_and_undo_goes_back_past_it() {
+        let (_root, mut deck) = deck();
+        let mut player = Recorder::new(0);
+        deck.record();
+        deck.patch.cutoff = 700.0;
+        deck.change_unrecorded(|patch| patch.cutoff = 500.0);
+        deck.record();
+        assert_eq!(deck.history.entries().len(), 2);
+        assert_eq!(deck.patch.cutoff, 500.0);
+
+        deck.undo(&mut player);
+        assert_eq!(deck.patch.cutoff, 2000.0);
+        assert_eq!(deck.history.entries().len(), 2);
     }
 
     #[test]

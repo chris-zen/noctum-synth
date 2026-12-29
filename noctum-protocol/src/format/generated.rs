@@ -2131,6 +2131,462 @@ pub mod noctum_ {
             size
         }
     }
+    /// What makes one drum sound, apart from how it is mixed.
+    #[derive(Debug, Default, PartialEq, Clone)]
+    pub struct TalosSound {
+        /// position = parameter of a sound
+        pub r#values: ::heapless::Vec<f32, 16>,
+    }
+    impl TalosSound {}
+    impl ::micropb::MessageDecode for TalosSound {
+        fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
+            &mut self,
+            decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
+            len: usize,
+        ) -> Result<(), ::micropb::DecodeError<IMPL_MICROPB_READ::Error>> {
+            use ::micropb::{PbBytes, PbString, PbVec, PbMap, FieldDecode};
+            let before = decoder.bytes_read();
+            while decoder.bytes_read() - before < len {
+                let tag = decoder.decode_tag()?;
+                match tag.field_num() {
+                    0 => return Err(::micropb::DecodeError::ZeroField),
+                    1u32 => {
+                        if tag.wire_type() != 5u8
+                            && tag.wire_type() != ::micropb::WIRE_TYPE_LEN
+                        {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        if tag.wire_type() == ::micropb::WIRE_TYPE_LEN {
+                            decoder
+                                .decode_packed(
+                                    &mut self.r#values,
+                                    |decoder| decoder.decode_float().map(|v| v as _),
+                                )?;
+                        } else {
+                            if let (Err(_), false) = (
+                                self.r#values.pb_push(decoder.decode_float()? as _),
+                                decoder.ignore_repeated_cap_err,
+                            ) {
+                                return Err(::micropb::DecodeError::Capacity);
+                            }
+                        }
+                    }
+                    _ => {
+                        decoder.skip_wire_value(tag.wire_type())?;
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+    impl ::micropb::MessageEncode for TalosSound {
+        const MAX_SIZE: ::core::result::Result<usize, &'static str> = 'msg: {
+            let mut max_size = 0;
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(4usize), | size |
+                ::micropb::size::sizeof_len_record(16usize * size) + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            ::core::result::Result::Ok(max_size)
+        };
+        fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
+        ) -> Result<(), IMPL_MICROPB_WRITE::Error> {
+            use ::micropb::{PbMap, FieldEncode};
+            {
+                if !self.r#values.is_empty() {
+                    let len = self.r#values.len() * 4usize;
+                    encoder.encode_varint32(10u32)?;
+                    encoder
+                        .encode_packed(
+                            len,
+                            &self.r#values,
+                            |encoder, val| {
+                                let val_ref = &val;
+                                encoder.encode_float(*val_ref)
+                            },
+                        )?;
+                }
+            }
+            Ok(())
+        }
+        fn compute_size(&self) -> usize {
+            use ::micropb::{PbMap, FieldEncode};
+            let mut size = 0;
+            {
+                if !self.r#values.is_empty() {
+                    let len = self.r#values.len() * 4usize;
+                    size += 1usize + ::micropb::size::sizeof_len_record(len);
+                }
+            }
+            size
+        }
+    }
+    #[derive(Debug, Default, Clone)]
+    pub struct TalosVoice {
+        /// *Note:* The presence of this field is tracked separately in the `_has` field. It's recommended to access this field via the accessor rather than directly.
+        pub r#sound: TalosSound,
+        /// position = parameter of its mix
+        pub r#mix: ::heapless::Vec<f32, 12>,
+        /// Tracks presence of optional and message fields
+        pub _has: TalosVoice_::_Hazzer,
+    }
+    impl ::core::cmp::PartialEq for TalosVoice {
+        fn eq(&self, other: &Self) -> bool {
+            let mut ret = true;
+            ret &= (self.r#sound() == other.r#sound());
+            ret &= (self.r#mix == other.r#mix);
+            ret
+        }
+    }
+    impl TalosVoice {
+        /// Return a reference to `sound` as an `Option`
+        #[inline]
+        pub fn r#sound(&self) -> ::core::option::Option<&TalosSound> {
+            self._has.r#sound().then_some(&self.r#sound)
+        }
+        /// Set the value and presence of `sound`
+        #[inline]
+        pub fn set_sound(&mut self, value: TalosSound) -> &mut Self {
+            self._has.set_sound();
+            self.r#sound = value.into();
+            self
+        }
+        /// Return a mutable reference to `sound` as an `Option`
+        #[inline]
+        pub fn mut_sound(&mut self) -> ::core::option::Option<&mut TalosSound> {
+            self._has.r#sound().then_some(&mut self.r#sound)
+        }
+        /// Clear the presence of `sound`
+        #[inline]
+        pub fn clear_sound(&mut self) -> &mut Self {
+            self._has.clear_sound();
+            self
+        }
+        /// Take the value of `sound` and clear its presence
+        #[inline]
+        pub fn take_sound(&mut self) -> ::core::option::Option<TalosSound> {
+            let val = self._has.r#sound().then(|| ::core::mem::take(&mut self.r#sound));
+            self._has.clear_sound();
+            val
+        }
+        /// Builder method that sets the value of `sound`. Useful for initializing the message.
+        #[inline]
+        pub fn init_sound(mut self, value: TalosSound) -> Self {
+            self.set_sound(value);
+            self
+        }
+    }
+    impl ::micropb::MessageDecode for TalosVoice {
+        fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
+            &mut self,
+            decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
+            len: usize,
+        ) -> Result<(), ::micropb::DecodeError<IMPL_MICROPB_READ::Error>> {
+            use ::micropb::{PbBytes, PbString, PbVec, PbMap, FieldDecode};
+            let before = decoder.bytes_read();
+            while decoder.bytes_read() - before < len {
+                let tag = decoder.decode_tag()?;
+                match tag.field_num() {
+                    0 => return Err(::micropb::DecodeError::ZeroField),
+                    1u32 => {
+                        if tag.wire_type() != 2u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut_ref = &mut self.r#sound;
+                        {
+                            decoder.decode_submessage_delimited(mut_ref)?;
+                        };
+                        self._has.set_sound();
+                    }
+                    2u32 => {
+                        if tag.wire_type() != 5u8
+                            && tag.wire_type() != ::micropb::WIRE_TYPE_LEN
+                        {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        if tag.wire_type() == ::micropb::WIRE_TYPE_LEN {
+                            decoder
+                                .decode_packed(
+                                    &mut self.r#mix,
+                                    |decoder| decoder.decode_float().map(|v| v as _),
+                                )?;
+                        } else {
+                            if let (Err(_), false) = (
+                                self.r#mix.pb_push(decoder.decode_float()? as _),
+                                decoder.ignore_repeated_cap_err,
+                            ) {
+                                return Err(::micropb::DecodeError::Capacity);
+                            }
+                        }
+                    }
+                    _ => {
+                        decoder.skip_wire_value(tag.wire_type())?;
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+    impl ::micropb::MessageEncode for TalosVoice {
+        const MAX_SIZE: ::core::result::Result<usize, &'static str> = 'msg: {
+            let mut max_size = 0;
+            match ::micropb::const_map!(
+                ::micropb::const_map!(< TalosSound as ::micropb::MessageEncode >
+                ::MAX_SIZE, | size | ::micropb::size::sizeof_len_record(size)), | size |
+                size + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(4usize), | size |
+                ::micropb::size::sizeof_len_record(12usize * size) + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            ::core::result::Result::Ok(max_size)
+        };
+        fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
+        ) -> Result<(), IMPL_MICROPB_WRITE::Error> {
+            use ::micropb::{PbMap, FieldEncode};
+            {
+                if let ::core::option::Option::Some(val_ref) = self.r#sound() {
+                    encoder.encode_varint32(10u32)?;
+                    val_ref.encode_len_delimited(encoder)?;
+                }
+            }
+            {
+                if !self.r#mix.is_empty() {
+                    let len = self.r#mix.len() * 4usize;
+                    encoder.encode_varint32(18u32)?;
+                    encoder
+                        .encode_packed(
+                            len,
+                            &self.r#mix,
+                            |encoder, val| {
+                                let val_ref = &val;
+                                encoder.encode_float(*val_ref)
+                            },
+                        )?;
+                }
+            }
+            Ok(())
+        }
+        fn compute_size(&self) -> usize {
+            use ::micropb::{PbMap, FieldEncode};
+            let mut size = 0;
+            {
+                if let ::core::option::Option::Some(val_ref) = self.r#sound() {
+                    size
+                        += 1usize
+                            + ::micropb::size::sizeof_len_record(val_ref.compute_size());
+                }
+            }
+            {
+                if !self.r#mix.is_empty() {
+                    let len = self.r#mix.len() * 4usize;
+                    size += 1usize + ::micropb::size::sizeof_len_record(len);
+                }
+            }
+            size
+        }
+    }
+    /// Inner types for `TalosVoice`
+    pub mod TalosVoice_ {
+        /// Compact bitfield for tracking presence of optional and message fields
+        #[derive(Debug, Default, PartialEq, Clone, Copy)]
+        pub struct _Hazzer([u8; 1]);
+        impl _Hazzer {
+            /// New hazzer with all fields set to off
+            #[inline]
+            pub const fn _new() -> Self {
+                Self([0; 1])
+            }
+            /// Query presence of `sound`
+            #[inline]
+            pub const fn r#sound(&self) -> bool {
+                (self.0[0] & 1) != 0
+            }
+            /// Set presence of `sound`
+            #[inline]
+            pub const fn set_sound(&mut self) -> &mut Self {
+                let elem = &mut self.0[0];
+                *elem |= 1;
+                self
+            }
+            /// Clear presence of `sound`
+            #[inline]
+            pub const fn clear_sound(&mut self) -> &mut Self {
+                let elem = &mut self.0[0];
+                *elem &= !1;
+                self
+            }
+            /// Builder method that sets the presence of `sound`. Useful for initializing the Hazzer.
+            #[inline]
+            pub const fn init_sound(mut self) -> Self {
+                self.set_sound();
+                self
+            }
+        }
+    }
+    #[derive(Debug, Default, PartialEq, Clone)]
+    pub struct Talos {
+        pub r#voices: ::heapless::Vec<TalosVoice, 8>,
+        /// position = parameter of the kit
+        pub r#kit: ::heapless::Vec<f32, 32>,
+    }
+    impl Talos {}
+    impl ::micropb::MessageDecode for Talos {
+        fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
+            &mut self,
+            decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
+            len: usize,
+        ) -> Result<(), ::micropb::DecodeError<IMPL_MICROPB_READ::Error>> {
+            use ::micropb::{PbBytes, PbString, PbVec, PbMap, FieldDecode};
+            let before = decoder.bytes_read();
+            while decoder.bytes_read() - before < len {
+                let tag = decoder.decode_tag()?;
+                match tag.field_num() {
+                    0 => return Err(::micropb::DecodeError::ZeroField),
+                    1u32 => {
+                        if tag.wire_type() != 2u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut val: TalosVoice = ::core::default::Default::default();
+                        let mut_ref = &mut val;
+                        {
+                            decoder.decode_submessage_delimited(mut_ref)?;
+                        };
+                        if let (Err(_), false) = (
+                            self.r#voices.pb_push(val),
+                            decoder.ignore_repeated_cap_err,
+                        ) {
+                            return Err(::micropb::DecodeError::Capacity);
+                        }
+                    }
+                    2u32 => {
+                        if tag.wire_type() != 5u8
+                            && tag.wire_type() != ::micropb::WIRE_TYPE_LEN
+                        {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        if tag.wire_type() == ::micropb::WIRE_TYPE_LEN {
+                            decoder
+                                .decode_packed(
+                                    &mut self.r#kit,
+                                    |decoder| decoder.decode_float().map(|v| v as _),
+                                )?;
+                        } else {
+                            if let (Err(_), false) = (
+                                self.r#kit.pb_push(decoder.decode_float()? as _),
+                                decoder.ignore_repeated_cap_err,
+                            ) {
+                                return Err(::micropb::DecodeError::Capacity);
+                            }
+                        }
+                    }
+                    _ => {
+                        decoder.skip_wire_value(tag.wire_type())?;
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+    impl ::micropb::MessageEncode for Talos {
+        const MAX_SIZE: ::core::result::Result<usize, &'static str> = 'msg: {
+            let mut max_size = 0;
+            match ::micropb::const_map!(
+                ::micropb::const_map!(< TalosVoice as ::micropb::MessageEncode >
+                ::MAX_SIZE, | size | ::micropb::size::sizeof_len_record(size)), | size |
+                (size + 1usize) * 8usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(4usize), | size |
+                ::micropb::size::sizeof_len_record(32usize * size) + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            ::core::result::Result::Ok(max_size)
+        };
+        fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
+        ) -> Result<(), IMPL_MICROPB_WRITE::Error> {
+            use ::micropb::{PbMap, FieldEncode};
+            {
+                for (i, val_ref) in self.r#voices.iter().enumerate() {
+                    encoder.encode_varint32(10u32)?;
+                    val_ref.encode_len_delimited(encoder)?;
+                }
+            }
+            {
+                if !self.r#kit.is_empty() {
+                    let len = self.r#kit.len() * 4usize;
+                    encoder.encode_varint32(18u32)?;
+                    encoder
+                        .encode_packed(
+                            len,
+                            &self.r#kit,
+                            |encoder, val| {
+                                let val_ref = &val;
+                                encoder.encode_float(*val_ref)
+                            },
+                        )?;
+                }
+            }
+            Ok(())
+        }
+        fn compute_size(&self) -> usize {
+            use ::micropb::{PbMap, FieldEncode};
+            let mut size = 0;
+            {
+                for (i, val_ref) in self.r#voices.iter().enumerate() {
+                    size
+                        += 1usize
+                            + ::micropb::size::sizeof_len_record(val_ref.compute_size());
+                }
+            }
+            {
+                if !self.r#kit.is_empty() {
+                    let len = self.r#kit.len() * 4usize;
+                    size += 1usize + ::micropb::size::sizeof_len_record(len);
+                }
+            }
+            size
+        }
+    }
     #[derive(Debug, Default, Clone)]
     pub struct Layer {
         /// *Note:* The presence of this field is tracked separately in the `_has` field. It's recommended to access this field via the accessor rather than directly.
@@ -2381,6 +2837,24 @@ pub mod noctum_ {
                         };
                         decoder.decode_submessage_delimited(mut_ref)?;
                     }
+                    12u32 => {
+                        if tag.wire_type() != 2u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut_ref = loop {
+                            if let ::core::option::Option::Some(variant) = &mut self
+                                .r#sound
+                            {
+                                if let Layer_::Sound::Talos(variant) = &mut *variant {
+                                    break &mut *variant;
+                                }
+                            }
+                            self.r#sound = ::core::option::Option::Some(
+                                Layer_::Sound::Talos(::core::default::Default::default()),
+                            );
+                        };
+                        decoder.decode_submessage_delimited(mut_ref)?;
+                    }
                     _ => {
                         decoder.skip_wire_value(tag.wire_type())?;
                     }
@@ -2477,6 +2951,20 @@ pub mod noctum_ {
                         break 'oneof (::core::result::Result::<usize, _>::Err(err));
                     }
                 }
+                match ::micropb::const_map!(
+                    ::micropb::const_map!(< Talos as ::micropb::MessageEncode >
+                    ::MAX_SIZE, | size | ::micropb::size::sizeof_len_record(size)), |
+                    size | size + 1usize
+                ) {
+                    ::core::result::Result::Ok(size) => {
+                        if size > max_size {
+                            max_size = size;
+                        }
+                    }
+                    ::core::result::Result::Err(err) => {
+                        break 'oneof (::core::result::Result::<usize, _>::Err(err));
+                    }
+                }
                 ::core::result::Result::Ok(max_size)
             } {
                 ::core::result::Result::Ok(size) => {
@@ -2537,6 +3025,11 @@ pub mod noctum_ {
                         encoder.encode_varint32(90u32)?;
                         val_ref.encode_len_delimited(encoder)?;
                     }
+                    Layer_::Sound::Talos(val_ref) => {
+                        let val_ref = &*val_ref;
+                        encoder.encode_varint32(98u32)?;
+                        val_ref.encode_len_delimited(encoder)?;
+                    }
                 }
             }
             Ok(())
@@ -2595,6 +3088,14 @@ pub mod noctum_ {
                                     val_ref.compute_size(),
                                 );
                     }
+                    Layer_::Sound::Talos(val_ref) => {
+                        let val_ref = &*val_ref;
+                        size
+                            += 1usize
+                                + ::micropb::size::sizeof_len_record(
+                                    val_ref.compute_size(),
+                                );
+                    }
                 }
             }
             size
@@ -2606,6 +3107,7 @@ pub mod noctum_ {
         pub enum Sound {
             Hesper(super::Hesper),
             Selkie(super::Selkie),
+            Talos(super::Talos),
         }
         /// Compact bitfield for tracking presence of optional and message fields
         #[derive(Debug, Default, PartialEq, Clone, Copy)]
@@ -2681,7 +3183,6 @@ pub mod noctum_ {
         /// 0 none, else 1 + the kind
         pub r#scale: u32,
         pub r#scale_root: u32,
-        pub r#scale_fit: bool,
         pub r#record_mode: u32,
     }
     impl Pattern {
@@ -2883,28 +3384,6 @@ pub mod noctum_ {
             self.r#scale_root = value.into();
             self
         }
-        /// Return a reference to `scale_fit`
-        #[inline]
-        pub fn r#scale_fit(&self) -> &bool {
-            &self.r#scale_fit
-        }
-        /// Return a mutable reference to `scale_fit`
-        #[inline]
-        pub fn mut_scale_fit(&mut self) -> &mut bool {
-            &mut self.r#scale_fit
-        }
-        /// Set the value of `scale_fit`
-        #[inline]
-        pub fn set_scale_fit(&mut self, value: bool) -> &mut Self {
-            self.r#scale_fit = value.into();
-            self
-        }
-        /// Builder method that sets the value of `scale_fit`. Useful for initializing the message.
-        #[inline]
-        pub fn init_scale_fit(mut self, value: bool) -> Self {
-            self.r#scale_fit = value.into();
-            self
-        }
         /// Return a reference to `record_mode`
         #[inline]
         pub fn r#record_mode(&self) -> &u32 {
@@ -3033,16 +3512,6 @@ pub mod noctum_ {
                         if tag.wire_type() != 0u8 {
                             return Err(::micropb::DecodeError::WrongWireType);
                         }
-                        let mut_ref = &mut self.r#scale_fit;
-                        {
-                            let val = decoder.decode_bool()?;
-                            *mut_ref = val as _;
-                        };
-                    }
-                    11u32 => {
-                        if tag.wire_type() != 0u8 {
-                            return Err(::micropb::DecodeError::WrongWireType);
-                        }
                         let mut_ref = &mut self.r#record_mode;
                         {
                             let val = decoder.decode_varint32()?;
@@ -3151,16 +3620,6 @@ pub mod noctum_ {
                 }
             }
             match ::micropb::const_map!(
-                ::core::result::Result::Ok(1usize), | size | size + 1usize
-            ) {
-                ::core::result::Result::Ok(size) => {
-                    max_size += size;
-                }
-                ::core::result::Result::Err(err) => {
-                    break 'msg (::core::result::Result::<usize, _>::Err(err));
-                }
-            }
-            match ::micropb::const_map!(
                 ::core::result::Result::Ok(5usize), | size | size + 1usize
             ) {
                 ::core::result::Result::Ok(size) => {
@@ -3241,16 +3700,9 @@ pub mod noctum_ {
                 }
             }
             {
-                let val_ref = &self.r#scale_fit;
-                if *val_ref {
-                    encoder.encode_varint32(80u32)?;
-                    encoder.encode_bool(*val_ref)?;
-                }
-            }
-            {
                 let val_ref = &self.r#record_mode;
                 if *val_ref != 0 {
-                    encoder.encode_varint32(88u32)?;
+                    encoder.encode_varint32(80u32)?;
                     encoder.encode_varint32(*val_ref as _)?;
                 }
             }
@@ -3311,12 +3763,6 @@ pub mod noctum_ {
                 let val_ref = &self.r#scale_root;
                 if *val_ref != 0 {
                     size += 1usize + ::micropb::size::sizeof_varint32(*val_ref as _);
-                }
-            }
-            {
-                let val_ref = &self.r#scale_fit;
-                if *val_ref {
-                    size += 1usize + 1;
                 }
             }
             {

@@ -10,6 +10,7 @@ description = "Host-side perf, and measurement tooling for noctum-core and the i
 micropb-gen = "0.8"
 noctum-analysis = { path = "../noctum-analysis", version = "0.1.0" }
 noctum-selkie = { path = "../noctum-selkie", features = ["json"] }
+noctum-talos = { path = "../noctum-talos", features = ["json"] }
 noctum-core = { path = "../noctum-core", version = "0.1.0" }
 noctum-hesper = { path = "../noctum-hesper", version = "0.1.0", features = ["engine-all", "json"] }
 noctum-parallel = { path = "../noctum-parallel", default-features = false }

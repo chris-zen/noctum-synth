@@ -18,6 +18,7 @@ use std::{
 
 use noctum_hesper::instrument::{PatchFile as HesperOld, Program, preset::json as hesper};
 use noctum_selkie::{Multi, PatchFile as SelkieOld, preset::json as selkie};
+use noctum_talos::{ProgramFile as TalosOld, preset::json as talos};
 use serde_json::{Value, json};
 
 const BACKUP: &str = "backup-before-preset-format";
@@ -26,6 +27,7 @@ const BACKUP: &str = "backup-before-preset-format";
 enum Instrument {
     Hesper,
     Selkie,
+    Talos,
 }
 
 #[derive(Default)]
@@ -67,6 +69,7 @@ fn desktop(root: &Path, report: &mut Report) -> Result<(), Box<dyn Error>> {
     for (folder, instrument, extension, autosave_version) in [
         ("hesper", Instrument::Hesper, "json", 4),
         ("selkie", Instrument::Selkie, "selkie", 5),
+        ("talos", Instrument::Talos, "talos", 2),
     ] {
         let dir = root.join(folder);
         if !dir.is_dir() {
@@ -176,6 +179,19 @@ fn translate(instrument: Instrument, mut old: Value, name: &str) -> Result<Optio
             let (read, _, omissions) =
                 selkie::from_file(read).map_err(|error| format!("{error:?}"))?;
             if omissions.any() || read != setup {
+                return Err("would not come back the same".into());
+            }
+            new
+        }
+        Instrument::Talos => {
+            let file: TalosOld = serde_json::from_value(old).map_err(error)?;
+            let program = file.into_program().ok_or_else(unsupported)?;
+            let new = serde_json::to_value(talos::to_file(&program, "")).map_err(error)?;
+            let text = serde_json::to_string(&new).map_err(error)?;
+            let read = serde_json::from_str(&text).map_err(error)?;
+            let (read, _, omissions) =
+                talos::from_file(read).map_err(|error| format!("{error:?}"))?;
+            if omissions.any() || read != program {
                 return Err("would not come back the same".into());
             }
             new

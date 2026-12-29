@@ -745,7 +745,7 @@ impl NoctumTools {
     }
 
     #[tool(
-        description = "Layer topology and app-wide settings. mode: normal (only the selected layer sounds), stack (both layers on every key) or split (A below the split point, B from it up). Also the split point, which layer the app edits, the filter model and master_volume. master_volume is the app's output volume: it is not saved with the patch and render_preview ignores it. The per-layer level saved with the patch is the program_volume parameter (set_params). Selkie has 1, 2 or 4 layers instead of a mode: set layers, and give each in zones its keys (low, high), MIDI channel, level, pan, transpose and, with patch, a saved sound. Its layers are named 1 to 4."
+        description = "Layer topology and app-wide settings. mode: normal (only the selected layer sounds), stack (both layers on every key) or split (A below the split point, B from it up). Also the split point, which layer the app edits, the filter model and master_volume. master_volume is the app's output volume: it is not saved with the patch and render_preview ignores it. The per-layer level saved with the patch is the program_volume parameter (set_params). Selkie has 1, 2 or 4 layers instead of a mode: set layers, and give each in zones its keys (low, high), MIDI channel, level, pan, transpose and, with patch, a saved sound. Its layers are named 1 to 4. Talos has no layers and takes master_volume only."
     )]
     async fn set_layer_setup(
         &self,

@@ -129,6 +129,16 @@ descriptions that clients get. On [Selkie](../instruments/selkie/overview.md):
   `envelope`, `arpeggiator`, `clock`, `delay`, `reverb` and `modulation`, and its rules
   as one text under `semantics`.
 
+On [Talos](../instruments/talos/overview.md):
+
+- There are no layers, modulation routes or arpeggiator, and the tools for them are refused.
+  `set_layer_setup` takes `master_volume` only.
+- The notes of `play_note`, `render_preview` and `set_sequence` are those of the voices. A
+  step of `set_sequence` has any number of them and no ties, and up to 64 steps.
+- `set_gated_sequence` works as on Selkie, with the keys that `describe_synth` lists.
+- `describe_synth` has the parameter groups `voice_1` to `voice_8`, `clock`, `kit`, `delay`
+  and `reverb`, and under `models` the factory sounds of each model.
+
 ## Tools
 
 Notes are MIDI numbers or names, with **C3 = middle C = MIDI 60**, as on the

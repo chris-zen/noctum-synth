@@ -81,6 +81,7 @@ impl Hesper {
         name: "Hesper",
         folder: INSTRUMENT,
         sequencer: true,
+        pads: 0,
         analysis_tabs: analysis::TABS,
     };
 

@@ -39,6 +39,7 @@ impl PatternView {
         let recorder = &mut self.recorders[layer];
         recorder.replace = self.replace;
         recorder.on_grid = self.on_grid;
+        recorder.fixed_rows = self.drums;
         let before = self.cursor[layer];
         // Without rows the cursor counts the steps of the row to come.
         let before = before.within(bank.selected()).unwrap_or(before);
@@ -84,10 +85,13 @@ impl PatternView {
         if recording {
             button = button.fill(theme::recording(ui.visuals()));
         }
-        let response = ui.add(button).on_hover_text(
+        let response = ui.add(button).on_hover_text(if self.drums {
+            "Stopped, each hit fills the step at the cursor. While the pattern plays, hits go \
+             where you play them (R)"
+        } else {
             "Stopped, each key or chord fills the step at the cursor. While the pattern plays, \
-             notes go where you play them. Keys neither run nor transpose the pattern (R)",
-        );
+             notes go where you play them. Keys neither run nor transpose the pattern (R)"
+        });
         if response.clicked() {
             self.toggle_recording(host, layer);
         }
@@ -101,20 +105,8 @@ impl PatternView {
         layer: usize,
     ) {
         let playback = host.playback(layer);
-        let mut editor = PatternEditor::new(host, layer);
-        let mut mode = editor.pattern().record;
-        segmented(ui, |ui| {
-            let options = [RecordMode::RowPerNote, RecordMode::Mono, RecordMode::Chord];
-            for (index, option) in options.into_iter().enumerate() {
-                let button = switch(mode == option, record_name(option));
-                let button = segment(ui, button, index, options.len());
-                if ui.add(button).on_hover_text(record_help(option)).clicked() {
-                    mode = option;
-                }
-            }
-        });
-        if mode != editor.pattern().record {
-            editor.apply(PatternEdit::SetRecordMode(mode));
+        if !self.drums {
+            record_mode(ui, &mut PatternEditor::new(host, layer));
         }
         if ui
             .add(switch(self.replace, "Replace"))
@@ -143,6 +135,24 @@ impl PatternView {
         if self.lost_note {
             ui.colored_label(ui.visuals().warn_fg_color, "No row for the last note");
         }
+    }
+}
+
+/// How keys choose the rows of their notes.
+fn record_mode(ui: &mut egui::Ui, editor: &mut PatternEditor<'_, impl SequencerHost>) {
+    let mut mode = editor.pattern().record;
+    segmented(ui, |ui| {
+        let options = [RecordMode::RowPerNote, RecordMode::Mono, RecordMode::Chord];
+        for (index, option) in options.into_iter().enumerate() {
+            let button = switch(mode == option, record_name(option));
+            let button = segment(ui, button, index, options.len());
+            if ui.add(button).on_hover_text(record_help(option)).clicked() {
+                mode = option;
+            }
+        }
+    });
+    if mode != editor.pattern().record {
+        editor.apply(PatternEdit::SetRecordMode(mode));
     }
 }
 

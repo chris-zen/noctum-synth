@@ -28,6 +28,7 @@ use noctum_desktop_core::{
 };
 use noctum_desktop_hesper::{self as hesper, Hesper};
 use noctum_desktop_selkie::Selkie;
+use noctum_desktop_talos::Talos;
 
 use crate::{
     engine::RenderOptions,
@@ -39,16 +40,18 @@ use crate::{
 pub enum InstrumentKind {
     Hesper,
     Selkie,
+    Talos,
 }
 
 impl InstrumentKind {
     /// In the order of the selector. The first is the one of a new install.
-    pub const ALL: [Self; 2] = [Self::Hesper, Self::Selkie];
+    pub const ALL: [Self; 3] = [Self::Hesper, Self::Selkie, Self::Talos];
 
     pub fn info(self) -> &'static InstrumentInfo {
         match self {
             Self::Hesper => &Hesper::INFO,
             Self::Selkie => &Selkie::INFO,
+            Self::Talos => &Talos::INFO,
         }
     }
 
@@ -57,6 +60,7 @@ impl InstrumentKind {
         match self {
             Self::Hesper => Guide::Hesper,
             Self::Selkie => Guide::Selkie,
+            Self::Talos => Guide::Talos,
         }
     }
 
@@ -74,18 +78,19 @@ impl InstrumentKind {
 
 /// Every instrument, and which one is selected. It stands for that one.
 pub struct Instruments {
-    all: [Instrument; 2],
+    all: [Instrument; 3],
     selected: InstrumentKind,
     /// Those that were selected in this run. The files of the others are left alone.
     used: Vec<InstrumentKind>,
 }
 
 impl Instruments {
-    pub fn new(hesper: Hesper, selkie: Selkie, selected: InstrumentKind) -> Self {
+    pub fn new(hesper: Hesper, selkie: Selkie, talos: Talos, selected: InstrumentKind) -> Self {
         Self {
             all: [
                 Instrument::Hesper(Box::new(hesper)),
                 Instrument::Selkie(Box::new(selkie)),
+                Instrument::Talos(Box::new(talos)),
             ],
             selected,
             used: vec![selected],
@@ -150,6 +155,7 @@ impl DerefMut for Instruments {
 pub enum Instrument {
     Hesper(Box<Hesper>),
     Selkie(Box<Selkie>),
+    Talos(Box<Talos>),
 }
 
 impl Instrument {
@@ -157,6 +163,7 @@ impl Instrument {
         match self {
             Self::Hesper(_) => InstrumentKind::Hesper,
             Self::Selkie(_) => InstrumentKind::Selkie,
+            Self::Talos(_) => InstrumentKind::Talos,
         }
     }
 
@@ -172,6 +179,7 @@ impl Instrument {
         match self {
             Self::Hesper(hesper) => RenderOptions::Hesper(hesper.engine_options()),
             Self::Selkie(_) => RenderOptions::Selkie,
+            Self::Talos(_) => RenderOptions::Talos,
         }
     }
 
@@ -180,6 +188,7 @@ impl Instrument {
         match self {
             Self::Hesper(hesper) => hesper.folder(),
             Self::Selkie(selkie) => selkie.folder(),
+            Self::Talos(talos) => talos.folder(),
         }
     }
 
@@ -190,6 +199,7 @@ impl Instrument {
         match self {
             Self::Hesper(hesper) => hesper.start(host),
             Self::Selkie(selkie) => selkie.start(host),
+            Self::Talos(talos) => talos.start(host),
         }
     }
 
@@ -200,6 +210,7 @@ impl Instrument {
         match self {
             Self::Hesper(hesper) => hesper.audio_started(host, session),
             Self::Selkie(selkie) => selkie.audio_started(host),
+            Self::Talos(talos) => talos.audio_started(host),
         }
     }
 
@@ -209,6 +220,7 @@ impl Instrument {
         match self {
             Self::Hesper(hesper) => hesper.note(note),
             Self::Selkie(selkie) => selkie.note(note),
+            Self::Talos(talos) => talos.note(note),
         }
     }
 
@@ -218,6 +230,7 @@ impl Instrument {
         match self {
             Self::Hesper(hesper) => hesper.stop_all(),
             Self::Selkie(selkie) => selkie.stop_all(),
+            Self::Talos(talos) => talos.stop_all(),
         }
     }
 
@@ -227,6 +240,7 @@ impl Instrument {
         match self {
             Self::Hesper(hesper) => hesper.midi_inputs_changed(changes),
             Self::Selkie(selkie) => selkie.midi_inputs_changed(changes),
+            Self::Talos(talos) => talos.midi_inputs_changed(changes),
         }
     }
 
@@ -236,6 +250,7 @@ impl Instrument {
         match self {
             Self::Hesper(hesper) => hesper.master_volume_changed(host),
             Self::Selkie(selkie) => selkie.master_volume_changed(host),
+            Self::Talos(talos) => talos.master_volume_changed(host),
         }
     }
 
@@ -245,6 +260,7 @@ impl Instrument {
         match self {
             Self::Hesper(hesper) => hesper.mute_changed(host),
             Self::Selkie(selkie) => selkie.mute_changed(host),
+            Self::Talos(talos) => talos.mute_changed(host),
         }
     }
 
@@ -254,6 +270,7 @@ impl Instrument {
         match self {
             Self::Hesper(hesper) => hesper.status(),
             Self::Selkie(selkie) => selkie.status(),
+            Self::Talos(talos) => talos.status(),
         }
     }
 
@@ -271,6 +288,7 @@ impl Instrument {
         match self {
             Self::Hesper(hesper) => hesper.take_keys(ctx, input, typing, host),
             Self::Selkie(selkie) => selkie.take_keys(ctx, input, typing, host),
+            Self::Talos(talos) => talos.take_keys(ctx, input, typing, host),
         }
     }
 
@@ -281,6 +299,7 @@ impl Instrument {
         match self {
             Self::Hesper(hesper) => hesper.tick(ctx, host),
             Self::Selkie(selkie) => selkie.tick(ctx, host),
+            Self::Talos(talos) => talos.tick(ctx, host),
         }
     }
 
@@ -293,6 +312,7 @@ impl Instrument {
         match self {
             Self::Hesper(hesper) => Ok(hesper.mcp(host, op)?.map(Snapshot::Hesper)),
             Self::Selkie(selkie) => Ok(selkie.mcp(host, op)?.map(Snapshot::Selkie)),
+            Self::Talos(talos) => Ok(talos.mcp(host, op)?.map(Snapshot::Talos)),
         }
     }
 
@@ -310,8 +330,11 @@ impl Instrument {
             (Self::Selkie(selkie), Snapshot::Selkie(attempt)) => {
                 Ok(selkie.apply_attempt(host, &attempt).map(Snapshot::Selkie))
             }
-            (Self::Hesper(_), attempt @ Snapshot::Selkie(_))
-            | (Self::Selkie(_), attempt @ Snapshot::Hesper(_)) => {
+            (Self::Talos(talos), Snapshot::Talos(attempt)) => {
+                Ok(talos.apply_attempt(host, &attempt).map(Snapshot::Talos))
+            }
+            // One of another instrument.
+            (_, attempt) => {
                 let name = attempt.kind().info().name;
                 Err(format!("This attempt is a sound of {name}."))
             }
@@ -324,6 +347,7 @@ impl Instrument {
         match self {
             Self::Hesper(hesper) => hesper.finish_tick(ctx, host),
             Self::Selkie(selkie) => selkie.finish_tick(ctx, host),
+            Self::Talos(talos) => talos.finish_tick(ctx, host),
         }
     }
 
@@ -332,6 +356,7 @@ impl Instrument {
         match self {
             Self::Hesper(hesper) => hesper.undo(host),
             Self::Selkie(selkie) => selkie.undo(host),
+            Self::Talos(talos) => talos.undo(host),
         }
     }
 
@@ -340,6 +365,7 @@ impl Instrument {
         match self {
             Self::Hesper(hesper) => hesper.redo(host),
             Self::Selkie(selkie) => selkie.redo(host),
+            Self::Talos(talos) => talos.redo(host),
         }
     }
 
@@ -349,6 +375,7 @@ impl Instrument {
         match self {
             Self::Hesper(hesper) => hesper.apply_keys(ctx),
             Self::Selkie(selkie) => selkie.apply_keys(ctx, host),
+            Self::Talos(talos) => talos.apply_keys(ctx, host),
         }
     }
 
@@ -357,6 +384,7 @@ impl Instrument {
         match self {
             Self::Hesper(hesper) => hesper.sound_tab(ui, host),
             Self::Selkie(selkie) => selkie.sound_tab(ui, host),
+            Self::Talos(talos) => talos.sound_tab(ui, host),
         }
     }
 
@@ -365,6 +393,7 @@ impl Instrument {
         match self {
             Self::Hesper(hesper) => hesper.sequencer_tab(ui, host),
             Self::Selkie(selkie) => selkie.sequencer_tab(ui, host),
+            Self::Talos(talos) => talos.sequencer_tab(ui, host),
         }
     }
 
@@ -375,6 +404,7 @@ impl Instrument {
         match self {
             Self::Hesper(hesper) => hesper.settings_tab(ui, list_height),
             Self::Selkie(selkie) => selkie.settings_tab(ui),
+            Self::Talos(talos) => talos.settings_tab(ui),
         }
     }
 
@@ -384,6 +414,7 @@ impl Instrument {
         match self {
             Self::Hesper(hesper) => hesper.audio_pending(),
             Self::Selkie(_) => false,
+            Self::Talos(_) => false,
         }
     }
 
@@ -393,6 +424,7 @@ impl Instrument {
         match self {
             Self::Hesper(hesper) => hesper.midi_state(),
             Self::Selkie(selkie) => selkie.midi_state(),
+            Self::Talos(talos) => talos.midi_state(),
         }
     }
 
@@ -402,6 +434,7 @@ impl Instrument {
         match self {
             Self::Hesper(hesper) => hesper.connect_midi_output(host),
             Self::Selkie(selkie) => selkie.connect_midi_output(host),
+            Self::Talos(talos) => talos.connect_midi_output(host),
         }
     }
 
@@ -412,6 +445,7 @@ impl Instrument {
         match self {
             Self::Hesper(hesper) => hesper.follow_midi_settings(host, previous),
             Self::Selkie(selkie) => selkie.follow_midi_settings(host, previous),
+            Self::Talos(talos) => talos.follow_midi_settings(host, previous),
         }
     }
 
@@ -422,6 +456,7 @@ impl Instrument {
         match self {
             Self::Hesper(hesper) => AnalysisViews::Hesper(hesper.analysis_views()),
             Self::Selkie(_) => AnalysisViews::None,
+            Self::Talos(_) => AnalysisViews::None,
         }
     }
 
@@ -432,6 +467,7 @@ impl Instrument {
         match self {
             Self::Hesper(hesper) => hesper.leave(),
             Self::Selkie(selkie) => selkie.leave(),
+            Self::Talos(talos) => talos.leave(),
         }
     }
 
@@ -441,6 +477,7 @@ impl Instrument {
         match self {
             Self::Hesper(hesper) => hesper.save(),
             Self::Selkie(selkie) => selkie.save(),
+            Self::Talos(talos) => talos.save(),
         }
     }
 
@@ -450,6 +487,7 @@ impl Instrument {
         match self {
             Self::Hesper(hesper) => hesper.close(),
             Self::Selkie(selkie) => selkie.close(),
+            Self::Talos(talos) => talos.close(),
         }
     }
 }

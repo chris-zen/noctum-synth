@@ -17,6 +17,7 @@ use noctum_desktop_core::{
 };
 use noctum_desktop_hesper as hesper;
 use noctum_desktop_selkie as selkie;
+use noctum_desktop_talos as talos;
 
 use crate::instrument::InstrumentKind;
 
@@ -90,6 +91,7 @@ impl MidiInputs {
 pub struct InstrumentInputs {
     pub hesper: hesper::MidiInput,
     pub selkie: selkie::MidiInput,
+    pub talos: talos::MidiInput,
 }
 
 impl InstrumentInputs {
@@ -100,8 +102,12 @@ impl InstrumentInputs {
         input: InputContext,
         listener: Arc<Mutex<Listener>>,
     ) -> impl FnMut(u64, &[u8]) + Send + use<> {
-        let (to_hesper, to_selkie) = (self.hesper.clone(), self.selkie.clone());
-        let (mut hesper, mut selkie) = (to_hesper.receiver(), to_selkie.receiver());
+        let to_hesper = self.hesper.clone();
+        let to_selkie = self.selkie.clone();
+        let to_talos = self.talos.clone();
+        let mut hesper = to_hesper.receiver();
+        let mut selkie = to_selkie.receiver();
+        let mut talos = to_talos.receiver();
         let mut numbers = ParameterNumbers::default();
         let mut turn = listener.lock().turn;
         move |timestamp, message| {
@@ -110,7 +116,9 @@ impl InstrumentInputs {
             let now = *listener.lock();
             if now.turn != turn {
                 turn = now.turn;
-                (hesper, selkie) = (to_hesper.receiver(), to_selkie.receiver());
+                hesper = to_hesper.receiver();
+                selkie = to_selkie.receiver();
+                talos = to_talos.receiver();
                 numbers.forget();
             }
             let whole = numbers.follow(message, now.kind.is_some());
@@ -118,6 +126,7 @@ impl InstrumentInputs {
                 Some(_) if !whole => {}
                 Some(InstrumentKind::Hesper) => input.deliver(&mut hesper, timestamp, message),
                 Some(InstrumentKind::Selkie) => input.deliver(&mut selkie, timestamp, message),
+                Some(InstrumentKind::Talos) => input.deliver(&mut talos, timestamp, message),
                 None => {}
             }
         }
@@ -187,7 +196,8 @@ mod tests {
         midi::{CutOff, InputChanges, Player, offline::OfflinePorts},
     };
     use noctum_desktop_hesper::{self as hesper, Hesper, SynthBridge};
-    use noctum_desktop_selkie::{self as selkie, EngineBridge, Selkie};
+    use noctum_desktop_selkie::{self as selkie, Selkie};
+    use noctum_desktop_talos::{self as talos, Talos};
 
     use crate::{
         instrument::InstrumentKind,
@@ -300,10 +310,13 @@ mod tests {
         let config = hesper::load_config(dir.path()).unwrap();
         let hesper = Hesper::new(SynthBridge::new(), config, &host);
         let config = selkie::load_config(dir.path()).unwrap();
-        let selkie = Selkie::new(EngineBridge::new(), config, &host);
+        let selkie = Selkie::new(selkie::EngineBridge::new(), config, &host);
+        let config = talos::load_config(dir.path()).unwrap();
+        let talos = Talos::new(talos::EngineBridge::new(), config, &host);
         InstrumentInputs {
             hesper: hesper.midi_input(),
             selkie: selkie.midi_input(),
+            talos: talos.midi_input(),
         }
     }
 }

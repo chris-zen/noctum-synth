@@ -5,6 +5,9 @@ Rev2 has two sequencers instead, a polyphonic and a gated one. Their
 [sequences](#rev2-sequences) become patterns when a program is loaded, and
 patterns that a Rev2 can play become sequences when a program is sent to one.
 
+[Talos](../instruments/talos/desktop.md#sequencer) has no layers, scales or gate rows: each
+of its note rows plays a drum, and keys neither start nor transpose a pattern.
+
 ## Patterns
 
 A pattern is a set of rows that loop together (`noctum_core::sequencer`): note

@@ -859,45 +859,53 @@ mod tests {
     #[test]
     fn oscillator_preview_matches_the_live_engine_path() {
         for sample_rate in [44_100.0, 48_000.0, 96_000.0, 192_000.0] {
-            let mut preview = OscillatorPreview::new(
-                sample_rate,
-                SourceEngineKind::Analog,
-                noctum_core::dsp::BandlimitingMethod::Blep,
-            );
-            preview.set_waveform(Waveform::Pulse);
-            preview.set_shape(0.63);
-            preview.set_frequency(220.0);
-            preview.reset();
+            for &method in SourceEngineKind::Analog.blep_methods() {
+                let mut preview =
+                    OscillatorPreview::new(sample_rate, SourceEngineKind::Analog, method);
+                preview.set_waveform(Waveform::Pulse);
+                preview.set_shape(0.63);
+                preview.set_frequency(220.0);
+                preview.reset();
 
-            let mut live = SourceEngineSlot::new(sample_rate);
-            live.select(SourceEngineKind::Analog);
-            live.set_param(ParamId::hesper_osc(OscSlot::Osc1, OscParam::Enabled), 1.0);
-            live.set_param(ParamId::hesper_osc(OscSlot::Osc2, OscParam::Enabled), 0.0);
-            live.set_param(ParamId::hesper(HesperParam::Mix), 0.0);
-            live.set_param(ParamId::hesper(HesperParam::SubLevel), 0.0);
-            live.set_param(ParamId::hesper(HesperParam::NoiseLevel), 0.0);
-            live.set_param(ParamId::hesper(HesperParam::Slop), 0.0);
-            live.set_param(ParamId::hesper_osc(OscSlot::Osc1, OscParam::NoteReset), 1.0);
-            live.set_param(ParamId::hesper_osc(OscSlot::Osc1, OscParam::KeyTrack), 1.0);
-            live.set_param(
-                ParamId::hesper_osc(OscSlot::Osc1, OscParam::Waveform),
-                Waveform::Pulse.index() as f32,
-            );
-            live.set_param(ParamId::hesper_osc(OscSlot::Osc1, OscParam::Shape), 0.63);
-            live.set_note_frequency(VoicesVecF32::splat(220.0));
-            live.note_on(0, VoicesVecF32::splat(220.0));
+                let mut live = SourceEngineSlot::new(sample_rate);
+                live.set_blep_method(method);
+                live.select(SourceEngineKind::Analog);
+                live.set_param(ParamId::hesper_osc(OscSlot::Osc1, OscParam::Enabled), 1.0);
+                live.set_param(ParamId::hesper_osc(OscSlot::Osc2, OscParam::Enabled), 0.0);
+                live.set_param(ParamId::hesper(HesperParam::Mix), 0.0);
+                live.set_param(ParamId::hesper(HesperParam::SubLevel), 0.0);
+                live.set_param(ParamId::hesper(HesperParam::NoiseLevel), 0.0);
+                live.set_param(ParamId::hesper(HesperParam::Slop), 0.0);
+                live.set_param(ParamId::hesper_osc(OscSlot::Osc1, OscParam::NoteReset), 1.0);
+                live.set_param(ParamId::hesper_osc(OscSlot::Osc1, OscParam::KeyTrack), 1.0);
+                live.set_param(
+                    ParamId::hesper_osc(OscSlot::Osc1, OscParam::Waveform),
+                    Waveform::Pulse.index() as f32,
+                );
+                live.set_param(ParamId::hesper_osc(OscSlot::Osc1, OscParam::Shape), 0.63);
+                live.set_note_frequency(VoicesVecF32::splat(220.0));
+                live.note_on(0, VoicesVecF32::splat(220.0));
 
-            for _ in 0..256 {
-                let mut preview_context = noctum_core::create_render_context!();
-                let mut live_context = noctum_core::create_render_context!();
-                let expected = {
-                    live.update_control(None, &OscillatorModulation::default(), &mut live_context);
-                    live.render_audio(&mut live_context)
+                for _ in 0..256 {
+                    let mut preview_context = noctum_core::create_render_context!();
+                    let mut live_context = noctum_core::create_render_context!();
+                    let expected = {
+                        live.update_control(
+                            None,
+                            &OscillatorModulation::default(),
+                            &mut live_context,
+                        );
+                        live.render_audio(&mut live_context)
+                    }
+                    .audio
+                    .lane(0);
+                    let actual = preview.next_sample(&mut preview_context);
+                    assert_eq!(
+                        expected.to_bits(),
+                        actual.to_bits(),
+                        "rate={sample_rate} {method:?}"
+                    );
                 }
-                .audio
-                .lane(0);
-                let actual = preview.next_sample(&mut preview_context);
-                assert_eq!(expected.to_bits(), actual.to_bits(), "rate={sample_rate}");
             }
         }
     }

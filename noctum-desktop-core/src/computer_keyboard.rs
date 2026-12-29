@@ -1,6 +1,7 @@
 //! Playing notes from the computer keyboard, laid out like the musical typing
 //! of a DAW: `A S D F G H J K L ;` are white keys from C, `W E T Y U O P` the
-//! black keys, `Z`/`X` step the octave and `C`/`V` the velocity.
+//! black keys, `Z`/`X` step the octave and `C`/`V` the velocity. For a drum
+//! instrument, the white keys hit its pads.
 //!
 //! Keys are read by position ([`egui::Event::Key::physical_key`]), so the
 //! layout is the same on any keyboard language.
@@ -39,6 +40,20 @@ const NOTE_KEYS: [Key; 17] = [
     Key::Semicolon,
 ];
 
+/// The keys of the pads, from the first.
+const PAD_KEYS: [Key; 10] = [
+    Key::A,
+    Key::S,
+    Key::D,
+    Key::F,
+    Key::G,
+    Key::H,
+    Key::J,
+    Key::K,
+    Key::L,
+    Key::Semicolon,
+];
+
 /// A note for the host to send to its instrument.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum KeyboardNote {
@@ -53,6 +68,7 @@ pub struct ComputerKeyboard {
     pub octave: i8,
     /// One of [`VELOCITY_STEPS`].
     pub velocity_step: u8,
+    pads: usize,
     held: Vec<HeldKey>,
 }
 
@@ -62,8 +78,20 @@ impl ComputerKeyboard {
             enabled,
             octave: DEFAULT_OCTAVE,
             velocity_step: DEFAULT_VELOCITY_STEP,
+            pads: 0,
             held: Vec::new(),
         }
+    }
+
+    /// From now on the keys `A S D F G H J K L ;` hit this many pads, whose number, from
+    /// 0, is the note of a [`KeyboardNote`]. With 0 they play notes. Let go of what
+    /// is held first.
+    pub fn set_pads(&mut self, pads: usize) {
+        self.pads = pads.min(PAD_KEYS.len());
+    }
+
+    pub fn plays_pads(&self) -> bool {
+        self.pads > 0
     }
 
     /// Reads one window's input and returns the notes it starts and stops.
@@ -125,6 +153,7 @@ impl ComputerKeyboard {
         let mut note = None;
         if playing {
             match key {
+                Key::Z | Key::X if self.plays_pads() => {}
                 Key::Z => self.octave = (self.octave - 1).max(*OCTAVES.start()),
                 Key::X => self.octave = (self.octave + 1).min(*OCTAVES.end()),
                 Key::C => {
@@ -172,6 +201,10 @@ impl ComputerKeyboard {
     }
 
     fn note_for(&self, key: Key) -> Option<u8> {
+        if self.plays_pads() {
+            let mut keys = PAD_KEYS[..self.pads].iter();
+            return keys.position(|pad| *pad == key).map(|pad| pad as u8);
+        }
         let semitone = NOTE_KEYS.iter().position(|candidate| *candidate == key)?;
         let octaves_up = i32::from(self.octave) - NoteNaming::Keyboard.first_octave();
         u8::try_from(octaves_up * 12 + semitone as i32)
@@ -210,7 +243,7 @@ fn is_shortcut(modifiers: Modifiers) -> bool {
 mod tests {
     use eframe::egui::{Event, Key, Modifiers, RawInput, ViewportId};
 
-    use crate::computer_keyboard::{ComputerKeyboard, KeyboardNote, OCTAVES};
+    use crate::computer_keyboard::{ComputerKeyboard, DEFAULT_OCTAVE, KeyboardNote, OCTAVES};
 
     #[test]
     fn keys_play_semitones_up_from_middle_c() {
@@ -227,6 +260,25 @@ mod tests {
         keyboard.handle(&press(Key::A), false);
 
         assert_eq!(keyboard.handle(&press(Key::A), false), []);
+    }
+
+    #[test]
+    fn the_white_keys_hit_pads() {
+        let mut keyboard = ComputerKeyboard::new(true);
+        keyboard.set_pads(8);
+        for (key, pad) in [(Key::A, 0), (Key::S, 1), (Key::K, 7)] {
+            let on = KeyboardNote::On {
+                note: pad,
+                velocity: 0.8,
+            };
+            assert_eq!(keyboard.handle(&press(key), false), [on]);
+            let off = KeyboardNote::Off { note: pad };
+            assert_eq!(keyboard.handle(&release(key), false), [off]);
+        }
+        for key in [Key::W, Key::L, Key::X] {
+            assert_eq!(keyboard.handle(&press(key), false), []);
+        }
+        assert_eq!(keyboard.octave, DEFAULT_OCTAVE);
     }
 
     #[test]

@@ -579,6 +579,15 @@ impl RowSettings {
         }
     }
 
+    /// As [`Self::for_note`], for a note that is a drum: neither keys nor the scale change
+    /// it.
+    pub fn for_drum(note: u8) -> Self {
+        Self {
+            kind: RowKind::Note { note, fixed: true },
+            ..Self::default()
+        }
+    }
+
     pub fn for_param(param: ParamSettings) -> Self {
         Self {
             kind: RowKind::Param(param),
