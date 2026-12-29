@@ -171,6 +171,7 @@ mod tests {
     use std::vec::Vec;
 
     use super::*;
+    use crate::dsp::BandlimitingMethod;
 
     /// A plain saw that passes the tone as it is.
     const SETTINGS: SawExciterSettings = SawExciterSettings {
@@ -235,6 +236,12 @@ mod tests {
     /// What is at no harmonic folded back.
     #[test]
     fn a_pulse_folds_back_little_more_than_the_wave() {
+        // PolyBLEP corrects less of each edge, and a narrow pulse, whose two
+        // edges are close, shows more of it.
+        let most_more = match DEFAULT_BANDLIMITING_METHOD {
+            BandlimitingMethod::Blep => 7.0,
+            BandlimitingMethod::PolyBlep => 9.0,
+        };
         for sample_rate in [44_100.0, 48_000.0, 96_000.0] {
             for frequency_hz in [431.0, 997.0, 2_003.0] {
                 let folded = |pulse, width| {
@@ -258,7 +265,7 @@ mod tests {
                 for width in [0.5, 0.2, 0.06] {
                     let pulse = folded(1.0, width);
                     assert!(
-                        pulse < alone + 7.0,
+                        pulse < alone + most_more,
                         "{sample_rate} {frequency_hz} Hz {width}: {pulse} {alone} dB"
                     );
                 }
