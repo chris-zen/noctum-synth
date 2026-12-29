@@ -8,7 +8,7 @@ Portable, `no_std` building blocks for virtual-analog synthesizers in Rust.
 `noctum-core` holds the parts any synthesizer could use: maths, DSP (oscillators,
 filters, envelopes, LFOs), effects, an arpeggiator, a step clock and the voice
 layout. It names no instrument. Instruments are crates of their own that depend
-on it: [`noctum-hesper`](../noctum-hesper) holds Hesper (based on the Prophet Rev2) and the Prophet '08 program importer, [`noctum-selkie`](../noctum-selkie) an exciter/resonator synth. Because Cargo does not allow a
+on it: [`noctum-hesper`](../noctum-hesper) holds Hesper (based on the Prophet Rev2) and the Prophet '08 program importer, [`noctum-selkie`](../noctum-selkie) an exciter/resonator synth, [`noctum-talos`](../noctum-talos) a drum synth. Because Cargo does not allow a
 dependency cycle, `noctum-core` cannot name an instrument: the compiler enforces
 the rule.
 
@@ -34,7 +34,7 @@ says what adding an instrument involves.
 | Module | Offers | Needs |
 |--------|--------|-------|
 | [`math`](src/math) | Scalar and SIMD maths. [`math::vector`](src/math/vector) gives logical vectors of a fixed element count over SIMD registers of any width (`Vectorised`); the voice code is written over it, so a voice block's size is independent of the SIMD width | nothing |
-| [`dsp`](src/dsp) | Oscillators, filter models, envelopes, LFO, exciters ([`dsp::exciter`](src/dsp/exciter)) and the resonators they drive ([`dsp::resonator`](src/dsp/resonator): waveguide string, modal bank, ringing filter pair, comb pair, waveguide tube with a reed), noise ([`noise`](src/dsp/noise.rs)), smoothing, limiter, master output, and effect blocks ([`dsp::effects`](src/dsp/effects): feedback and swept delays, phaser, [reverbs](src/dsp/effects/reverb/mod.rs) (Schroeder, feedback delay network, plate, hall, spring, convolution), ring modulator, saturator, high-pass) that take their settings in samples, milliseconds, hertz and gains | `math`, `profiling`, `tuning` |
+| [`dsp`](src/dsp) | Oscillators, filter models, envelopes, LFO, exciters ([`dsp::exciter`](src/dsp/exciter)) and the resonators they drive ([`dsp::resonator`](src/dsp/resonator): waveguide string, modal bank, ringing filter pair, comb pair, waveguide tube with a reed), drums ([`dsp::drum`](src/dsp/drum): analog hits, struck bodies and clouds of particles), noise ([`noise`](src/dsp/noise.rs)), smoothing, limiter, master output, and effect blocks ([`dsp::effects`](src/dsp/effects): feedback and swept delays, phaser, [reverbs](src/dsp/effects/reverb/mod.rs) (Schroeder, feedback delay network, plate, hall, spring, convolution), ring modulator, saturator, high-pass) that take their settings in samples, milliseconds, hertz and gains | `math`, `profiling`, `tuning` |
 | [`arp`](src/arp.rs) | Arpeggiator; owns `ArpMode`, `ArpSustainMode`, `ArpParams` | `pressed_keys`, `step_clock`, `tempo` |
 | [`pressed_keys`](src/pressed_keys.rs) | Held keys in press order; owns `KeyMode` | nothing |
 | [`tempo`](src/tempo.rs) | `ClockDivision`, `DEFAULT_TEMPO_BPM` | nothing |

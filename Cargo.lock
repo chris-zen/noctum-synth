@@ -2893,6 +2893,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "noctum-talos"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "noctum-core",
+ "noctum-placement",
+]
+
+[[package]]
 name = "noctum-tools"
 version = "0.1.0"
 dependencies = [
@@ -2905,6 +2914,7 @@ dependencies = [
  "noctum-parallel",
  "noctum-research",
  "noctum-selkie",
+ "noctum-talos",
  "num-complex",
  "rustfft",
  "serde",

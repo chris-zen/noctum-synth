@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Noctum — a platform of synthesisers in Rust: the instruments Hesper (based on the Prophet Rev2's architecture) and Selkie, on the desktop, Micro and Mini.
+Noctum — a platform of synthesisers in Rust: the instruments Hesper (based on the Prophet Rev2's architecture) and Selkie, on the desktop, Micro and Mini, and the drum synth Talos, which is being built.
 
 | Path | Role |
 | --- | --- |
@@ -8,6 +8,7 @@ Noctum — a platform of synthesisers in Rust: the instruments Hesper (based on 
 | [`noctum-placement/`](noctum-placement) | `#[audio_rate]` / `#[control_rate]`: which code goes in fast memory |
 | [`noctum-hesper/`](noctum-hesper) | `#![no_std]` Hesper on `noctum-core`: [`instrument`](noctum-hesper/src/instrument), [`prophet_08`](noctum-hesper/src/prophet_08), [`program`](noctum-hesper/src/program.rs) |
 | [`noctum-selkie/`](noctum-selkie) | `#![no_std]` Selkie instrument on `noctum-core`: an exciter drives a swappable resonator |
+| [`noctum-talos/`](noctum-talos) | `#![no_std]` Talos drum synth on `noctum-core`: eight voices, each with any of 13 drum models; not in the app yet |
 | [`noctum-parallel/`](noctum-parallel) | Host-only (`std`) worker pool that runs an engine's render jobs on several threads, with core pinning and `SCHED_FIFO`; names no instrument |
 | [`noctum-panel/`](noctum-panel) | `#![no_std]` front panel UI on `noctum-core` for any instrument: navigation, patch browser, parameter and settings pages, drawing, status bar, EC11 decoding from pin levels; no hardware, names no instrument |
 | [`noctum-hesper-panel/`](noctum-hesper-panel) | `#![no_std]` Hesper front panel UI on `noctum-panel`: its pages, special knobs and own views; no hardware |
@@ -44,7 +45,7 @@ Dependency direction and "which crate do I change": [`docs/dev/src/sdk/workspace
 - Before measuring or comparing DSP performance, read [the performance measurement guide](hardware/daisy/firmware/PERFORMANCE.md): timing scopes, feature flags, counter ownership, and production versus profiling builds.
 - Harness, workspace tests (`RUST_MIN_STACK`), tooling entrypoints: [`README.md` § Development](README.md#development), [`README.md` § Running](README.md#running-the-development-harness)
 - Oscillator characterisation (capture → extract): [`noctum-capture/docs/characterise-a-synth.md`](noctum-capture/docs/characterise-a-synth.md)
-- Core tests / `test-matrix`: [`noctum-core/README.md` § Tests](noctum-core/README.md#tests-and-benchmarks); instrument tests (`RUST_MIN_STACK`) and matrix: [`noctum-hesper/README.md` § Tests](noctum-hesper/README.md#tests-and-benchmarks); Selkie tests and matrix (`make test-selkie-matrix`): [`noctum-selkie/README.md` § Tests](noctum-selkie/README.md#tests)
+- Core tests / `test-matrix`: [`noctum-core/README.md` § Tests](noctum-core/README.md#tests-and-benchmarks); instrument tests (`RUST_MIN_STACK`) and matrix: [`noctum-hesper/README.md` § Tests](noctum-hesper/README.md#tests-and-benchmarks); Selkie tests and matrix (`make test-selkie-matrix`): [`noctum-selkie/README.md` § Tests](noctum-selkie/README.md#tests); Talos (`make test-talos-matrix`): [`noctum-talos/README.md` § Tests](noctum-talos/README.md#tests)
 - Front panel tests, and the golden screens that pin the Hesper panel: [`noctum-panel/README.md` § Tests](noctum-panel/README.md#tests)
 - Tool catalog & per-bin CLI: [`noctum-tools/README.md`](noctum-tools/README.md)
 - Analog-osc research Python: [`plans/analog-osc/research/scripts/`](plans/analog-osc/research/scripts)

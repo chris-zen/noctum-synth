@@ -39,6 +39,7 @@ Prophet and Rev2 are trademarks of their owners.
 | `noctum-selkie` | The Selkie instrument, `#![no_std]`, built on `noctum-core` |
 | `noctum-desktop-core` | What every instrument in the desktop app shares |
 | `noctum-desktop-hesper` | Hesper in the desktop app: panels, MIDI, patches, a library |
+| `noctum-talos` | The Talos drum synth, `#![no_std]`, built on `noctum-core`; not in the app yet |
 | `noctum-desktop-selkie` | Selkie in the desktop app: panel, MIDI, patches, a library |
 | `noctum-desktop` | Noctum, the desktop app around the instruments |
 | `noctum-tools`, `noctum-capture`, `noctum-research` | Host-only measurement, capture and oscillator research |
@@ -103,6 +104,7 @@ cargo doc --no-deps --open -p noctum-core -p noctum-hesper
 cargo run --release -p noctum-tools --bin voice_block_perf
 cargo run --release -p noctum-tools --bin filter_perf
 make test-selkie-matrix
+make test-talos-matrix
 cargo deny check advisories bans licenses sources
 ```
 

@@ -7,7 +7,7 @@ cannot name what it cannot depend on.
 | Layer | Crates | Runs on |
 | --- | --- | --- |
 | Sound parts | [`noctum-core`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-core) | everywhere (`#![no_std]`) |
-| Instruments | [`noctum-hesper`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-hesper) (modules `instrument`, `prophet_08`, `program`), [`noctum-selkie`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-selkie) | everywhere (`#![no_std]`) |
+| Instruments | [`noctum-hesper`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-hesper) (modules `instrument`, `prophet_08`, `program`), [`noctum-selkie`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-selkie), [`noctum-talos`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-talos) (drums; not in the app yet) | everywhere (`#![no_std]`) |
 | Front panel | [`noctum-panel`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-panel) (for any instrument; names none), [`noctum-hesper-panel`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-hesper-panel), [`noctum-selkie-panel`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-selkie-panel) | hardware instruments (`#![no_std]`) |
 | Desktop host | [`noctum-desktop-core`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-desktop-core) | desktop only |
 | Desktop instruments | [`noctum-desktop-hesper`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-desktop-hesper), [`noctum-desktop-selkie`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-desktop-selkie) | desktop only |
@@ -18,6 +18,7 @@ flowchart TD
     Core["noctum-core<br/>sound parts"]
     Prophet["noctum-hesper<br/>instrument"]
     Selkie["noctum-selkie<br/>instrument"]
+    Talos["noctum-talos<br/>instrument"]
     DCore["noctum-desktop-core<br/>desktop host"]
     DRev2["noctum-desktop-hesper<br/>Hesper in the app"]
     DSelkie["noctum-desktop-selkie<br/>Selkie in the app"]
@@ -28,6 +29,7 @@ flowchart TD
     PanelParts["noctum-panel<br/>front panel for any instrument"]
     Prophet --> Core
     Selkie --> Core
+    Talos --> Core
     PanelParts --> Core
     Panel --> PanelParts
     Panel --> Prophet
@@ -88,6 +90,7 @@ own host helpers in
 | An oscillator, a filter, an effect's DSP block, the arpeggiator | `noctum-core` |
 | A Hesper parameter, patch, MIDI mapping, sequencer, voice, or effect choice and knob mapping | `noctum-hesper` |
 | A Selkie parameter, patch, macro law or voice | `noctum-selkie` |
+| A Talos drum model's knobs, voice or kit | `noctum-talos` |
 | What is on Hesper's pages, its special knobs, and its views of layers, mod matrix and sequencer | `noctum-hesper-panel` |
 | What is on Selkie's pages, its model drawings and its mod matrix view | `noctum-selkie-panel` |
 | How any front panel works, looks and reads: moving between views and pages, patch browser, canvas, widgets, status bar, what a detent is worth, units | `noctum-panel` |

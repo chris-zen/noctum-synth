@@ -1,4 +1,4 @@
-.PHONY: build test check clippy fmt test-core-matrix test-hesper-matrix test-selkie-matrix factory-corpus
+.PHONY: build test check clippy fmt test-core-matrix test-hesper-matrix test-selkie-matrix test-talos-matrix factory-corpus
 .PHONY: daisy-build-micro-4 daisy-check-micro-4
 .PHONY: daisy-build-micro-1 daisy-check-micro-1
 
@@ -16,6 +16,9 @@ test-hesper-matrix:
 
 test-selkie-matrix:
 	$(MAKE) -C noctum-selkie test-matrix
+
+test-talos-matrix:
+	$(MAKE) -C noctum-talos test-matrix
 
 factory-corpus:
 	cargo run --release -p noctum-tools --bin factory_corpus_acceptance -- \

@@ -1,0 +1,40 @@
+//! Talos: a drum synth of [`VOICES`] equal voices, each of which plays any of the
+//! drums in [`Model::ALL`].
+//!
+//! ```text
+//! hit -> [ Voice: model -> drive -> level, pan ] x 8 -> [ Limiter ]
+//! ```
+//!
+//! A drum has six [`Knobs`] from 0 to 1. Four mean the same on every model and two
+//! belong to the model ([`Model::own_knobs`]). What they do in hertz and seconds is
+//! decided here (`laws`); the drums themselves are in [`noctum_core::dsp::drum`].
+//!
+//! A hit takes the settings that its voice has at that moment, and what rings goes on
+//! as it was. Voices of one choke group cut each other off.
+//!
+//! # Quick start
+//!
+//! ```
+//! use noctum_talos::{Kit, Synth};
+//!
+//! let mut engine = Synth::new(48_000.0).unwrap();
+//! engine.set_kit(&Kit::default());
+//! engine.hit(0, 1.0, 0.0);
+//!
+//! let mut stereo = [0.0; 512];
+//! engine.process_interleaved(&mut stereo, 2);
+//! ```
+
+#![no_std]
+
+mod engine;
+mod kit;
+mod laws;
+mod model;
+mod sound;
+mod voice;
+
+pub use engine::{EngineInitError, MIN_SAMPLE_RATE, Synth};
+pub use kit::{CHOKE_GROUPS, Kit, VOICES, VoiceSettings};
+pub use model::{Knobs, Model, Style};
+pub use sound::{FACTORY_SOUNDS, FactorySound};

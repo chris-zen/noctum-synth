@@ -1,0 +1,168 @@
+//! Renders the drums of Talos to WAV files, and measures what each costs.
+
+use std::{
+    error::Error,
+    fs,
+    path::{Path, PathBuf},
+    time::Instant,
+};
+
+use clap::Parser;
+
+use noctum_talos::{FACTORY_SOUNDS, FactorySound, Kit, Model, Synth, VOICES, VoiceSettings};
+
+const SAMPLE_RATE: u32 = 48_000;
+const SOFT: f32 = 0.45;
+/// Longest that a hit is rendered.
+const HIT_SECONDS: f32 = 6.0;
+
+const TEMPO_BPM: f32 = 100.0;
+const BARS: usize = 4;
+/// Two bars for each voice of the default kit, a character for a sixteenth.
+const PATTERN: [&str; VOICES] = [
+    "X..x..x.x.X...o.X..x..x.x.X...o.",
+    "....X..-.-..X..-....X..-.-..X..-",
+    "....X.......X.......X.......X...",
+    "xoooxoo.xoooxo..xoooxoo.xoooxo..",
+    "..............x...............x.",
+    "..........................xx.xXx",
+    "X...............................",
+    "..o..o..o..o.o....o..o..o..o.o..",
+];
+
+#[derive(Parser)]
+#[command(about = "Render the drums of Talos, a soft hit and a hard one of each, and a kit")]
+struct Args {
+    /// Where the WAV files go.
+    #[arg(long, default_value = "target/talos")]
+    out: PathBuf,
+    /// Write nothing, and print the share of real time that each model takes.
+    #[arg(long)]
+    cost: bool,
+}
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let args = Args::parse();
+    if args.cost {
+        print_costs()?;
+        return Ok(());
+    }
+    fs::create_dir_all(&args.out)?;
+    println!("{:<26} {:>7} {:>7}", "", "soft dB", "hard dB");
+    for (index, sound) in FACTORY_SOUNDS.iter().enumerate() {
+        let hits = [render_hit(sound, SOFT)?, render_hit(sound, 1.0)?];
+        let [soft, hard] = [&hits[0], &hits[1]].map(|hit| decibels(peak(hit)));
+        let title = format!("{} {}", sound.model.label(), sound.name);
+        println!("{title:<26} {soft:>7.1} {hard:>7.1}");
+        let name = sound.name.to_lowercase().replace(' ', "-");
+        let file = format!("{:02}_{}_{name}.wav", index + 1, sound.model.key());
+        write_wav(&args.out.join(file), &hits.concat())?;
+    }
+    write_wav(&args.out.join("kit_default.wav"), &render_kit()?)?;
+    println!("written to {}", args.out.display());
+    Ok(())
+}
+
+/// One hit until it is over.
+fn render_hit(sound: &FactorySound, velocity: f32) -> Result<Vec<f32>, Box<dyn Error>> {
+    let mut engine = engine_with(sound)?;
+    engine.hit(0, velocity, 0.0);
+    let mut samples = Vec::new();
+    let mut block = [0.0; 960];
+    while !engine.is_silent() && samples.len() < 2 * (HIT_SECONDS * SAMPLE_RATE as f32) as usize {
+        engine.process_interleaved(&mut block, 2);
+        samples.extend(block);
+    }
+    Ok(samples)
+}
+
+fn render_kit() -> Result<Vec<f32>, Box<dyn Error>> {
+    let mut engine = Synth::new(SAMPLE_RATE as f32)?;
+    engine.set_kit(&Kit::default());
+    let step = (SAMPLE_RATE as f32 * 60.0 / TEMPO_BPM / 4.0) as usize;
+    let mut samples = Vec::new();
+    let mut block = vec![0.0; 2 * step];
+    for index in 0..16 * BARS + 16 {
+        if index < 16 * BARS {
+            for (voice, steps) in PATTERN.iter().enumerate() {
+                let velocity = match steps.as_bytes()[index % steps.len()] {
+                    b'X' => 1.0,
+                    b'x' => 0.72,
+                    b'o' => 0.45,
+                    b'-' => 0.25,
+                    _ => continue,
+                };
+                engine.hit(voice, velocity, 0.0);
+            }
+        }
+        engine.process_interleaved(&mut block, 2);
+        samples.extend(&block);
+    }
+    Ok(samples)
+}
+
+/// Hits each drum eight times a second, and takes the slowest of its sounds.
+fn print_costs() -> Result<(), Box<dyn Error>> {
+    println!("Share of real time of one voice at {SAMPLE_RATE} Hz");
+    for model in Model::ALL {
+        let mut slowest: f64 = 0.0;
+        for sound in FACTORY_SOUNDS.iter().filter(|sound| sound.model == model) {
+            let mut fastest = f64::INFINITY;
+            for _ in 0..3 {
+                let mut engine = engine_with(sound)?;
+                let mut block = vec![0.0; 2 * SAMPLE_RATE as usize / 8];
+                let start = Instant::now();
+                for _ in 0..16 {
+                    engine.hit(0, 1.0, 0.0);
+                    engine.process_interleaved(&mut block, 2);
+                }
+                fastest = fastest.min(start.elapsed().as_secs_f64() / 2.0);
+            }
+            slowest = slowest.max(fastest);
+        }
+        println!("{:<8} {:>6.2} %", model.label(), 100.0 * slowest);
+    }
+    Ok(())
+}
+
+fn engine_with(sound: &FactorySound) -> Result<Synth, Box<dyn Error>> {
+    let mut engine = Synth::new(SAMPLE_RATE as f32)?;
+    let settings = VoiceSettings {
+        knobs: sound.knobs,
+        ..VoiceSettings::new(sound.model)
+    };
+    engine.set_voice(0, &settings);
+    Ok(engine)
+}
+
+fn peak(samples: &[f32]) -> f32 {
+    samples
+        .iter()
+        .fold(0.0, |peak, sample| peak.max(sample.abs()))
+}
+
+fn decibels(level: f32) -> f32 {
+    20.0 * level.max(1e-6).log10()
+}
+
+/// Two channels of 16 bits.
+fn write_wav(path: &Path, samples: &[f32]) -> std::io::Result<()> {
+    let data = samples.len() as u32 * 2;
+    let mut bytes = Vec::with_capacity(44 + data as usize);
+    bytes.extend(b"RIFF");
+    bytes.extend((36 + data).to_le_bytes());
+    bytes.extend(b"WAVEfmt ");
+    bytes.extend(16_u32.to_le_bytes());
+    bytes.extend(1_u16.to_le_bytes());
+    bytes.extend(2_u16.to_le_bytes());
+    bytes.extend(SAMPLE_RATE.to_le_bytes());
+    bytes.extend((SAMPLE_RATE * 4).to_le_bytes());
+    bytes.extend(4_u16.to_le_bytes());
+    bytes.extend(16_u16.to_le_bytes());
+    bytes.extend(b"data");
+    bytes.extend(data.to_le_bytes());
+    for sample in samples {
+        bytes.extend(((sample.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes());
+    }
+    fs::write(path, bytes)
+}

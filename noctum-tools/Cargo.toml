@@ -9,6 +9,7 @@ description = "Host-side perf, and measurement tooling for noctum-core and the i
 [dependencies]
 noctum-analysis = { path = "../noctum-analysis", version = "0.1.0" }
 noctum-selkie = { path = "../noctum-selkie" }
+noctum-talos = { path = "../noctum-talos" }
 noctum-core = { path = "../noctum-core", version = "0.1.0" }
 noctum-hesper = { path = "../noctum-hesper", version = "0.1.0", features = ["engine-all"] }
 noctum-parallel = { path = "../noctum-parallel", default-features = false }

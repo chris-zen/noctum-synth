@@ -4,6 +4,7 @@
 //! voice allocation — those live in the instrument modules.
 
 pub mod dc_blocker;
+pub mod drum;
 pub mod effects;
 pub mod envelope;
 pub mod exciter;

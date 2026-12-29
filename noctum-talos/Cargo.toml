@@ -1,0 +1,23 @@
+[package]
+name = "noctum-talos"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Talos, a drum synth of eight voices that each play any of thirteen drum models, built on noctum-core"
+
+[features]
+default = ["wide-4"]
+profiling = ["noctum-core/profiling"]
+
+# Build shapes of noctum-core, chosen through this crate.
+wide-8 = ["noctum-core/wide-8"]
+wide-4 = ["noctum-core/wide-4"]
+wide-1 = ["noctum-core/wide-1"]
+fast-math = ["noctum-core/fast-math"]
+
+[dependencies]
+noctum-placement = { path = "../noctum-placement" }
+# No drum uses its filter models, but a build needs one.
+noctum-core = { path = "../noctum-core", version = "0.1.0", default-features = false, features = ["filter-ota-lite"] }
+libm = "0.2"
