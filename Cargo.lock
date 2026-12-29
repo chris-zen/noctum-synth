@@ -2832,6 +2832,7 @@ dependencies = [
  "noctum-core",
  "noctum-hesper",
  "noctum-panel",
+ "png",
  "u8g2-fonts",
 ]
 

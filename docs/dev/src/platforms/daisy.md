@@ -30,10 +30,10 @@ There is one *profile* for each instrument:
 
 | Profile | Voices | Sound runs at | Stack and Split | Oscillator | Reverb |
 | --- | --: | --- | --- | --- | --- |
-| [`micro-1`](../../guide/products/micro-1.html) | 1 | 48 kHz | one layer plays | Analog | FDN 8 |
+| [`micro-1`](../../guide/hardware/micro.html) | 1 | 48 kHz | one layer plays | Analog | FDN 8 |
 | `micro-3` | 3 | 32 kHz | one layer plays | Fast | FDN 8 |
-| [`micro-4`](../../guide/products/micro-4.html) | 4 | 24 kHz | two layers of 2 voices | Analog | FDN 8 |
-| [`micro-6`](../../guide/products/micro-6.html) | 6 | 24 kHz | two layers of 3 voices | Fast | FDN 4 |
+| [`micro-4`](../../guide/hardware/micro.html) | 4 | 24 kHz | two layers of 2 voices | Analog | FDN 8 |
+| [`micro-6`](../../guide/hardware/micro.html) | 6 | 24 kHz | two layers of 3 voices | Fast | FDN 4 |
 
 All four use the Analog OTA Lite filter, send 48 kHz audio out, and drive the
 front panel screen. `micro-6` is the default model.

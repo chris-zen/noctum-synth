@@ -30,4 +30,5 @@ heapless = "0.9"
 u8g2-fonts = "0.7"
 
 [dev-dependencies]
+png = "0.18"
 noctum-panel = { path = "../noctum-panel", default-features = false, features = ["testing"] }

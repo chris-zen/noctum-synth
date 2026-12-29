@@ -1,7 +1,6 @@
 # Parameter Guide
 
-This page describes controls by their musical purpose. The SDK section covers
-the Rust parameter identifiers used by hosts.
+This page describes controls by their musical purpose. [Where each control is](panel.md) depends on how you play.
 
 ## Oscillators and mixer
 
@@ -29,8 +28,7 @@ the Rust parameter identifiers used by hosts.
 | Velocity | Make harder notes create more filter movement. |
 | Audio modulation | Add oscillator-1-rate modulation for aggressive, inharmonic tones. |
 
-The filter oversampling setting is an engine-quality choice exposed by the
-development application. It is not a normal patch-performance control.
+Filter oversampling is a setting of the app and the Mini, not of a patch.
 
 ## Envelopes and stereo
 

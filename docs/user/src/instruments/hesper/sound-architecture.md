@@ -52,7 +52,7 @@ drift.
 The hardware guides do not publish the timing curve. This implementation maps
 values 1–127 logarithmically from approximately 1 ms to 16 seconds; value 0
 bypasses Glide. The curve is isolated so measured Rev2 timings can replace it
-without changing patch or MIDI behavior.
+without changing patches.
 
 ## Filter and amplifier
 
@@ -70,6 +70,14 @@ without duplicating the signal.
 
 ## Polyphony
 
-The instrument has 16 voices. For a player, a voice is simply one independently
-articulated note. Internally, the engine renders them in blocks, but that
-implementation detail does not change patch behavior or the 16-note limit.
+Hesper has up to 16 voices. For a player, a voice is simply one independently
+articulated note. The desktop and the Mini have 16; the Micro has fewer.
+
+## Playing behavior
+
+A new key takes an idle voice, then a released one. If every voice is held, the
+oldest is replaced. The same note again retriggers its voice.
+
+Velocity shapes loudness and filter when those amounts are above zero. Pitch
+bend, mod wheel, pressure, breath, foot controller and expression can each be
+modulation sources, and the sustain pedal holds released notes.

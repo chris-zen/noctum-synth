@@ -30,7 +30,7 @@ most 24 bytes.
 | `SetModulation { target, slot, route }` | Replace a whole modulation route. `ModRoute::slot()` gives the slot: 0 to 7 for the free routes, 8 to 12 for those with a fixed source. `route` comes from `ModMatrixSlot::into()`. |
 | `SetModulationSource`, `SetModulationDestination`, `SetModulationAmount` | Update one field of a route, as incremental protocols such as NRPN do. `ModulationParam::message()` builds them. A fixed source stays as it is. |
 | `SetUnisonChord` | Replace a layer's chord-memory voicing. |
-| `EditPattern { target, edit }` | Change a layer's [patterns](../../../guide/instruments/hesper/sequencers.html#patterns) while they play. A `BankEdit` selects, inserts, duplicates or removes one, or has a `PatternEdit` for one: set one step, set, insert or remove one row, or set the loop, what keys do, or the scale. `PatternBank::edits_to` lists the edits between two sets of patterns. |
+| `EditPattern { target, edit }` | Change a layer's [patterns](../../../guide/features/sequencer.html#patterns) while they play. A `BankEdit` selects, inserts, duplicates or removes one, or has a `PatternEdit` for one: set one step, set, insert or remove one row, or set the loop, what keys do, or the scale. `PatternBank::edits_to` lists the edits between two sets of patterns. |
 | `RunSequencer { target, command }` | Start, continue or stop the layer's pattern. `Synth::pattern_position` and `sequencer_running` tell what it does. |
 | `RecordPattern { target, recording }` | Start or stop the recording of a layer's keys, see below. |
 | `SetEditLayer` | Choose the layer that `LayerTarget::Edit` reaches; in Normal mode it is also the one that plays. |
@@ -61,7 +61,7 @@ key, label, range or choices. `GlobalParam::from_message` reads one back.
 While a layer records, the host calls
 `pop_recorded_key` after every render, hands the keys to a `PatternRecorder` next to its
 own copy of the patterns, and sends the edits that come out as `EditPattern`. See
-[Recording notes](../../../guide/instruments/hesper/sequencers.html#recording-notes).
+[Recording notes](../../../guide/features/sequencer.html#recording-notes).
 
 The engine ignores a message that carries a NaN, or a number Hesper does not
 have. It also ignores the choice of a filter model or source engine that the
@@ -77,11 +77,11 @@ has no dependency on MIDI or device-specific protocols.
 ### Programs with patterns
 
 `apply_patch_with_patterns` and `change_program_with_patterns` load a `Patch`
-together with its `ProgramPatterns`, the [patterns](../../../guide/instruments/hesper/sequencers.html#patterns) of
+together with its `ProgramPatterns`, the [patterns](../../../guide/features/sequencer.html#patterns) of
 both layers. `apply_patch` and `change_program` load a program without any.
 
 `Program` is a patch with its patterns, and `StoredProgram` a patch with the
-[sequences of a Rev2](../../../guide/instruments/hesper/sequencers.html#rev2-sequences), as SysEx and the patch record
+[sequences of a Rev2](../../../guide/features/sequencer.html#rev2-sequences), as SysEx and the patch record
 have them. `StoredProgram::write_patterns` fills a `ProgramPatterns`, and
 `Program::to_stored` goes back and says which layers' patterns do not fit.
 

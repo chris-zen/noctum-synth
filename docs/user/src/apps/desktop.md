@@ -1,17 +1,11 @@
-# Application: Development Harness
+# The Desktop App
 
-Noctum (`noctum-desktop`) is the desktop development harness for the synthesizer: one
-window for every instrument: the Prophet Rev2 and [Selkie](selkie.md). It is for
-auditioning patches, testing MIDI behavior, selecting devices, and watching
-real-time analysis while the engine evolves. It is deliberately not positioned
-as the end-user product or a reusable host SDK.
-
-The application uses `eframe` and `egui` for its UI, CPAL for real-time audio,
-and `midir` for MIDI input and output. It saves patch and settings state between
-runs and shows live voice and timing status. A setting in the config file that
-this build cannot read, such as a filter model added by a newer build, falls
-back to its default for the run, is reported on the console, and is written
-back unchanged when the config is saved. So is one it does not know at all.
+One window plays every instrument: [Hesper](../instruments/hesper/overview.md) and
+[Selkie](../instruments/selkie/overview.md). This page is what they share;
+[Hesper on the Desktop](../instruments/hesper/desktop.md) and
+[Selkie on the Desktop](../instruments/selkie/desktop.md) have each one's controls.
+To start it, see the [quick start](../overview.md#quick-start-on-a-computer).
+A setting in the config file that a build does not know is kept as it is.
 
 ## Main views
 
@@ -38,11 +32,11 @@ takes.
   load/save/send, layer mode (Normal, Stack, or Split), and sequencer transport
   shared with the Sequencer view.
 - **Sequencer** is for writing, recording and playing the patterns of a layer.
-  [Sequencers](../instruments/hesper/sequencers.md#desktop-editor)
+  [Sequencers](../features/sequencer.md#desktop-editor)
   describes the editor and its keys.
 - **Settings** configures how the harness talks to the outside world: MIDI,
   audio devices, sample rate, and host preferences. Start here when wiring
-  controllers, a Rev2-compatible device, or comparing hardware audio against
+  controllers, a hardware synth, or comparing hardware audio against
   the software engine.
 - **Analysis** is a detached viewport for spectrum and signal inspection (see
   below). Its open state and geometry are restored between runs.
@@ -147,7 +141,7 @@ Nothing plays while a text field has focus or while Cmd, Ctrl or Alt is held.
 The first part of Settings is the app's: MIDI ports and clock, audio devices and
 sample rate, the optional MCP server that
 lets an AI client design sounds (see [AI Sound Design](mcp.md)), and the theme.
-Below it, under the name of the instrument, are the settings of that. The Prophet Rev2 has
+Below it, under the name of the instrument, are the settings of that. Hesper has
 Multi Mode, filter oversampling and voicing, the reverb algorithm, the modulation
 rate (sample rate divided by 1 to 128) and the number of
 [render threads](#render-threads).
@@ -170,7 +164,7 @@ channel releases held notes.
 
 **Patches** lets an input load programs: with a SysEx dump, or with
 [Bank Select and Program Change](../instruments/hesper/midi-spec.md#program-change-on-the-desktop)
-on its channel, which pick a patch from the Rev2 factory banks of the library.
+on its channel, which pick a patch from the Rev2 factory banks of Hesper's library.
 **Control** has no effect on these. One undo brings back what a Program Change
 replaced.
 
@@ -197,7 +191,7 @@ selected one, and its knobs change nothing.
 | Bank Select and Program Change | With **Patches** | Moved to the output's channel |
 | The same, on a channel the input does not listen to | No | No |
 | The same, in Multi Mode | From the two channels of the layers | Layer A's on the output's channel, layer B's on the next; after 16 comes 1 |
-| SysEx | With **Patches** | Only what the selected instrument's hardware reads: for the Rev2 that of the Rev2 or the Prophet '08, for Selkie its own |
+| SysEx | With **Patches** | Only what the selected instrument's hardware reads: for Hesper that of the Rev2 or the Prophet '08, for Selkie its own |
 | Clock, Start, Continue and Stop | From the clock source, as Slave | From the clock source, unless the app is Master |
 | Other system messages | No | As they are |
 | Anything from the synth's own input | As above | No |
@@ -223,10 +217,10 @@ MIDI input marked as the clock source and shows the live effective BPM in the
 Sequencer bar without overwriting the patch's local BPM; Off or Master restores
 that editable local value.
 
-**MIDI Output Clock**, which only the Rev2 has, configures a connected Rev2-compatible device through
+**MIDI Output Clock**, which only Hesper has, configures a connected Rev2-compatible device through
 global NRPN 4099. Off, Slave, and Slave No S/S are active; Master and Slave
 Thru are future work and disabled for Daisy. Realtime messages can be used
-locally, forwarded, or both. In harness Master mode, incoming realtime clock
+locally, forwarded, or both. In Master mode, incoming realtime clock
 is not forwarded, so a second clock stream cannot compete with the generated
 one. The desired output mode and patch are replayed after output reconnection.
 
@@ -249,7 +243,7 @@ nothing; the extra threads are room for heavy ones. How it works is in
 
 Open the window with the **Analysis** button in the top bar. It is a
 detached egui viewport with three tabs: Real Time, which every instrument has, and
-two that are there while the Rev2 is selected. Only **Real Time** consumes live audio
+two that are there while Hesper is selected. Only **Real Time** consumes live audio
 from the engine; the design tabs render offline probes used while developing
 DSP.
 
@@ -307,10 +301,10 @@ resonances use a sine-probe measurement instead of a small impulse.
 
 ## MIDI
 
-The Rev2 MIDI handling (CC and NRPN input, SysEx program import, output
+Hesper's MIDI handling (CC and NRPN input, SysEx program import, output
 synchronisation) is described with the instrument, in
 [MIDI Handling and Preset Import](../../developers/instruments/hesper/midi-handling.html), and
-Selkie's with [its page](selkie.md#midi).
+Selkie's with [its page](../instruments/selkie/midi.md).
 
 ## Running it
 

@@ -3,14 +3,14 @@
 Noctum runs on different hardware platforms, each with its own build
 environment, toolchain, and flashing procedure. Instrument characteristics for
 each model — voice count, sample rate, physical I/O — are documented in the
-[Models](../../guide/products/overview.html) section.
+[Models](../../guide/hardware/overview.html) section.
 
 ## Platforms
 
 | Platform | Model | Build system | Toolchain |
 | --- | --- | --- | --- |
-| Daisy Seed 1.1 | [Micro 6](../../guide/products/micro-6.html), [Micro 4](../../guide/products/micro-4.html), [Micro 1](../../guide/products/micro-1.html) | Cargo (Rust) | `thumbv7em-none-eabihf` |
-| Orange Pi Zero 2W (1 GB) | [Mini](../../guide/products/mini.html) | Buildroot + Docker | `aarch64-unknown-linux-gnu` |
+| Daisy Seed 1.1 | [Micro 6](../../guide/hardware/micro.html), [Micro 4](../../guide/hardware/micro.html), [Micro 1](../../guide/hardware/micro.html) | Cargo (Rust) | `thumbv7em-none-eabihf` |
+| Orange Pi Zero 2W (1 GB) | [Mini](../../guide/hardware/mini.html) | Buildroot + Docker | `aarch64-unknown-linux-gnu` |
 | Raspberry Pi 4 | Development only | Buildroot + Docker | `aarch64-unknown-linux-gnu` |
 
 ## Shared architecture

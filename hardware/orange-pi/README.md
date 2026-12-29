@@ -103,11 +103,11 @@ failure for a further 20 s or so.
 
 The macOS host should expose **Noctum Mini** as a MIDI device and as a
 two-channel, 48 kHz USB audio input. For audio and MIDI setup, see the
-[Noctum Mini guide](../../docs/user/src/products/mini.md#first-boot-on-the-orange-pi-zero-2w).
+[Noctum Mini guide](../../docs/user/src/hardware/mini.md#first-boot-on-the-orange-pi-zero-2w).
 
 ## Wi-Fi setup and recovery
 
-Follow the [Noctum Mini setup steps](../../docs/user/src/products/mini.md#set-up-wi-fi)
+Follow the [Noctum Mini setup steps](../../docs/user/src/hardware/mini.md#set-up-wi-fi)
 to join the WPA2 hotspot and use the captive portal. Each unit's setup SSID
 ends in the last six hex digits of its Wi-Fi MAC address. The password is
 generated independently and stored with permissions `0600` in

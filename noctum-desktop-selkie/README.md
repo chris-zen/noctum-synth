@@ -10,7 +10,7 @@ lives in [`noctum-desktop-core`](../noctum-desktop-core).
 cargo run --release -p noctum-desktop
 ```
 
-How to play it is in the book: [Selkie in the app](../docs/user/src/apps/selkie.md).
+How to play it is in the book: [Selkie in the app](../docs/user/src/instruments/selkie/desktop.md).
 
 | Path | Contents |
 | --- | --- |
@@ -28,7 +28,7 @@ How to play it is in the book: [Selkie in the app](../docs/user/src/apps/selkie.
 ## MIDI
 
 The messages Selkie answers to and sends are in the book:
-[MIDI](../docs/user/src/apps/selkie.md#midi).
+[MIDI](../docs/user/src/instruments/selkie/desktop.md#midi).
 
 ## Where files are kept
 

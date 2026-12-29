@@ -20,7 +20,7 @@ Normal. Micro 4 and Micro 6 do the same with their two voice blocks and two
 effects regions (`layers-2`). A one-layer engine (Micro 1) stores both layers
 but assigns its pool and one effects region to only the selected layer.
 
-The [patterns](../../../guide/instruments/hesper/sequencers.html#patterns) of a program are not in the engine or in
+The [patterns](../../../guide/features/sequencer.html#patterns) of a program are not in the engine or in
 the `Patch`. The engine holds a reference to memory of the host, one
 `ProgramPatterns` for both layers, and passes each layer its own `PatternBank` on
 every frame.

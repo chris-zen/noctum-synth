@@ -17,10 +17,10 @@ counts and form factors, one shared engine.
 
 | Model | Platform | Voices | Status |
 | --- | --- | --- | --- |
-| [Micro 6](docs/user/src/products/micro-6.md) (default) | Daisy Seed 1.1 | 6 | Supported |
-| [Micro 4](docs/user/src/products/micro-4.md) | Daisy Seed 1.1 | 4 | Supported |
-| [Micro 1](docs/user/src/products/micro-1.md) | Daisy Seed 1.1 | 1 | Supported |
-| [Mini](docs/user/src/products/mini.md) | Orange Pi Zero 2W | 16 | In development |
+| [Micro 6](docs/user/src/hardware/micro.md) (default) | Daisy Seed 1.1 | 6 | Supported |
+| [Micro 4](docs/user/src/hardware/micro.md) | Daisy Seed 1.1 | 4 | Supported |
+| [Micro 1](docs/user/src/hardware/micro.md) | Daisy Seed 1.1 | 1 | Supported |
+| [Mini](docs/user/src/hardware/mini.md) | Orange Pi Zero 2W | 16 | In development |
 
 ## How it fits together
 
