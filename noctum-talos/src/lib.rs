@@ -12,6 +12,11 @@
 //! A hit takes the settings that its voice has at that moment, and what rings goes on
 //! as it was. Voices of one choke group cut each other off.
 //!
+//! A sequencer plays patterns on the voices ([`Program`]): a row of notes for each voice
+//! ([`drum_pattern`]), and rows that move a parameter from step to step. Keys only play
+//! drums, so [`free_from_keys`] is what a pattern says about them. [`midi`] says what MIDI
+//! messages do.
+//!
 //! # Quick start
 //!
 //! ```
@@ -28,13 +33,22 @@
 #![no_std]
 
 mod engine;
+mod global_param;
 mod kit;
 mod laws;
+pub mod midi;
 mod model;
+mod param;
+mod program;
 mod sound;
 mod voice;
 
 pub use engine::{EngineInitError, MIN_SAMPLE_RATE, Synth};
-pub use kit::{CHOKE_GROUPS, Kit, VOICES, VoiceSettings};
+pub use global_param::{GLOBAL_PARAMS, GlobalParam};
+pub use kit::{CHOKE_GROUPS, FIRST_VOICE_NOTE, Kit, VOICES, VoiceSettings};
 pub use model::{Knobs, Model, Style};
+pub use param::{PARAMS, ParamId, VoiceParam, pattern_target, pattern_target_index};
+pub use program::{FIRST_ROW_NOTE, Program, drum_pattern, drum_row, free_from_keys, voice_of_row};
+#[cfg(feature = "serde")]
+pub use program::{PROGRAM_SCHEMA_VERSION, ProgramFile};
 pub use sound::{FACTORY_SOUNDS, FactorySound};

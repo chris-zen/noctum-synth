@@ -7,17 +7,24 @@ publish = false
 description = "Talos, a drum synth of eight voices that each play any of thirteen drum models, built on noctum-core"
 
 [features]
-default = ["wide-4"]
+default = ["wide-4", "serde", "large-patterns"]
+serde = ["dep:serde", "noctum-core/serde"]
 profiling = ["noctum-core/profiling"]
 
 # Build shapes of noctum-core, chosen through this crate.
 wide-8 = ["noctum-core/wide-8"]
 wide-4 = ["noctum-core/wide-4"]
 wide-1 = ["noctum-core/wide-1"]
+large-patterns = ["noctum-core/large-patterns"]
 fast-math = ["noctum-core/fast-math"]
 
 [dependencies]
 noctum-placement = { path = "../noctum-placement" }
 # No drum uses its filter models, but a build needs one.
 noctum-core = { path = "../noctum-core", version = "0.1.0", default-features = false, features = ["filter-ota-lite"] }
+heapless = "0.9"
 libm = "0.2"
+serde = { version = "1", features = ["derive"], optional = true, default-features = false }
+
+[dev-dependencies]
+serde_json = "1"

@@ -2896,9 +2896,12 @@ dependencies = [
 name = "noctum-talos"
 version = "0.1.0"
 dependencies = [
+ "heapless",
  "libm",
  "noctum-core",
  "noctum-placement",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

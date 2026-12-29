@@ -72,6 +72,7 @@ impl Hit {
                 hands: 2 + (6.0 * first) as usize,
                 gap_seconds: between(0.006, 0.024, shape),
                 looseness: 0.6 * shape,
+                crowd: (2.0 * shape - 1.0).max(0.0),
                 tail_seconds: between(0.03, 0.6, decay),
                 tail: 0.25 + 0.75 * second,
                 air: between(0.08, 0.9, bright),
@@ -136,11 +137,13 @@ impl Hit {
                         tension: 0.5,
                         bloom: 0.0,
                         loose: LooseParts {
-                            count: 3 + (12.0 * second) as usize,
+                            count: (3 + (12.0 * second) as usize).max(10),
                             mass: between(0.05, 0.01, second),
                             return_hz: between(9.0, 60.0, second),
                             gap: between(0.000_01, 0.000_08, second),
                             level: 1.8 * first,
+                            // Wires lie tight; what hangs loose is a chain.
+                            ring: (1.0 - second / 0.6).max(0.0),
                         },
                     },
                 )
@@ -180,6 +183,7 @@ impl Hit {
                         return_hz: 14.0,
                         gap: 0.000_02,
                         level: 0.72 * second,
+                        ring: 0.0,
                     }
                 } else {
                     LooseParts::default()

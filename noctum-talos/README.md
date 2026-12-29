@@ -5,15 +5,20 @@ voices, and each plays any of thirteen drum models. `#![no_std]`.
 *Layer: instruments. See the [workspace map](../docs/dev/src/sdk/workspace.md).*
 
 ```text
-hit -> [ Voice: model -> drive -> level, pan ] x 8 -> [ Limiter ]
+MIDI notes, patterns -> [ Voice: model -> drive -> level, pan ] x 8 -> [ Limiter ]
 ```
 
-It is being built: there is no sequencer, MIDI, effects or coupling between voices
-yet, and it is not in the desktop app. `noctum-tools`' `talos_render` writes WAV files.
+It is being built: there are no effects, factory kits or coupling between voices yet,
+and it is not in the desktop app. `noctum-tools`' `talos_render` writes WAV files.
 
 | File | Contents |
 | --- | --- |
-| [`engine.rs`](src/engine.rs) | `Synth`: hits and settings in, audio out; choke groups |
+| [`engine.rs`](src/engine.rs) | `Synth`: hits, control messages and settings in, audio out; choke groups, tempo |
+| [`engine/pattern.rs`](src/engine/pattern.rs) | Playing, editing and recording the patterns, and what they move |
+| [`program.rs`](src/program.rs) | `Program`, a kit with its patterns; the rows of a new pattern; `ProgramFile`, its form in a file (feature `serde`) |
+| [`param.rs`](src/param.rs) | `ParamId` and `PARAMS`, the parameters of a kit for hosts, and the numbers of those that patterns move |
+| [`global_param.rs`](src/global_param.rs) | Master volume and MIDI clock mode, which no program stores |
+| [`midi.rs`](src/midi.rs) | What MIDI messages mean, the same for every host |
 | [`kit.rs`](src/kit.rs) | `Kit`, the settings of the voices, and the default one |
 | [`model.rs`](src/model.rs) | `Model`, the drums, and `Knobs` |
 | [`laws.rs`](src/laws.rs) | What the knobs and the velocity mean in hertz and seconds, and the level of each model |
@@ -31,12 +36,12 @@ own. All go from 0 to 1.
 | --- | --- | --- | --- |
 | Kick | Analog | Clean to saturated | Punch (pitch drop), Click |
 | Snare | Analog | Drum to noise | Snap, Bend |
-| Clap | Analog | Tight to loose | Hands, Tail |
+| Clap | Analog | Tight to loose, then to a crowd | Hands, Tail |
 | Hat | Analog | Metallic to noise | Spread, Attack |
 | Tom | Analog | Round to hollow | Bend, Noise |
 | Bell | Analog | Two squares to phase modulation | Interval, Strike |
 | Skin | Modal | Struck in the centre to the edge | Bend, Mallet (soft to hard) |
-| Wires | Modal | Struck in the centre to the edge | Wires, Tightness |
+| Wires | Modal | Struck in the centre to the edge | Wires, Tightness (chains to wires) |
 | Bar | Modal | Wood to metal to glass | Position, Mallet |
 | Plate | Modal | Small and thin to large and heavy | Bloom, Rattle |
 | Drops | Particle | Drips to splash | Density, Scatter |
@@ -52,6 +57,35 @@ own. All go from 0 to 1.
 A hit takes the knobs of its voice at that moment; level, pan and drive also move what
 sounds. A hit chokes the other voices of its choke group: a hand on a body, a fast fade
 of the rest.
+
+## Patterns
+
+Talos plays the patterns of the shared sequencer (`noctum_core::sequencer`). A program has
+one kit; its patterns vary it with parameter rows.
+
+- **Rows.** A new pattern has one row for each voice. The notes of these rows, 36 to 43, are
+  internal and have nothing to do with the MIDI notes of the voices.
+- **Steps.** Pitch is in semitones from the voice's Tune. A slide moves a modal drum that
+  still rings to the new pitch without a blow; other drums are hit. The length of a step
+  means nothing.
+- **Parameter rows** move the knobs, level, pan or drive of a voice; a hit starts with the
+  values of its step. The kit itself stays as it is.
+- **Keys** do not run or transpose patterns.
+- **Recording** writes a played drum into the row of its voice. The host's
+  `PatternRecorder` needs `fixed_rows`.
+
+## MIDI
+
+| Message | Effect |
+| --- | --- |
+| Notes 0 to 15 | Select pattern 1 to 16, at the end of the loop or at once, as the host asks. Just after the first beat the new pattern takes the loop over. One that does not exist does nothing |
+| Notes 16 to 127 | Hit the voices that have the note. The default kit has 36 kick, 38 snare, 39 clap, 42 and 46 hats, 41 skin, 49 plate, 80 drops |
+| CC 7 | Master volume |
+| CC 70 to 77 | Levels of voices 1 to 8, unless the host maps them otherwise |
+| CC 120, 123 | Stop the patterns; 120 also cuts off all sound |
+| Clock, Start, Continue, Stop | Tempo and transport, in the modes that follow them |
+
+Program Change is left to the host, as it loads a program.
 
 ## Tests
 

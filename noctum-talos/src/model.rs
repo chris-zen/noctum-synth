@@ -1,6 +1,11 @@
 //! The drums a voice can play, and their knobs.
 
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
+
 /// A drum. Files hold it by its [key](Self::key).
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Model {
     Kick,
@@ -82,6 +87,26 @@ impl Model {
         }
     }
 
+    /// The MIDI note that plays it in a kit that does not say otherwise, as near to
+    /// General MIDI as there is one.
+    pub const fn default_note(self) -> u8 {
+        match self {
+            Self::Kick => 36,
+            Self::Snare => 38,
+            Self::Clap => 39,
+            Self::Hat => 42,
+            Self::Tom => 45,
+            Self::Bell => 56,
+            Self::Skin => 41,
+            Self::Wires => 40,
+            Self::Bar => 76,
+            Self::Plate => 49,
+            Self::Drops => 80,
+            Self::Bubbles => 78,
+            Self::Grains => 70,
+        }
+    }
+
     /// What the two knobs of [`Knobs::own`] are called.
     pub const fn own_knobs(self) -> [&'static str; 2] {
         match self {
@@ -114,6 +139,7 @@ pub enum Style {
 }
 
 /// The knobs of a drum, each from 0 to 1.
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Knobs {
     /// Pitch or size.

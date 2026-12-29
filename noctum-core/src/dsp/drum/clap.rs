@@ -11,6 +11,8 @@ pub const MAX_CLAP_HANDS: usize = 8;
 const BURST_SECONDS: f32 = 0.005;
 const BAND_GAIN: f32 = 1.6;
 const AIR_GAIN: f32 = 0.6;
+/// The time in which a crowd claps, over that of hands that take turns.
+const CROWD_SPAN: f32 = 0.6;
 /// Corner of the air over the pitch of the hands.
 const AIR_RATIO: f32 = 3.5;
 
@@ -25,6 +27,9 @@ pub struct ClapSettings {
     /// Time from one to the next, and how much later each may come, as a share of it.
     pub gap_seconds: f32,
     pub looseness: f32,
+    /// From hands that take turns, 0, to a crowd, 1, whose claps fall anywhere in the
+    /// same time, some softer than others, in a room that is heard from the first on.
+    pub crowd: f32,
     /// What rings on after the last one, and how loud it starts, from 0 to 1.
     pub tail_seconds: f32,
     pub tail: f32,
@@ -36,6 +41,9 @@ pub struct ClapSettings {
 pub struct Clap {
     /// The samples at which hands meet. What is not used is never reached.
     bursts: [u32; MAX_CLAP_HANDS],
+    levels: [f32; MAX_CLAP_HANDS],
+    /// Level of the room after each hand, from 0 to 1.
+    room: [f32; MAX_CLAP_HANDS],
     last_burst: u32,
     position: u32,
     burst: Decay,
@@ -63,11 +71,31 @@ impl Clap {
             let seconds = settings.gap_seconds * (hand as f32 + late);
             *burst = (seconds * sample_rate) as u32;
         }
+        let crowd = settings.crowd.clamp(0.0, 1.0);
+        let mut levels = [1.0; MAX_CLAP_HANDS];
+        let mut room = [0.0; MAX_CLAP_HANDS];
+        room[hands - 1] = 1.0;
+        if crowd > 0.0 {
+            let span = CROWD_SPAN * settings.gap_seconds * (hands - 1) as f32;
+            // The first hand stays on the beat.
+            for hand in 1..hands {
+                let anywhere = span * random.f32() * sample_rate;
+                let turn = bursts[hand] as f32;
+                bursts[hand] = (turn + crowd * (anywhere - turn)) as u32;
+                levels[hand] = 1.0 - 0.6 * crowd * random.f32();
+            }
+            bursts[..hands].sort_unstable();
+            for (hand, level) in room[..hands - 1].iter_mut().enumerate() {
+                *level = crowd * (hand + 1) as f32 / hands as f32;
+            }
+        }
         Self {
             last_burst: bursts[..hands].iter().copied().max().unwrap_or(0),
             bursts,
+            levels,
+            room,
             position: 0,
-            burst: Decay::new(0.0, BURST_SECONDS, sample_rate),
+            burst: Decay::new(0.0, BURST_SECONDS * (1.0 + crowd), sample_rate),
             tail: Decay::new(0.0, settings.tail_seconds, sample_rate),
             tail_level: settings.tail,
             air: AIR_GAIN * settings.air,
@@ -80,11 +108,11 @@ impl Clap {
     #[audio_rate]
     pub fn next_sample(&mut self) -> f32 {
         if self.position <= self.last_burst {
-            if self.bursts.contains(&self.position) {
-                self.burst.raise_to(1.0);
-            }
-            if self.position == self.last_burst {
-                self.tail.raise_to(self.tail_level);
+            for hand in 0..MAX_CLAP_HANDS {
+                if self.bursts[hand] == self.position {
+                    self.burst.raise_to(self.levels[hand]);
+                    self.tail.raise_to(self.tail_level * self.room[hand]);
+                }
             }
             self.position += 1;
         }
@@ -116,6 +144,7 @@ mod tests {
         hands: 4,
         gap_seconds: 0.02,
         looseness: 0.0,
+        crowd: 0.0,
         tail_seconds: 0.1,
         tail: 0.2,
         air: 0.3,
@@ -134,6 +163,34 @@ mod tests {
                 let time = 0.02 * hand as f32;
                 assert!(part(time) > 3.0 * part(time + 0.015), "{rate}: hand {hand}");
             }
+        }
+    }
+
+    #[test]
+    fn a_crowd_leaves_no_silence_between_its_hands() {
+        let rate = 48_000.0;
+        for seed in 0..8 {
+            let settings = ClapSettings {
+                hands: 8,
+                looseness: 0.6,
+                crowd: 1.0,
+                tail: 0.7,
+                tail_seconds: 0.3,
+                ..SETTINGS
+            };
+            let mut clap = Clap::new(settings, rate, seed);
+            assert_eq!(clap.bursts[0], 0);
+            let end = clap.last_burst as usize;
+            let played = play(&mut clap, Clap::next_sample, Clap::is_over, rate, 5.0);
+            let parts = played[..end]
+                .as_chunks::<480>()
+                .0
+                .iter()
+                .map(|part| rms(part));
+            let (softest, loudest) = parts.fold((f32::MAX, 0.0_f32), |(low, high), part| {
+                (low.min(part), high.max(part))
+            });
+            assert!(softest > 0.05 * loudest, "{seed}: {softest} {loudest}");
         }
     }
 

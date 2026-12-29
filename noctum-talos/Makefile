@@ -1,8 +1,8 @@
 export RUST_MIN_STACK ?= 16777216
 
-# The build shapes that the drums can be built in: SIMD width and math.
-FEATURES_wide4 = wide-4
-FEATURES_wide4-fast = wide-4,fast-math
+# The build shapes that it can be built in: SIMD width, math and the size of patterns.
+FEATURES_wide4 = wide-4,large-patterns,serde
+FEATURES_wide4-fast = wide-4,fast-math,large-patterns,serde
 FEATURES_wide1-fast = wide-1,fast-math
 
 MATRIX = wide4 wide4-fast wide1-fast

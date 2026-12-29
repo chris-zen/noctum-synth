@@ -119,6 +119,8 @@ pub struct LooseParts {
     pub gap: f32,
     /// How loud their own rattle is.
     pub level: f32,
+    /// From dry clicks, 0, to parts that ring as links of a chain do, 1.
+    pub ring: f32,
 }
 
 /// The body of one voice.
@@ -216,6 +218,14 @@ impl DrumBody {
         settings.contact_seconds.max(2.0 * self.step_seconds)
     }
 
+    /// Goes on ringing with other settings, without a blow. Nothing happens at rest.
+    #[control_rate]
+    pub fn retune(&mut self, settings: &BodySettings) {
+        if !self.asleep && self.settings != Some(*settings) {
+            self.set(settings);
+        }
+    }
+
     /// Lays a hand on it until the next blow.
     pub fn damp(&mut self) {
         self.damped = true;
@@ -295,11 +305,19 @@ impl DrumBody {
         }
         let hand = if self.damped { self.hand } else { 1.0 };
         let mut rattle = 0.0;
+        let mut ringing = 0.0;
+        let ring = self
+            .settings
+            .as_ref()
+            .map_or(0.0, |settings| settings.loose.ring);
         for part in &mut self.parts[..self.part_count] {
             let shape = &part.shape[..count];
             let (body_way, body_speed) = (dot(shape, way), dot(shape, speed));
             part.speed *= hand;
             let push = part.push(body_way, body_speed, dt);
+            if ring > 0.0 {
+                ringing += part.ring(push, hand, dt);
+            }
             if push > 0.0 {
                 rattle += push;
                 add_scaled(force, &part.shape[..count], -push * part.mass);
@@ -327,8 +345,9 @@ impl DrumBody {
         {
             rattle *= settings.loose.mass;
             self.rattle_low += self.rattle_corner * (rattle - self.rattle_low);
-            let highs = (rattle - self.rattle_low) * settings.loose.level * RATTLE_GAIN;
-            heard += F32(highs).tanh().as_f32();
+            let clicks = (rattle - self.rattle_low) * RATTLE_GAIN * (1.0 - CLICK_LOSS * ring);
+            let links = ringing * settings.loose.mass * RING_GAIN * ring;
+            heard += F32((clicks + links) * settings.loose.level).tanh().as_f32();
         }
         heard
     }
@@ -446,9 +465,11 @@ impl DrumBody {
     fn set_parts(&mut self, settings: &BodySettings, used: usize, random: &mut DspRng) {
         let loose = settings.loose;
         self.part_count = loose.count.min(MAX_LOOSE_PARTS);
+        let mut links = DspRng::new(BODY_SEED, 11);
         for part in &mut self.parts[..self.part_count] {
             let swing = TAU * loose.return_hz * (0.6 + 0.8 * random.f32());
             let contact = TAU * (2_500.0 + 3_500.0 * random.f32());
+            let link = TAU * (2_200.0 + 5_000.0 * links.f32());
             *part = LoosePart {
                 shape: random_shape(used, random),
                 mass: loose.mass,
@@ -457,6 +478,10 @@ impl DrumBody {
                 rest: -loose.gap * (0.4 + random.f32()),
                 return_stiffness: swing * swing,
                 contact_stiffness: contact * contact,
+                ring_way: 0.0,
+                ring_speed: 0.0,
+                ring_stiffness: link * link,
+                ring_fall: speed_fall(RING_SECONDS, self.step_seconds),
             };
             part.settle();
         }
@@ -488,6 +513,11 @@ const QUIETEST_PEAK: f32 = 0.2;
 const RATTLE_PEAK: f32 = 0.6;
 /// Brings the push of the loose parts to the level of the modes.
 const RATTLE_GAIN: f32 = 0.012;
+/// The same for parts that ring, and how much of the click they lose.
+const RING_GAIN: f32 = 5.0;
+const CLICK_LOSS: f32 = 0.9;
+/// The ring of a part, to 60 dB down.
+const RING_SECONDS: f32 = 0.12;
 /// Sets how far a plate has to move for its points to harden, in radians a second.
 const BLOOM_SPEED: f32 = TAU * 170.0;
 const BODY_SEED: u64 = 77;
@@ -548,6 +578,10 @@ struct LoosePart {
     rest: f32,
     return_stiffness: f32,
     contact_stiffness: f32,
+    ring_way: f32,
+    ring_speed: f32,
+    ring_stiffness: f32,
+    ring_fall: f32,
 }
 
 impl LoosePart {
@@ -559,6 +593,10 @@ impl LoosePart {
         rest: 0.0,
         return_stiffness: 0.0,
         contact_stiffness: 0.0,
+        ring_way: 0.0,
+        ring_speed: 0.0,
+        ring_stiffness: 0.0,
+        ring_fall: 0.0,
     };
 
     /// Lies still against a body at rest.
@@ -568,6 +606,17 @@ impl LoosePart {
             self.return_stiffness / (self.return_stiffness + self.contact_stiffness).max(1.0);
         self.way = self.rest * share;
         self.speed = 0.0;
+        self.ring_way = 0.0;
+        self.ring_speed = 0.0;
+    }
+
+    /// Moves its own ring on by a step under a push, and returns the speed of it.
+    #[inline]
+    fn ring(&mut self, push: f32, hand: f32, dt: f32) -> f32 {
+        let force = push - self.ring_stiffness * self.ring_way;
+        self.ring_speed = (self.ring_speed + dt * force) * self.ring_fall * hand;
+        self.ring_way += dt * self.ring_speed;
+        self.ring_speed
     }
 
     /// Moves on by a step, and returns the push of the body on it, over its mass.
@@ -699,6 +748,7 @@ mod tests {
             return_hz: 0.0,
             gap: 0.0,
             level: 0.0,
+            ring: 0.0,
         },
     };
     const PLATE: BodySettings = BodySettings {
@@ -716,6 +766,7 @@ mod tests {
         return_hz: 45.0,
         gap: 0.000_03,
         level: 1.0,
+        ring: 0.0,
     };
 
     #[test]
@@ -866,6 +917,53 @@ mod tests {
         assert!(play(&mut body) < 0.01 * open);
         body.strike(&PLATE, 1.0);
         assert!(play(&mut body) > 0.5 * open);
+    }
+
+    #[test]
+    fn links_ring_where_wires_click() {
+        // How far the peaks of the highs stand out of them.
+        let crest = |ring| {
+            let loose = LooseParts {
+                count: 10,
+                mass: 0.05,
+                return_hz: 10.0,
+                gap: 0.000_01,
+                level: 1.5,
+                ring,
+            };
+            let mut body = DrumBody::new(48_000.0);
+            body.strike(&BodySettings { loose, ..SKIN }, 1.0);
+            let played: Vec<f32> = (0..9_600).map(|_| body.next_sample()).collect();
+            let highs = played.windows(3).map(|at| at[0] - 2.0 * at[1] + at[2]);
+            let (peak, power) = highs.fold((0.0_f32, 0.0), |(peak, power), high| {
+                (peak.max(high.abs()), power + high * high)
+            });
+            peak / libm::sqrtf(power / 9_600.0)
+        };
+        assert!(
+            crest(1.0) < 0.7 * crest(0.0),
+            "{} {}",
+            crest(1.0),
+            crest(0.0)
+        );
+    }
+
+    #[test]
+    fn it_takes_another_pitch_without_a_blow() {
+        let rate = 48_000.0;
+        let mut body = DrumBody::new(rate);
+        let higher = BodySettings {
+            frequency_hz: 150.0,
+            ..SKIN
+        };
+        body.retune(&higher);
+        assert!(body.is_over());
+        body.strike(&SKIN, 1.0);
+        (0..4_800).for_each(|_| _ = body.next_sample());
+        body.retune(&higher);
+        let played: Vec<f32> = (0..14_400).map(|_| body.next_sample()).collect();
+        let at = |hz| partial(&played, hz, rate, 0.0, 0.25);
+        assert!(at(150.0) > 5.0 * at(100.0), "{} {}", at(150.0), at(100.0));
     }
 
     #[test]

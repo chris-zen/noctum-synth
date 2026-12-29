@@ -9,7 +9,8 @@ use std::{
 
 use clap::Parser;
 
-use noctum_talos::{FACTORY_SOUNDS, FactorySound, Kit, Model, Synth, VOICES, VoiceSettings};
+use noctum_core::control::TransportCommand;
+use noctum_talos::{FACTORY_SOUNDS, FactorySound, Model, Program, Synth, VOICES, VoiceSettings};
 
 const SAMPLE_RATE: u32 = 48_000;
 const SOFT: f32 = 0.45;
@@ -76,28 +77,34 @@ fn render_hit(sound: &FactorySound, velocity: f32) -> Result<Vec<f32>, Box<dyn E
     Ok(samples)
 }
 
+/// The default kit, played by its sequencer.
 fn render_kit() -> Result<Vec<f32>, Box<dyn Error>> {
-    let mut engine = Synth::new(SAMPLE_RATE as f32)?;
-    engine.set_kit(&Kit::default());
-    let step = (SAMPLE_RATE as f32 * 60.0 / TEMPO_BPM / 4.0) as usize;
-    let mut samples = Vec::new();
-    let mut block = vec![0.0; 2 * step];
-    for index in 0..16 * BARS + 16 {
-        if index < 16 * BARS {
-            for (voice, steps) in PATTERN.iter().enumerate() {
-                let velocity = match steps.as_bytes()[index % steps.len()] {
-                    b'X' => 1.0,
-                    b'x' => 0.72,
-                    b'o' => 0.45,
-                    b'-' => 0.25,
-                    _ => continue,
-                };
-                engine.hit(voice, velocity, 0.0);
-            }
+    let mut program = Program::default();
+    program.kit.bpm = TEMPO_BPM;
+    let pattern = program.patterns.selected_mut();
+    pattern.repeat.length = PATTERN[0].len() as u16;
+    for (row, steps) in pattern.rows.iter_mut().zip(PATTERN) {
+        row.settings.step_count = steps.len() as u8;
+        for (step, character) in row.note_steps_mut().iter_mut().zip(steps.bytes()) {
+            step.on = character != b'.';
+            step.velocity = match character {
+                b'X' => 127,
+                b'x' => 91,
+                b'o' => 57,
+                _ => 32,
+            };
         }
-        engine.process_interleaved(&mut block, 2);
-        samples.extend(&block);
     }
+    let mut engine = Synth::with_patterns(SAMPLE_RATE as f32)?;
+    engine.set_kit(&program.kit);
+    engine.set_patterns(Some(Box::new(program.patterns)));
+    engine.run_patterns(TransportCommand::Start);
+    let bar = (SAMPLE_RATE as f32 * 4.0 * 60.0 / TEMPO_BPM) as usize;
+    let mut samples = vec![0.0; 2 * bar * (BARS + 1)];
+    let (played, tail) = samples.split_at_mut(2 * bar * BARS);
+    engine.process_interleaved(played, 2);
+    engine.run_patterns(TransportCommand::Stop);
+    engine.process_interleaved(tail, 2);
     Ok(samples)
 }
 

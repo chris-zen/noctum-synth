@@ -6,7 +6,7 @@ use noctum_placement::{audio_rate, control_rate};
 use crate::{
     kit::VoiceSettings,
     laws::{Drum, Hit},
-    model::Style,
+    model::{Model, Style},
 };
 
 /// How fast a sound that another replaces fades, and one that is choked.
@@ -21,7 +21,8 @@ const DRIVE_GAIN: f32 = 8.0;
 pub(crate) struct Voice {
     sample_rate: f32,
     settings: VoiceSettings,
-    style: Style,
+    /// What the last hit played.
+    playing: Model,
     one_shot: Option<OneShot>,
     body: DrumBody,
     cloud: ParticleCloud,
@@ -29,6 +30,8 @@ pub(crate) struct Voice {
     /// Of a one-shot that is choked, from 1.
     choke: Option<f32>,
     choke_fall: f32,
+    /// A choke laid a hand on the body.
+    damped: bool,
     /// What a sound that was replaced left, on its way to 0.
     rest: [f32; 2],
     rest_fall: f32,
@@ -48,7 +51,7 @@ impl Voice {
         let mix = mix_of(&settings);
         Self {
             sample_rate,
-            style: settings.model.style(),
+            playing: settings.model,
             settings,
             one_shot: None,
             body: DrumBody::new(sample_rate),
@@ -56,6 +59,7 @@ impl Voice {
             gain: 0.0,
             choke: None,
             choke_fall: fall(CHOKE_SECONDS),
+            damped: false,
             rest: [0.0; 2],
             rest_fall: fall(REST_SECONDS),
             last: [0.0; 2],
@@ -68,6 +72,11 @@ impl Voice {
 
     pub fn settings(&self) -> &VoiceSettings {
         &self.settings
+    }
+
+    #[cfg(test)]
+    pub fn hit_count(&self) -> u64 {
+        self.seed & 0xffff_ffff
     }
 
     /// The knobs and the model wait for the next hit.
@@ -84,10 +93,12 @@ impl Voice {
         }
         let hit = Hit::new(model, knobs, velocity, semitones);
         // Bodies and clouds go on under a new hit of their own. All else is replaced.
-        if model.style() != self.style || model.style() == Style::Analog || self.choke.is_some() {
+        let style = model.style();
+        if style != self.playing.style() || style == Style::Analog {
             self.replace();
         }
-        self.style = model.style();
+        self.playing = model;
+        self.damped = false;
         self.gain = hit.gain;
         self.seed += 1;
         let (rate, seed) = (self.sample_rate, self.seed);
@@ -112,16 +123,39 @@ impl Voice {
         };
     }
 
+    /// Moves a body that rings to another pitch, without a blow. Any other drum is hit.
+    #[control_rate]
+    pub fn slide(&mut self, velocity: f32, semitones: f32) {
+        let VoiceSettings { model, knobs, .. } = self.settings;
+        let rings = !self.damped && !self.body.is_over();
+        if model != self.playing || !rings {
+            self.hit(velocity, semitones);
+        } else if let Drum::Body { settings, .. } = Hit::new(model, knobs, velocity, semitones).drum
+        {
+            self.body.retune(&settings);
+        }
+    }
+
+    /// Ends it at once, with a click.
+    pub fn stop(&mut self) {
+        self.replace();
+        self.rest = [0.0; 2];
+        self.last = [0.0; 2];
+    }
+
     /// Ends it as another voice of its choke group does: a hand on a body, and a fast
     /// fade of the rest.
     pub fn choke(&mut self) {
-        match self.style {
+        match self.playing.style() {
             Style::Analog => {
                 if self.one_shot.is_some() && self.choke.is_none() {
                     self.choke = Some(1.0);
                 }
             }
-            Style::Modal => self.body.damp(),
+            Style::Modal => {
+                self.damped = true;
+                self.body.damp();
+            }
             Style::Particle => self.cloud.cut(CHOKE_SECONDS),
         }
     }
@@ -136,7 +170,7 @@ impl Voice {
     /// Adds the next sample to `output`, left and right.
     #[audio_rate]
     pub fn add_next(&mut self, output: &mut [f32; 2]) {
-        let mut sample = match self.style {
+        let mut sample = match self.playing.style() {
             Style::Analog => [self.next_of_one_shot(); 2],
             Style::Modal => [self.body.next_sample(); 2],
             Style::Particle => self.cloud.next_sample().into(),
@@ -243,10 +277,7 @@ mod tests {
 
     use std::{vec, vec::Vec};
 
-    use crate::{
-        model::{Knobs, Model},
-        sound::FACTORY_SOUNDS,
-    };
+    use crate::{model::Knobs, sound::FACTORY_SOUNDS};
 
     use super::*;
 
@@ -368,6 +399,25 @@ mod tests {
             voice.hit(0.01, 0.0);
             let after = play(&mut voice, 0.01);
             assert!(step(&before, &after) <= largest_step(&before), "{model:?}");
+        }
+    }
+
+    #[test]
+    fn a_slide_moves_a_body_that_rings_and_hits_all_else() {
+        for model in Model::ALL {
+            let mut voice = voice(model, model.default_knobs(), RATE);
+            voice.slide(1.0, 0.0);
+            let hit = peak(&play(&mut voice, 0.05));
+            assert!(hit > 0.3, "{model:?}: {hit}");
+            play(&mut voice, 0.05);
+            let before = peak(&play(&mut voice, 0.02));
+            voice.slide(1.0, 5.0);
+            let after = peak(&play(&mut voice, 0.02));
+            if model.style() == Style::Modal {
+                assert!(after < 1.5 * before, "{model:?}: {before} {after}");
+            } else {
+                assert!(after > 0.3, "{model:?}: {after}");
+            }
         }
     }
 
