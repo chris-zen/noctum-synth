@@ -553,15 +553,20 @@ cargo run --release -p noctum-tools --bin selkie_loudness -- --max-spread 25
 
 ## Factory patches
 
-`FACTORY_PATCHES` are 33 patches in the folders Bass, Lead, Wind, Keys, Pluck,
-Mallet, Pad and Arp, with every exciter and every resonator in at least one. They are
+`FACTORY_PATCHES` are 64 patches in the folders Arp, Bass, FX, Keys, Lead, Mallet,
+Pad, Pluck and Wind. Between them they use every exciter, every resonator and every
+setting of each, and 35 of the 36 pairs: the mallet with no resonator is too quiet to
+stand beside the others. They are
 constants of the crate, so a host needs neither files nor `serde` to have them;
 the desktop app writes them into its library's `Factory` folder.
 A name starts with a number and the folder, as in `008-BASS-Round Bass`, and the array
-is in that order. The numbers skip those of patches that were dropped.
+is in that order, which is what a MIDI program change counts. 001 to 039 go folder
+by folder and skip the numbers of patches that were dropped; 040 to 070 go folder by
+folder again.
 
-Each comes with a [`Sequence`](src/factory/sequence.rs): notes and rows that move
-parameters, in steps of their own length so that they drift against each other.
+Each comes with a [`Sequence`](src/factory/sequence.rs): notes, in Poly several rows
+of them for chords, and rows that move parameters, in steps of their own length and
+direction so that they drift against each other.
 `FactoryPatch::program` gives the patch with it as a pattern. Most run free: Play
 starts them, keys transpose them, and while stopped the keys play the sound. The
 arpeggiated ones have rows that run while the arpeggiator plays.

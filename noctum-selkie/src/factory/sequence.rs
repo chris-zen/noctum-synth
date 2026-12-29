@@ -2,9 +2,9 @@
 //! constant, and made into a [`Pattern`] when a host wants it.
 
 use noctum_core::sequencer::{
-    NoteStep, NoteValue, ParamSettings, ParamStep, ParamTarget, Pattern, PatternEdit, PatternLoop,
-    PatternName, Percent, Rate, RateFeel, RowSettings, RunMode, Scale, ScaleKind, ScaleSettings,
-    StepLength, Swing, Transpose,
+    Direction, NoteStep, NoteValue, ParamSettings, ParamStep, ParamTarget, Pattern, PatternEdit,
+    PatternLoop, PatternName, Percent, Rate, RateFeel, RowSettings, RunMode, Scale, ScaleKind,
+    ScaleSettings, StepLength, Swing, Transpose,
 };
 
 use crate::{param::ParamId, pattern_target::pattern_target_index};
@@ -103,6 +103,8 @@ pub struct Lane {
     pub every: NoteValue,
     /// Whether it moves to each value instead of jumping there.
     pub glide: bool,
+    /// The order the values are played in.
+    pub direction: Direction,
     /// Percent, -100 to 100, or [`HOLD`].
     pub values: &'static [i8],
 }
@@ -121,10 +123,19 @@ pub struct Sequence {
     pub swing: u8,
     /// Empty for a patch whose arpeggiator plays the notes.
     pub notes: &'static [Step],
+    /// Further rows of notes beside `notes`, for chords in Poly.
+    pub also: &'static [&'static [Step]],
     pub lanes: &'static [Lane],
 }
 
 impl Sequence {
+    /// The rows of notes, the first one first.
+    pub fn note_rows(&self) -> impl Iterator<Item = &'static [Step]> {
+        core::iter::once(self.notes)
+            .chain(self.also.iter().copied())
+            .filter(|notes| !notes.is_empty())
+    }
+
     /// The pattern that plays it.
     pub fn pattern(&self, name: &str) -> Pattern {
         let mut pattern = Pattern {
@@ -138,14 +149,16 @@ impl Sequence {
                 scale: self.scale.map(|kind| Scale { root: 0, kind }),
                 fit: self.scale.is_some(),
             };
+        }
+        for notes in self.note_rows() {
             let settings = RowSettings {
-                step_count: self.notes.len() as u8,
+                step_count: notes.len() as u8,
                 rate: straight(self.every),
                 swing: Swing::from_percent(f32::from(self.swing)),
                 ..RowSettings::for_note(self.root)
             };
             let row = add_row(&mut pattern, settings);
-            for (step, written) in (0..).zip(self.notes) {
+            for (step, written) in (0..).zip(notes) {
                 let value = NoteStep {
                     on: written.on,
                     slide: written.slide,
@@ -164,6 +177,7 @@ impl Sequence {
             let settings = RowSettings {
                 step_count: lane.values.len() as u8,
                 rate: straight(lane.every),
+                direction: lane.direction,
                 ..RowSettings::for_param(ParamSettings {
                     target: ParamTarget::Destination(pattern_target_index(lane.target)),
                     amount: Percent::from_percent(f32::from(lane.amount)),
