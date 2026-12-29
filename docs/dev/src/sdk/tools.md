@@ -13,6 +13,7 @@ cargo run --release -p noctum-tools --bin <name> -- [args]
 | Filters, reverbs, sample rates | `filter_measurements`, `filter_survey`, `reverb_lab`, `sample_rate_quality` |
 | Oscillator research | `analog_osc_research`, `generate_wavetable_bank`, `wavetable_listening_samples`, `osc_engine_null`, `control_divisor_null` |
 | Selkie | `selkie_render` (WAV demos), `selkie_loudness` |
+| Landing page sounds | `hesper_demo`, `selkie_render --sequences` |
 | Programs | `factory_corpus_acceptance`, `export_rev2_patches`, `retrieve_rev2_program` |
 | Audio analysis | `separate` |
 

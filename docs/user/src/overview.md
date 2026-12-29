@@ -16,7 +16,8 @@ your computer and on **hardware** of their own.
 
 ## Quick start on a computer
 
-With [Rust](https://rustup.rs) installed:
+With [Rust](https://rustup.rs) 1.93 or newer installed, and on Linux the
+development packages of ALSA, udev, GTK 3, xkbcommon and XCB:
 
 ```sh
 git clone https://github.com/chris-zen/noctum-synth

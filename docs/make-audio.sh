@@ -3,6 +3,8 @@
 # change of an engine that is meant to be heard. Needs cargo and ffmpeg.
 set -eu
 cd "$(dirname "$0")/.."
+# Leftovers of an earlier run would hide a patch that is gone or renamed.
+rm -rf target/hesper-demo target/selkie/sequences target/selkie-low
 cargo run -q --release -p noctum-tools --bin hesper_demo
 cargo run -q --release -p noctum-tools --bin selkie_render -- --sequences
 cargo run -q --release -p noctum-tools --bin selkie_render -- --sequences \
@@ -14,7 +16,7 @@ encode() {
 for name in pad bass pluck; do
     encode "target/hesper-demo/hesper-$name.wav" "hesper-$name"
 done
-encode "target/selkie/sequences/Pad/Bowed Glass.wav" selkie-bowed-glass
+encode "target/selkie/sequences/Pad/029-PAD-Bowed Glass.wav" selkie-bowed-glass
 # These two an octave down. In reserve: Pluck/Koto Bend and Pluck/Nylon Run.
-encode "target/selkie-low/sequences/Pluck/Chorus Harp.wav" selkie-chorus-harp
-encode "target/selkie-low/sequences/Wind/Breath Flute.wav" selkie-breath-flute
+encode "target/selkie-low/sequences/Pluck/032-PLUCK-Chorus Harp.wav" selkie-chorus-harp
+encode "target/selkie-low/sequences/Wind/037-WIND-Breath Flute.wav" selkie-breath-flute

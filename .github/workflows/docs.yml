@@ -41,6 +41,9 @@ concurrency:
 env:
   MDBOOK_VERSION: "0.5.4"
   MDBOOK_MERMAID_VERSION: "0.17.0"
+  # The panel tests that draw the pictures compare pixels recorded on ARM; see
+  # the same flag in ci.yml.
+  RUSTFLAGS: "-C target-feature=+fma"
 
 jobs:
   build:

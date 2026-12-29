@@ -37,11 +37,10 @@ them. The **control encoder** moves around. Each encoder can be pushed.
 
 ## Shortcuts
 
-Holding the control encoder's push acts as Shift.
+Holding the control encoder's push acts as Shift for the value encoders.
 
 | Gesture | Does |
 | --- | --- |
-| Shift + control click | Edit the other layer |
 | Shift + value encoder 1 turn | Edit layer A (left) or B (right) |
 | Shift + value push 1, 2, 3, 4 | Go to Patches, Parameters, Mod Matrix, Sequencer |
 
@@ -62,6 +61,9 @@ Settings.
 | 46 to 49 | Value encoder 1 to 4 push | 127 down, 0 up |
 | 50 | Sequencer start and stop | 127 toggles |
 | 51 | Shift | 127 down, 0 up |
+
+With this Shift, unlike the held encoder, Shift and a control click edits the
+other layer.
 
 Relative values are two's complement: 1 is one click clockwise, 127 one
 anticlockwise. These controllers then never reach the instrument.

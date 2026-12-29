@@ -26,15 +26,13 @@ no such view.
 The bar at the bottom shows how many voices sound and how long the audio callback
 takes.
 
-- **Sound** is the sound-design view: oscillators, filter, envelopes, LFOs,
-  modulation and effects. Use it to audition and shape patches
-  while the engine is running. It also exposes a **Patches** bar for program
-  load/save/send, layer mode (Normal, Stack, or Split), and sequencer transport
-  shared with the Sequencer view.
+- **Sound** is the sound-design view of the selected instrument, with a
+  **Patches** bar to load, save and send programs, its layers and the sequencer's
+  transport.
 - **Sequencer** is for writing, recording and playing the patterns of a layer.
   [Sequencers](../features/sequencer.md#desktop-editor)
   describes the editor and its keys.
-- **Settings** configures how the harness talks to the outside world: MIDI,
+- **Settings** configures how the app talks to the outside world: MIDI,
   audio devices, sample rate, and host preferences. Start here when wiring
   controllers, a hardware synth, or comparing hardware audio against
   the software engine.
@@ -368,8 +366,8 @@ your own there as you like.
 
 | Folder | Contents |
 |---|---|
-| `Factory/Prophet-Rev2/Bank 1`–`Bank 4` | Rev2 factory programs, read-only in the app |
-| `Factory/Prophet-08/Bank 1`, `Bank 2` | Prophet '08 programs, read-only in the app |
+| `Factory/Prophet-Rev2/Bank 1`–`Bank 4` | Rev2 factory programs, read-only unless **Edit factory patches** is ticked |
+| `Factory/Prophet-08/Bank 1`, `Bank 2` | Prophet '08 programs, the same |
 | `Imports/` | Received programs that have no factory slot |
 
 The first start after an update moves factory files that sit directly in

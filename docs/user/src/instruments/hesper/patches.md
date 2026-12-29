@@ -10,7 +10,8 @@ Patches are files in the library (see
 import programs, turn on **Patches** for a MIDI input in Settings and send it a
 Rev2 or Prophet '08 `.syx` file. Rev2 factory banks land in
 `Factory/Prophet-Rev2`, Prophet '08 banks in `Factory/Prophet-08`, both
-read-only, and everything else in `Imports/`.
+read-only unless **Edit factory patches** is ticked in **Settings** >
+**General**, and everything else in `Imports/`.
 
 ## Micro
 
