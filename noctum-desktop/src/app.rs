@@ -109,6 +109,8 @@ impl App {
             render,
             devices,
         } = audio;
+        let mut keyboard = ComputerKeyboard::new(host.desktop.window.computer_keyboard);
+        keyboard.set_pads(instrument.info().pads);
         // Before the first keys are taken for the tab.
         host.fit_tab(instrument.info());
         let window = &host.desktop.window;
@@ -140,7 +142,7 @@ impl App {
                 window.analysis_viewport,
             ),
             main_viewport: RootViewport::from_config(window.main_viewport),
-            keyboard: ComputerKeyboard::new(window.computer_keyboard),
+            keyboard,
             instrument,
             midi_inputs,
             mcp,
@@ -186,6 +188,7 @@ impl App {
     /// Makes `kind` the instrument on the screen and in the settings of the inputs.
     fn point_to(&mut self, kind: InstrumentKind) {
         self.instrument.select(kind);
+        self.keyboard.set_pads(kind.info().pads);
         self.midi_inputs.follow(&self.host.desktop.midi, kind);
         self.mcp.select(kind);
         self.host.fit_tab(kind.info());

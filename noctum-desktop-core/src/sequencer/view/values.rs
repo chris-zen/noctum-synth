@@ -35,7 +35,7 @@ pub(super) enum StepValue {
 
 impl StepValue {
     /// In the order of the number keys.
-    pub(super) const ALL: [Self; 6] = [
+    const ALL: [Self; 6] = [
         Self::Velocity,
         Self::Pitch,
         Self::Length,
@@ -43,6 +43,19 @@ impl StepValue {
         Self::Repeat,
         Self::Chance,
     ];
+
+    /// Without the length, which a drum decides itself.
+    const OF_DRUMS: [Self; 5] = [
+        Self::Velocity,
+        Self::Pitch,
+        Self::Offset,
+        Self::Repeat,
+        Self::Chance,
+    ];
+
+    pub(super) const fn all(drums: bool) -> &'static [Self] {
+        if drums { &Self::OF_DRUMS } else { &Self::ALL }
+    }
 
     pub(super) const fn name(self) -> &'static str {
         match self {
@@ -55,9 +68,10 @@ impl StepValue {
         }
     }
 
-    pub(super) fn text(self, settings: &RowSettings, step: &NoteStep) -> String {
+    pub(super) fn text(self, settings: &RowSettings, step: &NoteStep, drums: bool) -> String {
         match self {
             Self::Velocity => step.velocity.to_string(),
+            Self::Pitch if drums => signed(f32::from(step.pitch)),
             Self::Pitch => played_note(settings, step),
             Self::Length => format!("{}", (step.length.steps() * 100.0).round() / 100.0),
             Self::Offset => match step.offset.percent().round() as i32 {
@@ -216,17 +230,20 @@ fn next_multiple(value: f32, increment: f32, delta: i8) -> f32 {
 }
 
 /// Steps that a note fills: its own and every other one it reaches into, up to
-/// the last of `steps`.
-pub(super) fn note_steps(steps: &[NoteStep], step: usize) -> usize {
+/// the last of `steps`. A drum fills only its own.
+pub(super) fn note_steps(steps: &[NoteStep], step: usize, drums: bool) -> usize {
+    if drums {
+        return 1;
+    }
     (steps[step].length.steps().ceil() as usize).min(steps.len() - step)
 }
 
 /// The step whose note fills `step` too, or that step itself.
-pub(super) fn note_over(row: &PatternRow, step: usize) -> Option<usize> {
+pub(super) fn note_over(row: &PatternRow, step: usize, drums: bool) -> Option<usize> {
     let steps = row.note_steps();
     let steps = &steps[..steps.len().min(row.settings.step_count.into())];
     let start = steps.get(..=step)?.iter().rposition(|step| step.on)?;
-    (start + note_steps(steps, start) > step).then_some(start)
+    (start + note_steps(steps, start, drums) > step).then_some(start)
 }
 
 /// How high the bar of a note is, of 1.
@@ -261,6 +278,13 @@ pub(super) fn played_note(settings: &RowSettings, step: &NoteStep) -> String {
     }
 }
 
+/// What a row plays: a drum, or else a note.
+pub(super) fn row_name(host: &impl SequencerHost, note: u8) -> String {
+    let mut drums = host.drums().into_iter();
+    let drum = drums.find(|drum| drum.note == note);
+    drum.map_or_else(|| note_name(note), |drum| drum.name)
+}
+
 pub(super) fn note_name(note: u8) -> String {
     NoteNaming::Keyboard.name(i32::from(note))
 }
@@ -269,7 +293,7 @@ pub(super) fn target_name(host: &impl SequencerHost, target: ParamTarget) -> Str
     match target {
         ParamTarget::Off => "No destination".to_owned(),
         ParamTarget::Destination(destination) => match host.destination(destination) {
-            Some(destination) => destination.name.to_owned(),
+            Some(destination) => destination.name.into_owned(),
             None => "Unknown destination".to_owned(),
         },
         ParamTarget::GlideTime { row } => format!("Glide time, row {}", row + 1),

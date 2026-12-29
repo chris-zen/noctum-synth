@@ -26,6 +26,7 @@ use noctum_desktop_core::{
 };
 use noctum_desktop_hesper::Hesper;
 use noctum_desktop_selkie::Selkie;
+use noctum_desktop_talos::Talos;
 
 use crate::{
     instrument::InstrumentKind,
@@ -75,7 +76,13 @@ fn bars_with_a_long_name_match() {
 
 #[test]
 fn nothing_in_the_bars_is_cut_off_at_900_points() {
-    for info in [&Hesper::INFO, &Selkie::INFO, &NO_SEQUENCER, &LONG_NAME] {
+    for info in [
+        &Hesper::INFO,
+        &Selkie::INFO,
+        &Talos::INFO,
+        &NO_SEQUENCER,
+        &LONG_NAME,
+    ] {
         let mut screen = Screen::new(egui::vec2(NARROWEST, HEIGHT), true);
         let mut bars = Bars::new();
         bars.info = info;
@@ -147,6 +154,7 @@ fn the_name_opens_a_list_of_the_instruments() {
     screen.settle(|ui| bars.show(ui));
     for (name, kind) in [
         ("Selkie", InstrumentKind::Selkie),
+        ("Talos", InstrumentKind::Talos),
         ("Hesper", InstrumentKind::Hesper),
     ] {
         screen.click_first("Hesper", |ui| bars.show(ui));

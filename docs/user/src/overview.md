@@ -7,6 +7,7 @@ your computer and on **hardware** of their own.
 | --- | --- |
 | [Hesper](instruments/hesper/overview.md) | A virtual analog polysynth with two layers, based on the architecture of the Prophet Rev2 |
 | [Selkie](instruments/selkie/overview.md) | A synth of exciters and resonators |
+| [Talos](instruments/talos/overview.md) | A drum synth of eight voices, on the desktop |
 
 | Runs on | |
 | --- | --- |

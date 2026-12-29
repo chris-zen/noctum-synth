@@ -36,6 +36,10 @@ use noctum_parallel::Workgroup;
 
 use crate::audio_workgroup;
 
+/// Stack of the thread that builds the engines. An engine passes through it several
+/// times on its way to the callback, which takes more than the default of 2 MB.
+pub const AUDIO_THREAD_STACK_BYTES: usize = 32 * 1024 * 1024;
+
 /// How long to wait for `cpal` to switch the device sample rate and build a
 /// stream. CoreAudio rate changes can take longer than the default, so give
 /// them generous headroom before treating the build as failed.
@@ -219,16 +223,20 @@ impl<O: Clone + Send + 'static> AudioManager<O> {
         let (request_tx, request_rx) = mpsc::channel();
         let applied = Arc::new(RwLock::new(AppliedAudioConfig::default()));
         let applied_thread = applied.clone();
-        std::thread::spawn(move || {
-            run_audio_thread(
-                initial_handoff,
-                rebind,
-                build,
-                initial,
-                request_rx,
-                applied_thread,
-            );
-        });
+        thread::Builder::new()
+            .name("audio".into())
+            .stack_size(AUDIO_THREAD_STACK_BYTES)
+            .spawn(move || {
+                run_audio_thread(
+                    initial_handoff,
+                    rebind,
+                    build,
+                    initial,
+                    request_rx,
+                    applied_thread,
+                );
+            })
+            .expect("the system starts the audio thread");
         Self {
             request_tx,
             applied,

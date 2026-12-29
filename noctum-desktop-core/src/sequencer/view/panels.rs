@@ -20,7 +20,7 @@ use crate::{
             Cursor, PITCH_INCREMENT, PatternEditor, PatternView, ZOOM, switch,
             values::{
                 ParamValue, StepValue, full_semitones, glide_text, note_name, played_note,
-                target_name,
+                row_name, target_name,
             },
         },
     },
@@ -54,8 +54,9 @@ impl PatternView {
                     }
                 }
             } else {
-                let count = StepValue::ALL.len();
-                for (index, value) in StepValue::ALL.into_iter().enumerate() {
+                let values = StepValue::all(self.drums);
+                let count = values.len();
+                for (index, &value) in values.iter().enumerate() {
                     let button = switch(self.shown == value, value.name());
                     let button = segment(ui, button, index, count);
                     if ui.add(button).on_hover_text(help).clicked() {
@@ -130,26 +131,31 @@ pub(super) fn playback_settings(
     };
     // Neither the loop nor its length matter to a step for each key.
     if keys.run != RunMode::KeyStep {
-        let mut repeat = editor.pattern().repeat;
-        ui.label("Loop");
-        ui.add(
-            egui::DragValue::new(&mut repeat.length)
-                .range(1..=MAX_LOOP_LENGTH)
-                .speed(0.1),
-        )
-        .on_hover_text("Length in sixteenth notes: 16 is a bar");
-        toggle(
-            ui,
-            &mut repeat.restart_rows,
-            "Restart",
-            "Every row goes back to its start when the loop ends",
-        );
-        if repeat != editor.pattern().repeat {
-            editor.apply(PatternEdit::SetLoop(repeat));
-        }
+        loop_settings(ui, editor);
     }
     if keys != editor.pattern().keys {
         editor.apply(PatternEdit::SetKeys(keys));
+    }
+}
+
+/// When the pattern starts over.
+pub(super) fn loop_settings(ui: &mut egui::Ui, editor: &mut PatternEditor<'_, impl SequencerHost>) {
+    let mut repeat = editor.pattern().repeat;
+    ui.label("Loop");
+    ui.add(
+        egui::DragValue::new(&mut repeat.length)
+            .range(1..=MAX_LOOP_LENGTH)
+            .speed(0.1),
+    )
+    .on_hover_text("Length in sixteenth notes: 16 is a bar");
+    toggle(
+        ui,
+        &mut repeat.restart_rows,
+        "Restart",
+        "Every row goes back to its start when the loop ends",
+    );
+    if repeat != editor.pattern().repeat {
+        editor.apply(PatternEdit::SetLoop(repeat));
     }
 }
 
@@ -223,10 +229,12 @@ pub(super) fn row_panel(
     let before = editor.pattern().rows[row].settings;
     let mut settings = before;
     let mut remove = false;
+    let drums = editor.host.drums();
     ui.horizontal(|ui| {
         match &mut settings.kind {
             RowKind::Note { note, .. } => {
-                ui.strong(format!("Row {}: {}", row + 1, note_name(*note)));
+                let name = row_name(editor.host, *note);
+                ui.strong(format!("Row {}: {name}", row + 1));
             }
             RowKind::Param(param) => {
                 ui.strong(format!("Row {} moves", row + 1));
@@ -244,6 +252,17 @@ pub(super) fn row_panel(
         .spacing([12.0, SETTING_GAP])
         .show(ui, |ui| {
             match &mut settings.kind {
+                RowKind::Note { note, .. } if !drums.is_empty() => {
+                    ui.label("Drum");
+                    egui::ComboBox::from_id_salt("pattern_row_drum")
+                        .width(110.0)
+                        .selected_text(row_name(editor.host, *note))
+                        .show_ui(ui, |ui| {
+                            for drum in &drums {
+                                ui.selectable_value(note, drum.note, &drum.name);
+                            }
+                        });
+                }
                 RowKind::Note { note, .. } => {
                     ui.label("Note");
                     ui.add(
@@ -315,6 +334,8 @@ pub(super) fn row_panel(
                 settings.swing = Swing::from_percent(swing);
             }
             match &mut settings.kind {
+                // Neither changes a drum.
+                RowKind::Note { .. } if !drums.is_empty() => {}
                 RowKind::Note { fixed, .. } => {
                     ui.label("");
                     ui.checkbox(fixed, "Fixed notes")
@@ -392,7 +413,8 @@ pub(super) fn step_panel(
     let settings = row.settings;
     match &row.steps {
         RowSteps::Notes(steps) => {
-            let step = note_step_panel(ui, &settings, cursor.step, steps[cursor.step]);
+            let drums = !editor.host.drums().is_empty();
+            let step = note_step_panel(ui, &settings, cursor.step, steps[cursor.step], drums);
             editor.change_step(cursor, |value| *value = step, |_| {});
         }
         RowSteps::Params(steps) => {
@@ -469,12 +491,17 @@ fn note_step_panel(
     settings: &RowSettings,
     index: usize,
     mut step: NoteStep,
+    drums: bool,
 ) -> NoteStep {
     ui.horizontal(|ui| {
         on_switch(ui, index, &mut step.on);
         let slide = ui
             .add(switch(step.slide, "Slide into it"))
-            .on_hover_text("The note before moves to this pitch, if it lasts until here");
+            .on_hover_text(if drums {
+                "A drum that still rings moves to this pitch without a blow, if it can"
+            } else {
+                "The note before moves to this pitch, if it lasts until here"
+            });
         if slide.clicked() {
             step.slide = !step.slide;
         }
@@ -505,7 +532,9 @@ fn note_step_panel(
             ui.label("Pitch");
             ui.horizontal(|ui| {
                 ui.add(egui::Slider::new(&mut step.pitch, -64..=64));
-                ui.label(played_note(settings, &step));
+                if !drums {
+                    ui.label(played_note(settings, &step));
+                }
             });
             ui.label("Repeat");
             ui.horizontal(|ui| {
@@ -527,21 +556,31 @@ fn note_step_panel(
             });
             ui.end_row();
 
-            ui.label("Length");
-            let mut length = step.length.steps();
-            let longest = f32::from(settings.step_count).max(length);
-            let slider = exact_slider(&mut length, StepLength::MIN.steps()..=longest)
-                .logarithmic(true)
-                .max_decimals(2)
-                .suffix(" steps");
-            if ui.add(slider).changed() {
-                step.length = StepLength::from_steps(length);
+            if drums {
+                // Its length is the drum's own.
+                ui.label("");
+                ui.label("");
+            } else {
+                ui.label("Length");
+                length_slider(ui, settings, &mut step);
             }
             ui.label("Chance");
             ui.add(egui::Slider::new(&mut step.chance, 0..=100).suffix(" %"));
             ui.end_row();
         });
     step
+}
+
+fn length_slider(ui: &mut egui::Ui, settings: &RowSettings, step: &mut NoteStep) {
+    let mut length = step.length.steps();
+    let longest = f32::from(settings.step_count).max(length);
+    let slider = exact_slider(&mut length, StepLength::MIN.steps()..=longest)
+        .logarithmic(true)
+        .max_decimals(2)
+        .suffix(" steps");
+    if ui.add(slider).changed() {
+        step.length = StepLength::from_steps(length);
+    }
 }
 
 /// A slider that rounds and limits only what the user enters, so that showing a

@@ -53,6 +53,9 @@ pub use global_param::{GLOBAL_PARAMS, GlobalParam};
 pub use kit::{
     CHOKE_GROUPS, DelaySettings, FIRST_VOICE_NOTE, Kit, ReverbSettings, VOICES, VoiceSettings,
 };
+pub use laws::{
+    delay_time_seconds, delay_tone_hz, glide_seconds, reverb_decay_seconds, reverb_tone_hz,
+};
 pub use model::{Knobs, Model, Style};
 pub use param::{KitParam, PARAMS, ParamId, VoiceParam, pattern_target, pattern_target_index};
 pub use program::{FIRST_ROW_NOTE, Program, drum_pattern, drum_row, free_from_keys, voice_of_row};

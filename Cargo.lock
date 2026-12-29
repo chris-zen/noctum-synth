@@ -2724,8 +2724,10 @@ dependencies = [
  "noctum-desktop-core",
  "noctum-desktop-hesper",
  "noctum-desktop-selkie",
+ "noctum-desktop-talos",
  "noctum-hesper",
  "noctum-selkie",
+ "noctum-talos",
  "parking_lot",
  "rmcp",
  "rtrb",
@@ -2799,6 +2801,22 @@ dependencies = [
  "noctum-desktop-core",
  "noctum-parallel",
  "noctum-selkie",
+ "parking_lot",
+ "rtrb",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "noctum-desktop-talos"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "noctum-analysis",
+ "noctum-core",
+ "noctum-desktop-core",
+ "noctum-talos",
  "parking_lot",
  "rtrb",
  "serde",

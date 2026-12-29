@@ -11,8 +11,8 @@ use noctum_placement::{audio_rate, control_rate};
 use crate::{
     kit::{DelaySettings, ReverbSettings},
     laws::{
-        LONGEST_DELAY_SECONDS, delay_feedback, delay_seconds, delay_tone_hz, reverb_decay_seconds,
-        reverb_tone_hz,
+        LONGEST_DELAY_SECONDS, delay_feedback, delay_time_seconds, delay_tone_hz,
+        reverb_decay_seconds, reverb_tone_hz,
     },
 };
 
@@ -74,7 +74,7 @@ impl Effects {
         }
         self.made_from = from;
         let seconds = match delay.sync.beats() {
-            None => delay_seconds(delay.time),
+            None => delay_time_seconds(delay.time),
             Some(beats) => {
                 let mut seconds = beats * 60.0 / tempo_bpm;
                 // Halving keeps it straight, dotted or triplet, and on the beat.

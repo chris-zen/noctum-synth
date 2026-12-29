@@ -20,6 +20,7 @@ use noctum_desktop_core::{
 };
 use noctum_desktop_hesper as hesper;
 use noctum_desktop_selkie as selkie;
+use noctum_desktop_talos as talos;
 
 use crate::instrument::InstrumentKind;
 
@@ -63,6 +64,7 @@ pub fn start_offline(
 pub enum RenderOptions {
     Hesper(hesper::EngineOptions),
     Selkie,
+    Talos,
 }
 
 /// `devices` with the engine to play on them.
@@ -86,6 +88,7 @@ pub fn audio_config(
 pub struct EngineLinks {
     pub hesper: hesper::SynthBridge,
     pub selkie: selkie::EngineBridge,
+    pub talos: talos::EngineBridge,
     built: Arc<Mutex<Option<InstrumentKind>>>,
 }
 
@@ -101,6 +104,7 @@ impl EngineLinks {
         EngineEnds {
             hesper: self.hesper.rebind(),
             selkie: self.selkie.rebind(),
+            talos: self.talos.rebind(),
             built: self.built.clone(),
         }
     }
@@ -110,6 +114,7 @@ impl EngineLinks {
 struct EngineEnds {
     hesper: hesper::SynthAudio,
     selkie: selkie::EngineAudio,
+    talos: talos::EngineAudio,
     built: Arc<Mutex<Option<InstrumentKind>>>,
 }
 
@@ -124,6 +129,10 @@ impl EngineEnds {
                 let renderer = selkie::Renderer::new(self.selkie, setup)?;
                 (InstrumentKind::Selkie, Renderer::Selkie(renderer))
             }
+            RenderOptions::Talos => {
+                let renderer = talos::Renderer::new(self.talos, setup)?;
+                (InstrumentKind::Talos, Renderer::Talos(renderer))
+            }
         };
         *self.built.lock() = Some(kind);
         Ok(renderer)
@@ -137,6 +146,7 @@ impl EngineEnds {
 pub enum Renderer {
     Hesper(hesper::Renderer),
     Selkie(selkie::Renderer),
+    Talos(talos::Renderer),
 }
 
 impl Render for Renderer {
@@ -144,6 +154,7 @@ impl Render for Renderer {
         match self {
             Self::Hesper(renderer) => renderer.prepare(frames),
             Self::Selkie(renderer) => renderer.prepare(frames),
+            Self::Talos(renderer) => renderer.prepare(frames),
         }
     }
 
@@ -151,6 +162,7 @@ impl Render for Renderer {
         match self {
             Self::Hesper(renderer) => renderer.render(mix, channels),
             Self::Selkie(renderer) => renderer.render(mix, channels),
+            Self::Talos(renderer) => renderer.render(mix, channels),
         }
     }
 
@@ -158,6 +170,7 @@ impl Render for Renderer {
         match self {
             Self::Hesper(renderer) => renderer.finish(),
             Self::Selkie(renderer) => renderer.finish(),
+            Self::Talos(renderer) => renderer.finish(),
         }
     }
 }
@@ -167,7 +180,7 @@ mod tests {
     use std::path::PathBuf;
 
     use noctum_desktop_core::{
-        audio::AudioBuffers,
+        audio::{AUDIO_THREAD_STACK_BYTES, AudioBuffers},
         computer_keyboard::KeyboardNote,
         config::{DesktopSettings, SettingsFile},
         host::{HostState, NewSession},
@@ -175,6 +188,7 @@ mod tests {
     };
     use noctum_desktop_hesper::{self as hesper, Hesper};
     use noctum_desktop_selkie::{self as selkie, Selkie};
+    use noctum_desktop_talos::{self as talos, Talos};
 
     use crate::{
         engine::{EngineLinks, Renderer, start_offline},
@@ -183,8 +197,19 @@ mod tests {
 
     const SAMPLE_RATE: f32 = 48_000.0;
 
+    /// The tests run with a larger stack than threads have by default, so this one
+    /// takes that of the app.
     #[test]
-    fn the_engine_built_for_an_instrument_plays_its_notes() {
+    fn every_engine_fits_the_stack_of_the_audio_thread() {
+        std::thread::Builder::new()
+            .stack_size(AUDIO_THREAD_STACK_BYTES)
+            .spawn(every_engine_plays)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    fn every_engine_plays() {
         let dir = tempfile::tempdir().unwrap();
         let links = EngineLinks::default();
         let desktop = SettingsFile::new(PathBuf::new(), DesktopSettings::default());
@@ -193,11 +218,14 @@ mod tests {
         let hesper = Hesper::new(links.hesper.clone(), config, &host);
         let config = selkie::load_config(dir.path()).unwrap();
         let selkie = Selkie::new(links.selkie.clone(), config, &host);
+        let config = talos::load_config(dir.path()).unwrap();
+        let talos = Talos::new(links.talos.clone(), config, &host);
         let bridge = RenderBridge::new();
 
         for mut instrument in [
             Instrument::Hesper(Box::new(hesper)),
             Instrument::Selkie(Box::new(selkie)),
+            Instrument::Talos(Box::new(talos)),
         ] {
             instrument.start(&host);
             // The second session plays on as the first did.
@@ -208,7 +236,7 @@ mod tests {
                 instrument.audio_started(&host, session);
                 assert_eq!(peak(&mut renderer), 0.0);
                 instrument.note(KeyboardNote::On {
-                    note: 60,
+                    note: if instrument.info().pads > 0 { 0 } else { 60 },
                     velocity: 1.0,
                 });
                 assert!(peak(&mut renderer) > 0.01);

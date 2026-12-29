@@ -7,10 +7,10 @@ cannot name what it cannot depend on.
 | Layer | Crates | Runs on |
 | --- | --- | --- |
 | Sound parts | [`noctum-core`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-core) | everywhere (`#![no_std]`) |
-| Instruments | [`noctum-hesper`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-hesper) (modules `instrument`, `prophet_08`, `program`), [`noctum-selkie`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-selkie), [`noctum-talos`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-talos) (drums; not in the app yet) | everywhere (`#![no_std]`) |
+| Instruments | [`noctum-hesper`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-hesper) (modules `instrument`, `prophet_08`, `program`), [`noctum-selkie`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-selkie), [`noctum-talos`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-talos) (drums) | everywhere (`#![no_std]`) |
 | Front panel | [`noctum-panel`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-panel) (for any instrument; names none), [`noctum-hesper-panel`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-hesper-panel), [`noctum-selkie-panel`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-selkie-panel) | hardware instruments (`#![no_std]`) |
 | Desktop host | [`noctum-desktop-core`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-desktop-core) | desktop only |
-| Desktop instruments | [`noctum-desktop-hesper`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-desktop-hesper), [`noctum-desktop-selkie`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-desktop-selkie) | desktop only |
+| Desktop instruments | [`noctum-desktop-hesper`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-desktop-hesper), [`noctum-desktop-selkie`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-desktop-selkie), [`noctum-desktop-talos`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-desktop-talos) | desktop only |
 | Desktop app | [`noctum-desktop`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-desktop) | desktop only |
 
 ```mermaid
@@ -22,6 +22,7 @@ flowchart TD
     DCore["noctum-desktop-core<br/>desktop host"]
     DRev2["noctum-desktop-hesper<br/>Hesper in the app"]
     DSelkie["noctum-desktop-selkie<br/>Selkie in the app"]
+    DTalos["noctum-desktop-talos<br/>Talos in the app"]
     App["noctum-desktop<br/>desktop app"]
     FW["hardware firmware<br/>noctum-micro, noctum"]
     Panel["noctum-hesper-panel<br/>Hesper front panel UI"]
@@ -38,11 +39,14 @@ flowchart TD
     FW --> Panel
     App --> DRev2
     App --> DSelkie
+    App --> DTalos
     App --> DCore
     DRev2 --> Prophet
     DRev2 --> DCore
     DSelkie --> Selkie
     DSelkie --> DCore
+    DTalos --> Talos
+    DTalos --> DCore
     FW --> SelkiePanel
     FW --> Selkie
     FW --> Prophet
@@ -53,8 +57,8 @@ flowchart TD
     DRev2 --> Parallel
 ```
 
-`noctum-desktop-core` depends on no instrument; `noctum-desktop-hesper` and
-`noctum-desktop-selkie` each join it to one. `noctum-desktop` is the only crate
+`noctum-desktop-core` depends on no instrument; `noctum-desktop-hesper`,
+`noctum-desktop-selkie` and `noctum-desktop-talos` each join it to one. `noctum-desktop` is the only crate
 that knows every instrument of the desktop app. The instruments know neither it
 nor each other.
 
@@ -100,6 +104,7 @@ own host helpers in
 | Audio devices, MIDI ports and their settings, patches and history, knobs and MIDI learn, the pattern editor and transport bar, the config folder, the MCP transport, what a tool can ask of an instrument (`McpOp`) | `noctum-desktop-core` |
 | A Hesper panel in the app, what the sequencer views ask of Hesper, its own settings, or what an MCP tool does to it | `noctum-desktop-hesper` |
 | Selkie's panel, its controllers, or its patches in the app | `noctum-desktop-selkie` |
+| Talos's panel, pads, controllers or programs in the app | `noctum-desktop-talos` |
 | The window, its top bar and status bar, selecting an instrument, which one the MIDI inputs play, the order of a frame, an MCP tool with its arguments and description, the command line | `noctum-desktop` |
 | How audio is analysed (spectra, pitch, separation) | `noctum-analysis` |
 | How render jobs are spread over threads, pinned or prioritised | `noctum-parallel` |

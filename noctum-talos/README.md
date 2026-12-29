@@ -9,8 +9,8 @@ MIDI notes, patterns -> [ Voice: model -> drive -> level, pan ] x 8 -> [ Drive ]
                                          | sends -> [ Delay ], [ Reverb ] ----^
 ```
 
-It is being built: there is no coupling between voices yet, and it is not in the desktop
-app. `noctum-tools`' `talos_render` writes WAV files.
+In the desktop app it is [`noctum-desktop-talos`](../noctum-desktop-talos). There is no
+coupling between voices yet. `noctum-tools`' `talos_render` writes WAV files.
 
 | File | Contents |
 | --- | --- |
@@ -88,6 +88,8 @@ one kit; its patterns vary it with parameter rows.
   level and effects of the kit; a hit starts with the
   values of its step. The kit itself stays as it is.
 - **Keys** do not run or transpose patterns.
+- **Pads.** `Synth::press` and `release` play one voice, whatever its note is, and are
+  recorded as notes are.
 - **Recording** writes a played drum into the row of its voice. The host's
   `PatternRecorder` needs `fixed_rows`.
 

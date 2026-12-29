@@ -28,7 +28,7 @@ use crate::sequencer::{
     list::{self, BankEditor},
     view::{
         keys::CopiedStep,
-        panels::{playback_settings, row_panel, scale_settings, step_panel},
+        panels::{loop_settings, playback_settings, row_panel, scale_settings, step_panel},
         stroke::Drawing,
         values::{ParamValue, StepValue},
     },
@@ -70,6 +70,8 @@ pub struct PatternView {
     /// of note rows and of parameter rows.
     shown: StepValue,
     shown_param: ParamValue,
+    /// For a [`SequencerHost`] with drums, whose notes have no length.
+    drums: bool,
     zoom: f32,
     /// Set the zoom so that the whole pattern fits.
     fit: bool,
@@ -112,6 +114,7 @@ impl Default for PatternView {
             cursor: [Cursor::default(); MAX_LAYERS],
             shown: StepValue::Pitch,
             shown_param: ParamValue::Value,
+            drums: false,
             zoom: 48.0,
             fit: true,
             follow: true,
@@ -139,6 +142,16 @@ impl Default for PatternView {
 }
 
 impl PatternView {
+    /// For an instrument that has [`SequencerHost::drums`]. Its notes have neither length
+    /// nor a scale, and its keys leave the pattern alone.
+    pub fn for_drums() -> Self {
+        Self {
+            shown: StepValue::Velocity,
+            drums: true,
+            ..Self::default()
+        }
+    }
+
     /// Whether the user is drawing. All of it is one change for the history.
     pub fn is_drawing(&self, ctx: &egui::Context) -> bool {
         (self.drawing.is_some() || self.dragging_loop)
@@ -190,8 +203,12 @@ impl PatternView {
         ui.separator();
         let mut editor = PatternEditor::new(host, layer);
         part(ui, "Playback", |ui| {
-            playback_settings(ui, &mut editor);
-            scale_settings(ui, &mut editor);
+            if self.drums {
+                loop_settings(ui, &mut editor);
+            } else {
+                playback_settings(ui, &mut editor);
+                scale_settings(ui, &mut editor);
+            }
         });
         ui.separator();
         part(ui, "Recording", |ui| {

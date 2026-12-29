@@ -196,6 +196,21 @@ impl<F: PatchFormat> History<F> {
         self.last_change = None;
     }
 
+    /// Takes `patch` for the one of the last look, after a change that is not worth
+    /// going back to. Nothing may have changed between that look and this change.
+    pub fn overlook(&mut self, patch: &F::Patch) {
+        let Some(json) = to_json::<F>(patch) else {
+            return;
+        };
+        if let Some(auditioned) = &mut self.auditioned {
+            auditioned.json = json;
+            auditioned.patch = patch.clone();
+        } else if !self.entries.is_empty() {
+            self.head = json;
+            self.head_value = None;
+        }
+    }
+
     /// Stops listening: the patch as it is now is recorded like any other.
     pub fn settle(&mut self) {
         self.auditioned = None;

@@ -309,7 +309,7 @@ impl PatternView {
         );
         let sounding = playing.is_some_and(|playing| {
             let playing = usize::from(playing);
-            let reached = step + note_steps(steps, step);
+            let reached = step + note_steps(steps, step, self.drums);
             (step..reached).contains(&playing)
                 && !steps[step + 1..=playing.max(step)]
                     .iter()
@@ -331,7 +331,7 @@ impl PatternView {
             corner.x += SLIDE_MARK.x + 2.0;
         }
         if row.settings.rate.sixteenths() * self.zoom >= TEXT_WIDTH {
-            let text = self.shown.text(&row.settings, value);
+            let text = self.shown.text(&row.settings, value, self.drums);
             step_text(painter, rect, corner, Align2::LEFT_BOTTOM, text, ink);
         }
     }
@@ -413,7 +413,8 @@ impl PatternView {
 
     fn note_width(&self, row: &PatternRow, steps: &[NoteStep], step: usize) -> f32 {
         let steps = &steps[..usize::from(row.settings.step_count)];
-        note_steps(steps, step) as f32 * row.settings.rate.sixteenths() * self.zoom - CELL_GAP
+        note_steps(steps, step, self.drums) as f32 * row.settings.rate.sixteenths() * self.zoom
+            - CELL_GAP
     }
 
     /// Dragging the end of the loop changes its length.

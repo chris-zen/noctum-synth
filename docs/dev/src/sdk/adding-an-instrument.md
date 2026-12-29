@@ -7,9 +7,10 @@ the desktop app, involves. The crate map is in the
 [Workspace Map](workspace.md); what is shared is in
 [Shared Parts](shared-parts.md).
 
-Two instrument crates exist: `noctum-hesper`, with Hesper and a
-Prophet '08 program importer, and [`noctum-selkie`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-selkie), a
-synth of exciters and resonators with its own desktop app, front panel and Daisy firmware. The shared set was shaped by the
+Three instrument crates exist: `noctum-hesper`, with Hesper and a
+Prophet '08 program importer, [`noctum-selkie`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-selkie), a
+synth of exciters and resonators with its own front panel and Daisy firmware, and
+[`noctum-talos`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-talos), a drum synth on the desktop. The shared set was shaped by the
 first and is only starting to be used by the second, so expect it to change.
 
 ## The two kinds of crate
@@ -133,6 +134,7 @@ noctum-desktop-hesper/src/  depends on noctum-desktop-core and noctum-hesper
 └── ui/, patch_*.rs              panels, its own settings, patch format, store, player
 
 noctum-desktop-selkie/src/       the same for Selkie, which has less of it
+noctum-desktop-talos/src/        and for Talos, which has pads and drum rows
 
 noctum-desktop/src/               depends on all; the binary
 ├── main.rs, cli.rs              start, command line

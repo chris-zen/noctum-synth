@@ -128,7 +128,7 @@ impl SequencerHost for SelkieSequencer<'_> {
 
     fn destination(&self, index: ModDestinationIndex) -> Option<Destination> {
         pattern_target(index).map(|id| Destination {
-            name: id.spec().label,
+            name: id.spec().label.into(),
             semitones: None,
         })
     }

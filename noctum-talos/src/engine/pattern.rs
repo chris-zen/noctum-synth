@@ -53,11 +53,6 @@ fn routes_of(pattern: Option<&Pattern>) -> PatternRoutes {
     routes.collect()
 }
 
-/// The seconds that a glide of a row takes for a glide time from 0 to 1.
-pub(super) fn glide_seconds(time: f32) -> f32 {
-    0.002 * libm::powf(1_000.0, time)
-}
-
 /// What a host does with patterns.
 impl<Memory, Patterns> Synth<Memory, Patterns>
 where
@@ -537,6 +532,30 @@ mod tests {
         engine.record_pattern(false);
         engine.note_on(snare, 0.5);
         assert_eq!(engine.pop_recorded_key(), None);
+    }
+
+    /// A pad says which voice it means, also where two have the same note.
+    #[test]
+    fn a_pad_plays_and_records_its_own_voice_only() {
+        let mut engine = engine(vec![Pattern::default()]);
+        let mut kit = *engine.kit();
+        kit.voices[1].note = kit.voices[0].note;
+        engine.set_kit(&kit);
+        engine.record_pattern(true);
+        assert_eq!(engine.active_voice_count(), 0);
+        engine.press(1, 0.5);
+        assert_eq!(engine.active_voice_count(), 1);
+        render(&mut engine, 100);
+        engine.release(1);
+        let note = FIRST_ROW_NOTE + 1;
+        let keys: Vec<_> = std::iter::from_fn(|| engine.pop_recorded_key()).collect();
+        assert!(matches!(
+            keys[..],
+            [
+                KeyEvent::Press { note: pressed, velocity: 64, .. },
+                KeyEvent::Release { note: released, .. },
+            ] if pressed == note && released == note
+        ));
     }
 
     #[test]

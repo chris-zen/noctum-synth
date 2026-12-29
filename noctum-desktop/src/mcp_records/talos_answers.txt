@@ -1,0 +1,149 @@
+> get_status {}
+  {"instrument":"Talos","other_instruments":["Hesper","Selkie"],"app":"noctum-synth","interface_version":1,"program":{"modified":false,"name":""},"reference_matching":true,"revision":"{revision}","tools":["all_notes_off","apply_attempt","apply_buffer","clear_modulation","clear_sequence","compare","create_folder","delete_patch","describe_audio","describe_synth","get_modulation","get_patch","get_sequence","get_status","init_patch","list_attempts","list_patches","load_patch","load_reference","move_patch","new_buffer","new_patch","play_note","render_preview","save_patch","select_instrument","sequencer_transport","set_arpeggiator","set_gated_sequence","set_layer_setup","set_modulation","set_params","set_sequence","transcribe"],"version":"0.1.0"}
+> describe_synth {"groups":["Clock"]}
+  {"instrument":"Talos","other_instruments":["Hesper","Selkie"],"parameters":{"clock":[{"about":"Tempo of the patterns and of a synced delay. While the instrument follows MIDI clock, that sets the tempo.","default":120.0,"key":"bpm","range":[30.0,250.0],"unit":"BPM"}]},"start_here":"Talos is a drum synth of 8 equal voices. Each plays any of 13 drum models, chosen with voice_1_model to voice_8_model, and is hit by its own MIDI note, voice_1_note to voice_8_note: get_patch tells them, and play_note, render_preview and set_sequence take them. There are no layers, modulation routes or arpeggiator. Read `semantics` before setting values, and `models` for what Shape and the two own knobs of each do. The parameter names, depths and layers in the descriptions of the tools are examples from another synth; what is said here counts. Call describe_synth without groups to get it all. Recipes are in synth://guide/sound-design."}
+> describe_synth {"groups":["filter"]}
+  failed Unknown group "filter"; options are voice_1, voice_2, voice_3, voice_4, voice_5, voice_6, voice_7, voice_8, clock, kit, delay, reverb
+> get_patch {}
+  {"master_volume":1.0,"modified":false,"name":"","params":{"bpm":120.0,"delay_feedback":0.4,"delay_sync":"1/8 Dot","delay_time":0.6,"delay_tone":0.6,"drive":0.0,"level":1.0,"reverb_decay":0.4,"reverb_tone":0.56,"voice_1_choke":"Off","voice_1_color":0.62,"voice_1_decay":0.38,"voice_1_delay":0.0,"voice_1_drive":0.0,"voice_1_level":0.95,"voice_1_model":"Kick","voice_1_mute":false,"voice_1_note":36.0,"voice_1_own_1":0.55,"voice_1_own_2":0.45,"voice_1_pan":0.0,"voice_1_reverb":0.0,"voice_1_shape":0.3,"voice_1_tune":0.36,"voice_2_choke":"Off","voice_2_color":0.6,"voice_2_decay":0.15,"voice_2_delay":0.0,"voice_2_drive":0.0,"voice_2_level":0.81,"voice_2_model":"Snare","voice_2_mute":false,"voice_2_note":38.0,"voice_2_own_1":0.4,"voice_2_own_2":0.35,"voice_2_pan":-0.05,"voice_2_reverb":0.0,"voice_2_shape":0.5,"voice_2_tune":0.45,"voice_3_choke":"Off","voice_3_color":0.5,"voice_3_decay":0.38,"voice_3_delay":0.0,"voice_3_drive":0.0,"voice_3_level":0.45,"voice_3_model":"Clap","voice_3_mute":false,"voice_3_note":39.0,"voice_3_own_1":0.25,"voice_3_own_2":0.45,"voice_3_pan":0.1,"voice_3_reverb":0.0,"voice_3_shape":0.35,"voice_3_tune":0.38,"voice_4_choke":"1","voice_4_color":0.6,"voice_4_decay":0.22,"voice_4_delay":0.0,"voice_4_drive":0.0,"voice_4_level":0.26,"voice_4_model":"Hat","voice_4_mute":false,"voice_4_note":42.0,"voice_4_own_1":0.6,"voice_4_own_2":0.0,"voice_4_pan":-0.3,"voice_4_reverb":0.0,"voice_4_shape":0.35,"voice_4_tune":0.45,"voice_5_choke":"1","voice_5_color":0.6,"voice_5_decay":0.68,"voice_5_delay":0.0,"voice_5_drive":0.0,"voice_5_level":0.26,"voice_5_model":"Hat","voice_5_mute":false,"voice_5_note":46.0,"voice_5_own_1":0.6,"voice_5_own_2":0.0,"voice_5_pan":-0.3,"voice_5_reverb":0.0,"voice_5_shape":0.35,"voice_5_tune":0.45,"voice_6_choke":"Off","voice_6_color":0.35,"voice_6_decay":0.55,"voice_6_delay":0.0,"voice_6_drive":0.0,"voice_6_level":0.5,"voice_6_model":"Skin","voice_6_mute":false,"voice_6_note":41.0,"voice_6_own_1":0.55,"voice_6_own_2":0.35,"voice_6_pan":0.35,"voice_6_reverb":0.0,"voice_6_shape":0.3,"voice_6_tune":0.25,"voice_7_choke":"Off","voice_7_color":0.9,"voice_7_decay":0.18,"voice_7_delay":0.0,"voice_7_drive":0.0,"voice_7_level":0.25,"voice_7_model":"Plate","voice_7_mute":false,"voice_7_note":49.0,"voice_7_own_1":0.2,"voice_7_own_2":0.1,"voice_7_pan":0.5,"voice_7_reverb":0.0,"voice_7_shape":0.05,"voice_7_tune":0.8,"voice_8_choke":"Off","voice_8_color":0.3,"voice_8_decay":0.6,"voice_8_delay":0.0,"voice_8_drive":0.0,"voice_8_level":0.4,"voice_8_model":"Drops","voice_8_mute":false,"voice_8_note":80.0,"voice_8_own_1":0.12,"voice_8_own_2":0.6,"voice_8_pan":-0.5,"voice_8_reverb":0.0,"voice_8_shape":0.05,"voice_8_tune":0.4}}
+> get_patch {"groups":["voice_1"]}
+  {"master_volume":1.0,"modified":false,"name":"","params":{"voice_1_choke":"Off","voice_1_color":0.62,"voice_1_decay":0.38,"voice_1_delay":0.0,"voice_1_drive":0.0,"voice_1_level":0.95,"voice_1_model":"Kick","voice_1_mute":false,"voice_1_note":36.0,"voice_1_own_1":0.55,"voice_1_own_2":0.45,"voice_1_pan":0.0,"voice_1_reverb":0.0,"voice_1_shape":0.3,"voice_1_tune":0.36}}
+> get_patch {"layer":"B"}
+  failed Talos has no layers: its 8 voices are one kit. Leave out layer.
+> set_params {"params":{"bpm":"98.5","voice_1_model":"bar","voice_1_mute":false,"voice_1_own_1":0.9}}
+  {"applied":{"bpm":98.5,"voice_1_model":"Bar","voice_1_mute":false,"voice_1_own_1":0.9}}
+> set_params {"params":{"voice_2_level":7,"voice_2_pan":-3}}
+  {"applied":{"voice_2_level":1.0,"voice_2_pan":-1.0},"clamped":["voice_2_level","voice_2_pan"]}
+> set_params {"params":{"filter_cutoff":900,"voice_1_model":"Ladder"}}
+  failed Unknown parameter "filter_cutoff"; call describe_synth for the list; voice_1_model: unknown choice "Ladder"; options are Kick, Snare, Clap, Hat, Tom, Bell, Skin, Wires, Bar, Plate, Drops, Bubbles, Grains
+> set_params {"layer":"A","params":{"voice_1_tune":0.2}}
+  {"applied":{"voice_1_tune":0.2}}
+> set_params {"params":{}}
+  {"applied":{}}
+> set_modulation {"amount":0.2,"destination":"Pitch","slot":1,"source":"LFO"}
+  failed Talos has no modulation routes: move a parameter with a track of set_gated_sequence.
+> get_modulation {}
+  failed Talos has no modulation routes: move a parameter with a track of set_gated_sequence.
+> clear_modulation {"slot":8}
+  failed Talos has no modulation routes: move a parameter with a track of set_gated_sequence.
+> set_arpeggiator {"enabled":true}
+  failed Talos has no arpeggiator: write the hits with set_sequence, and set bpm with set_params.
+> set_layer_setup {"master_volume":0.5}
+  {"master_volume":0.5,"modified":false,"name":""}
+> set_layer_setup {"mode":"stack"}
+  failed Talos has no layers, zones or filter models; of set_layer_setup it takes master_volume only
+> set_layer_setup {"layers":2}
+  failed Talos has no layers, zones or filter models; of set_layer_setup it takes master_volume only
+> set_sequence {"bpm":111,"clock_divide":"1/8","steps":[{"notes":[36,42],"velocities":[120,60]},{},{"notes":["D1"]}]}
+  {"bpm":111.0,"clock_divide":"1/8","length":3,"pattern":1,"patterns":1,"steps":[{"notes":[{"drum":"Bar 1","note":36,"velocity":120},{"drum":"Hat 4","note":42,"velocity":60}]},{"rest":true},{"notes":[{"drum":"Snare 2","note":38,"velocity":100}]}],"tracks":[]}
+> set_sequence {"steps":[{"notes":[60]}]}
+  failed Step 1: no voice has the note 60 (C3); they are 36 Bar 1, 38 Snare 2, 39 Clap 3, 42 Hat 4, 46 Hat 5, 41 Skin 6, 49 Plate 7, 80 Drops 8
+> set_sequence {"steps":[{"tie":true}]}
+  failed Step 1: drums end by themselves, so there are no ties: leave the step empty
+> set_gated_sequence {"tracks":[{"destination":"voice_4_decay","steps":[0,125,"rest"],"track":1}]}
+  {"bpm":111.0,"clock_divide":"1/8","length":3,"pattern":1,"patterns":1,"steps":[{"notes":[{"drum":"Bar 1","note":36,"velocity":120},{"drum":"Hat 4","note":42,"velocity":60}]},{"rest":true},{"notes":[{"drum":"Snare 2","note":38,"velocity":100}]}],"tracks":[{"destination":"voice_4_decay","steps":[0.0,125.0,"rest"],"track":1}]}
+> set_gated_sequence {"mode":"Normal","tracks":[{"destination":"Off","steps":[1],"track":1}]}
+  failed Talos has no modes: its tracks play with the hits of set_sequence. Leave out mode.
+> get_sequence {}
+  {"bpm":111.0,"clock_divide":"1/8","length":3,"pattern":1,"patterns":1,"steps":[{"notes":[{"drum":"Bar 1","note":36,"velocity":120},{"drum":"Hat 4","note":42,"velocity":60}]},{"rest":true},{"notes":[{"drum":"Snare 2","note":38,"velocity":100}]}],"tracks":[{"destination":"voice_4_decay","steps":[0.0,125.0,"rest"],"track":1}]}
+> render_preview {"duration_s":1.5,"use_sequencer":true}
+  {"amplitude_modulation":{"depth_db_peak_to_peak":16.44,"detected":true,"rate_hz":1.3},"duration_s":1.5,"envelope":{"attack_10_90_s":0.0,"decay_to_minus_12db_s":0.12,"end_level_db":-36.426,"note":"points are [time_s, max RMS dBFS] over equal slices of the render","peak_db":-9.2207,"points_s_db":[[0.0,-9.3638],[0.06,-15.536],[0.125,-21.313],[0.185,-25.949],[0.25,-31.689],[0.31,-35.866],[0.375,-41.472],[0.435,-45.846],[0.5,-13.94],[0.56,-16.698],[0.625,-26.776],[0.685,-36.009],[0.75,-45.387],[0.81,-9.2207],[0.875,-15.925],[0.935,-21.31],[1.0,-26.462],[1.06,-31.134],[1.125,-36.623],[1.185,-41.009],[1.25,-46.344],[1.31,-14.71],[1.375,-17.977],[1.435,-26.829]],"release_to_minus_40db_s":null,"sustain_level_db_rel_peak":null,"time_to_peak_s":0.815},"levels":{"clipped_samples":0,"crest_factor_db":19.931,"dc_offset":0.00026138,"non_finite_samples":0,"peak_dbfs":-0.44553,"rms_dbfs":-20.376,"silent":false},"max_voices":0,"onsets":{"count":4,"events":[{"pitch":{"cents_off":11.965,"confidence":0.89331,"hz":104.55,"midi":44,"note":"G#1"},"time_s":0.0},{"pitch":{"cents_off":-9.4162,"confidence":0.85918,"hz":183.99,"midi":54,"note":"F#2"},"time_s":0.53},{"pitch":{"cents_off":11.682,"confidence":0.88566,"hz":104.53,"midi":44,"note":"G#1"},"time_s":0.8},{"pitch":{"cents_off":5.1346,"confidence":0.85499,"hz":185.55,"midi":54,"note":"F#2"},"time_s":1.34}],"rhythm":{"interval_spread_s":0.12499,"mean_interval_s":0.44667,"notes_per_minute":134.33},"truncated":false},"output_limiter_engaged":false,"patch":"","pitch":{"cents_off":2.6009,"confidence":0.56953,"hz":233.43,"midi":58,"note":"A#2"},"played":[],"sample_rate":48000,"sequencer_running":true,"spectrum":{"band_energy_percent":{"air_10khz_up":0.20403,"bass_60_250hz":65.47,"high_4_10khz":1.9389,"low_mid_250_1khz":6.7345,"mid_1_4khz":25.579,"sub_20_60hz":0.060276},"centroid_hz":782.82,"flatness":0.012595,"note":"flatness near 0 is tonal, near 1 noise-like; centroid tracks brightness","rolloff_85_hz":1148.4,"strongest_partials":[{"db_rel":0.0,"hz":211.44},{"db_rel":-6.2546,"hz":1146.3},{"db_rel":-11.985,"hz":2827.5},{"db_rel":-13.463,"hz":584.64},{"db_rel":-13.914,"hz":1894.4},{"db_rel":-15.875,"hz":3951.0},{"db_rel":-20.113,"hz":367.81},{"db_rel":-24.617,"hz":5260.4}]},"stereo":{"balance_db_left_minus_right":2.763,"correlation":0.72692,"note":"correlation 1 is mono, near 0 very wide; side_to_mid below -30 dB is effectively mono","side_to_mid_db":-7.3923}}
+  "image/png"
+> sequencer_transport {"action":"start"}
+  {"running":true}
+> sequencer_transport {"action":"stop"}
+  {"running":false}
+> clear_sequence {"sequencer":"both"}
+  failed sequencer must be "polyphonic", for the hits, or "gated", for the tracks that move parameters; got "both"
+> clear_sequence {"sequencer":"polyphonic"}
+  {"bpm":111.0,"clock_divide":"1/16","length":0,"pattern":1,"patterns":1,"steps":[],"tracks":[{"destination":"voice_4_decay","steps":[0.0,125.0,"rest"],"track":1}]}
+> clear_sequence {"sequencer":"gated"}
+  {"bpm":111.0,"clock_divide":"1/16","length":0,"pattern":1,"patterns":1,"steps":[],"tracks":[]}
+> play_note {"duration_ms":1,"notes":[36],"velocity":90}
+  {"duration_ms":1,"played":[{"name":"C1","note":36}]}
+> all_notes_off {}
+  {"all_notes_off":true}
+> new_patch {"name":"Mine"}
+  {"master_volume":0.5,"modified":false,"name":"Mine"}
+> new_patch {"from":"current","name":"Folder/Tone","scope":"tone"}
+  {"master_volume":0.5,"modified":false,"name":"Folder/Tone"}
+> save_patch {"name":"Folder/Saved"}
+  {"master_volume":0.5,"modified":false,"name":"Folder/Saved"}
+> save_patch {"name":"Factory/Club","overwrite":true}
+  failed "Factory/Club" is factory content, which is read-only; choose a name such as U01-Name
+> load_patch {"name":"Club"}
+  {"master_volume":0.5,"modified":false,"name":"Factory/Club"}
+> load_patch {"name":"Nobody"}
+  failed No patch named "Nobody"; use list_patches to see what is stored
+> list_patches {}
+  {"factory_patches":8,"folders":[{"patches":8,"path":"Factory"},{"patches":2,"path":"Folder"}],"loaded":"Factory/Club","names":["Factory/Club","Factory/Dust","Factory/Long Eight","Factory/Scrap","Factory/Skins","Factory/Temple","Factory/Water","Factory/Wood and Glass","Folder/Saved","Folder/Tone","Mine","Users"],"total":12,"truncated":false,"user_patches":4}
+> create_folder {"path":"Kits/Low"}
+  {"folder":"Kits/Low"}
+> move_patch {"from":"Mine","to":"Kits/"}
+  {"moved":"Mine","to":"Kits/Mine"}
+> delete_patch {"name":"Kits/Mine"}
+  {"deleted":"Kits/Mine","note":"It is in the trash, from which the user can restore it in the app."}
+> new_buffer {"from":"Factory/Water","scope":"tone"}
+  {"buffer":"buf1","from":"Factory/Water","note":"Edit it with the buffer argument of the editing tools, render_preview and compare it with source set to this id, and apply_buffer when it is ready. The live synth does not change until then.","scope":"tone"}
+> new_buffer {}
+  {"buffer":"buf2","from":"Factory/Club","note":"Edit it with the buffer argument of the editing tools, render_preview and compare it with source set to this id, and apply_buffer when it is ready. The live synth does not change until then.","scope":"program"}
+> set_params {"buffer":"buf1","params":{"drive":0.4}}
+  {"applied":{"drive":0.4},"buffer":"buf1"}
+> set_modulation {"amount":1,"buffer":"buf1","destination":"Level","slot":1,"source":"LFO"}
+  failed Talos has no modulation routes: move a parameter with a track of set_gated_sequence.
+> set_layer_setup {"buffer":"buf1","master_volume":0.25}
+  failed Talos has no layers, zones or filter models; of set_layer_setup it takes master_volume only
+> set_sequence {"bpm":88,"buffer":"buf2","steps":[{"notes":[36]}]}
+  {"bpm":88.0,"buffer":"buf2","clock_divide":"1/16","length":1,"pattern":3,"patterns":3,"steps":[{"notes":[{"drum":"Kick 1","note":36,"velocity":100}]}],"tracks":[]}
+> get_patch {"buffer":"buf1","groups":["kit","delay","reverb"]}
+  {"buffer":"buf1","name":"Factory/Water","params":{"delay_feedback":0.5,"delay_sync":"1/8 Dot","delay_time":0.6,"delay_tone":0.65,"drive":0.4,"level":0.85,"reverb_decay":0.55,"reverb_tone":0.65}}
+> save_patch {"buffer":"buf1","name":"Folder/From buffer"}
+  {"buffer":"buf1","note":"The live synth was not changed; apply_buffer to hear it.","saved":"Folder/From buffer"}
+> apply_buffer {"buffer":"buf1","label":"wetter"}
+  {"applied_buffer":"buf1","master_volume":0.5,"modified":true,"name":"Factory/Club"}
+> init_patch {}
+  {"master_volume":0.5,"modified":true,"name":"Factory/Club"}
+> list_attempts {}
+  failed No reference is loaded; call load_reference first
+> describe_audio {"reference":"ref1"}
+  failed No reference "ref1"; describe_audio without arguments lists them
+> load_reference {"path":"not-there.wav"}
+  failed Cannot open {folder}/talos/references/not-there.wav: No such file or directory (os error 2)
+> transcribe {}
+  failed No reference is loaded; call load_reference first
+> compare {}
+  failed No reference is loaded; call load_reference first
+> apply_attempt {"attempt":"try1"}
+  failed No attempt "try1"; list_attempts shows them
+> render_preview {"source":"Nobody"}
+  failed No patch named "Nobody"; use list_patches to see what is stored
+> select_instrument {"instrument":"talos"}
+  {"instrument":"Talos","other_instruments":["Hesper","Selkie"],"next":"Call describe_synth for its parameters."}
+> get_status {}
+  {"instrument":"Talos","other_instruments":["Hesper","Selkie"],"app":"noctum-synth","interface_version":1,"program":{"modified":true,"name":"Factory/Club"},"reference_matching":true,"revision":"{revision}","tools":["all_notes_off","apply_attempt","apply_buffer","clear_modulation","clear_sequence","compare","create_folder","delete_patch","describe_audio","describe_synth","get_modulation","get_patch","get_sequence","get_status","init_patch","list_attempts","list_patches","load_patch","load_reference","move_patch","new_buffer","new_patch","play_note","render_preview","save_patch","select_instrument","sequencer_transport","set_arpeggiator","set_gated_sequence","set_layer_setup","set_modulation","set_params","set_sequence","transcribe"],"version":"0.1.0"}
+history
+  "User" "Program at start" ""
+  {"Ai":"set_params"} "kit.bpm, kit.voices[0].knobs.own[0], kit.voices[0].knobs.own[1] and 1 more" ""
+  {"Ai":"set_params"} "kit.voices[1].level, kit.voices[1].pan" ""
+  {"Ai":"set_params"} "kit.voices[0].knobs.tune: 0.36 -> 0.2" ""
+  {"Ai":"set_sequence"} "kit.bpm, patterns.list[0].loop.length, patterns.list[0].loop.restart_rows and 19 more" ""
+  {"Ai":"set_gated_sequence"} "patterns.list[0].rows: ... -> ..." ""
+  {"Ai":"clear_sequence"} "patterns.list[0].rows[0].rate, patterns.list[0].rows[0].step_count, patterns.list[0].rows[0].steps and 16 more" ""
+  {"Ai":"clear_sequence"} "patterns.list[0].rows: ... -> ..." ""
+  {"Ai":"new_patch"} "kit.bpm, kit.voices[0].knobs.own[0], kit.voices[0].knobs.own[1] and 6 more" "Folder/Saved"
+  {"Ai":"load_patch"} "Program replaced" "Factory/Club"
+  {"Ai":"apply_buffer"} "wetter" "Factory/Club"
+  {"Ai":"init_patch"} "Program replaced" "Factory/Club"
+library
+  patches/Factory/Club.talos
+  patches/Factory/Dust.talos
+  patches/Factory/Long Eight.talos
+  patches/Factory/Scrap.talos
+  patches/Factory/Skins.talos
+  patches/Factory/Temple.talos
+  patches/Factory/Water.talos
+  patches/Factory/Wood and Glass.talos
+  patches/Folder/From buffer.talos
+  patches/Folder/Saved.talos
+  patches/Folder/Tone.talos
+  patches/Users.talos

@@ -3,7 +3,7 @@
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
-use noctum_core::sequencer::{KeySettings, Pattern, PatternBank, PatternRow, RowKind, RowSettings};
+use noctum_core::sequencer::{KeySettings, Pattern, PatternBank, PatternRow, RowSettings};
 
 use crate::kit::{Kit, VOICES};
 
@@ -47,13 +47,7 @@ pub fn drum_pattern() -> Pattern {
 
 /// The settings of a new row for `voice`.
 pub fn drum_row(voice: usize) -> RowSettings {
-    RowSettings {
-        kind: RowKind::Note {
-            note: FIRST_ROW_NOTE + voice as u8,
-            fixed: true,
-        },
-        ..RowSettings::default()
-    }
+    RowSettings::for_drum(FIRST_ROW_NOTE + voice as u8)
 }
 
 /// The voice that a row with `note` plays, if it plays one.
@@ -121,6 +115,8 @@ impl ProgramFile {
 
 #[cfg(test)]
 mod tests {
+    use noctum_core::sequencer::RowKind;
+
     use super::*;
 
     #[test]

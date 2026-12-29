@@ -318,26 +318,36 @@ fn body(velocity: f32, settings: BodySettings) -> Drum {
     }
 }
 
-/// The time between echoes, a repeat's gain and the corner of its lowpass, and the time
-/// that the reverb takes to fall by 60 dB and its corner. All knobs are from 0 to 1.
-pub(crate) fn delay_seconds(time: f32) -> f32 {
+// The effects. All knobs are from 0 to 1.
+
+/// The time between echoes without sync.
+pub fn delay_time_seconds(time: f32) -> f32 {
     between(SHORTEST_DELAY_SECONDS, LONGEST_DELAY_SECONDS, time)
 }
 
+/// The gain of a repeat.
 pub(crate) fn delay_feedback(feedback: f32) -> f32 {
     0.9 * feedback
 }
 
-pub(crate) fn delay_tone_hz(tone: f32) -> f32 {
+/// The corner of the lowpass that each repeat goes through.
+pub fn delay_tone_hz(tone: f32) -> f32 {
     between(500.0, 16_000.0, tone)
 }
 
-pub(crate) fn reverb_decay_seconds(decay: f32) -> f32 {
+/// The time that the reverb takes to fall by 60 dB.
+pub fn reverb_decay_seconds(decay: f32) -> f32 {
     between(0.3, 10.0, decay)
 }
 
-pub(crate) fn reverb_tone_hz(tone: f32) -> f32 {
+/// Where the reverb starts to lose its highs.
+pub fn reverb_tone_hz(tone: f32) -> f32 {
     between(1_000.0, 12_000.0, tone)
+}
+
+/// The time that a glide of a pattern row takes, for a glide time from 0 to 1.
+pub fn glide_seconds(time: f32) -> f32 {
+    0.002 * libm::powf(1_000.0, time)
 }
 
 /// Level of a cloud: the more sounds at once, the quieter each is.

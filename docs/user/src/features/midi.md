@@ -1,8 +1,8 @@
 # MIDI and Clock
 
 What each message does to a sound is listed per instrument:
-[Hesper](../instruments/hesper/midi-spec.md) and
-[Selkie](../instruments/selkie/midi.md).
+[Hesper](../instruments/hesper/midi-spec.md),
+[Selkie](../instruments/selkie/midi.md) and [Talos](../instruments/talos/midi.md).
 
 ## Connecting
 

@@ -1,5 +1,5 @@
 [workspace]
-members = ["noctum-analysis", "noctum-selkie", "noctum-selkie-panel", "noctum-talos", "noctum-core", "noctum-panel", "noctum-hesper-panel", "noctum-placement", "noctum-parallel", "noctum-hesper", "noctum-research", "noctum-desktop", "noctum-desktop-selkie", "noctum-desktop-core", "noctum-desktop-hesper", "noctum-tools", "noctum-capture"]
+members = ["noctum-analysis", "noctum-selkie", "noctum-selkie-panel", "noctum-talos", "noctum-core", "noctum-panel", "noctum-hesper-panel", "noctum-placement", "noctum-parallel", "noctum-hesper", "noctum-research", "noctum-desktop", "noctum-desktop-selkie", "noctum-desktop-talos", "noctum-desktop-core", "noctum-desktop-hesper", "noctum-tools", "noctum-capture"]
 resolver = "2"
 
 [workspace.package]

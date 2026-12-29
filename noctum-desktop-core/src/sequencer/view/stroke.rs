@@ -122,7 +122,7 @@ impl PatternView {
             };
             let height = (1.0 - (y - top) / height).clamp(0.0, 1.0);
             // A note is drawn over all steps that it fills.
-            let step = note_over(&editor.pattern().rows[row], step).unwrap_or(step);
+            let step = note_over(&editor.pattern().rows[row], step, self.drums).unwrap_or(step);
             editor.change_step(
                 Cursor { row, step },
                 |step| {
@@ -139,8 +139,8 @@ impl PatternView {
         self.cursor[editor.layer] = Cursor { row, step: end };
         match &editor.pattern().rows[row].steps {
             RowSteps::Notes(steps) => {
-                let step = note_over(&editor.pattern().rows[row], end)?;
-                Some(shown.text(&settings, &steps[step]))
+                let step = note_over(&editor.pattern().rows[row], end, self.drums)?;
+                Some(shown.text(&settings, &steps[step], self.drums))
             }
             RowSteps::Params(steps) => Some(shown_param.text(full, &steps[end])),
         }

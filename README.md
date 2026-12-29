@@ -11,6 +11,7 @@ computer and on hardware of their own.
 | --- | --- |
 | [Hesper](docs/user/src/instruments/hesper/overview.md) | A virtual analog polysynth with two layers. Its architecture is based on that of the Sequential Prophet Rev2, and it speaks the Rev2 MIDI protocol |
 | [Selkie](docs/user/src/instruments/selkie/overview.md) | A synth of exciters and resonators |
+| [Talos](docs/user/src/instruments/talos/overview.md) | A drum synth of eight voices and thirteen drum models, on the desktop |
 
 | Runs on | Status |
 | --- | --- |
@@ -26,7 +27,7 @@ Prophet and Rev2 are trademarks of their owners.
 ## How it fits together
 
 **Sound parts** (`noctum-core`: oscillators, filters, effects, arpeggiator),
-**instruments** built from them (`noctum-hesper`, `noctum-selkie`), and
+**instruments** built from them (`noctum-hesper`, `noctum-selkie`, `noctum-talos`), and
 **platforms** that run an instrument (the desktop app, Daisy Seed, Orange Pi).
 
 | Path | Role |
@@ -39,8 +40,9 @@ Prophet and Rev2 are trademarks of their owners.
 | `noctum-selkie` | The Selkie instrument, `#![no_std]`, built on `noctum-core` |
 | `noctum-desktop-core` | What every instrument in the desktop app shares |
 | `noctum-desktop-hesper` | Hesper in the desktop app: panels, MIDI, patches, a library |
-| `noctum-talos` | The Talos drum synth, `#![no_std]`, built on `noctum-core`; not in the app yet |
+| `noctum-talos` | The Talos drum synth, `#![no_std]`, built on `noctum-core` |
 | `noctum-desktop-selkie` | Selkie in the desktop app: panel, MIDI, patches, a library |
+| `noctum-desktop-talos` | Talos in the desktop app: panel with pads, MIDI, programs, a library |
 | `noctum-desktop` | Noctum, the desktop app around the instruments |
 | `noctum-tools`, `noctum-capture`, `noctum-research` | Host-only measurement, capture and oscillator research |
 | `hardware/` | Daisy Seed firmware and BSP, Raspberry Pi and Orange Pi images and firmware |

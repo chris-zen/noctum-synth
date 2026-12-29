@@ -67,6 +67,7 @@ impl Selkie {
         name: "Selkie",
         folder: INSTRUMENT,
         sequencer: true,
+        pads: 0,
         analysis_tabs: &[],
     };
 

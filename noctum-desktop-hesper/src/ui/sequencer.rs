@@ -172,7 +172,7 @@ impl SequencerHost for HesperSequencer<'_> {
         let destination = ModDestination::try_from(index).ok()?;
         let pitch = destination.is_oscillator_pitch();
         Some(Destination {
-            name: destination.name(),
+            name: destination.name().into(),
             semitones: pitch.then_some(SEQUENCED_PITCH_SEMITONES),
         })
     }

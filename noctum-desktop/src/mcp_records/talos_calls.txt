@@ -1,0 +1,61 @@
+get_status {}
+describe_synth {"groups": ["Clock"]}
+describe_synth {"groups": ["filter"]}
+get_patch {}
+get_patch {"groups": ["voice_1"]}
+get_patch {"layer": "B"}
+set_params {"params": {"voice_1_own_1": 0.9, "voice_1_model": "bar", "voice_1_mute": false, "bpm": "98.5"}}
+set_params {"params": {"voice_2_level": 7, "voice_2_pan": -3}}
+set_params {"params": {"filter_cutoff": 900, "voice_1_model": "Ladder"}}
+set_params {"params": {"voice_1_tune": 0.2}, "layer": "A"}
+set_params {"params": {}}
+set_modulation {"slot": 1, "source": "LFO", "destination": "Pitch", "amount": 0.2}
+get_modulation {}
+clear_modulation {"slot": 8}
+set_arpeggiator {"enabled": true}
+set_layer_setup {"master_volume": 0.5}
+set_layer_setup {"mode": "stack"}
+set_layer_setup {"layers": 2}
+set_sequence {"steps": [{"notes": [36, 42], "velocities": [120, 60]}, {}, {"notes": ["D1"]}], "bpm": 111, "clock_divide": "1/8"}
+set_sequence {"steps": [{"notes": [60]}]}
+set_sequence {"steps": [{"tie": true}]}
+set_gated_sequence {"tracks": [{"track": 1, "destination": "voice_4_decay", "steps": [0, 125, "rest"]}]}
+set_gated_sequence {"mode": "Normal", "tracks": [{"track": 1, "destination": "Off", "steps": [1]}]}
+get_sequence {}
+render_preview {"use_sequencer": true, "duration_s": 1.5}
+sequencer_transport {"action": "start"}
+sequencer_transport {"action": "stop"}
+clear_sequence {"sequencer": "both"}
+clear_sequence {"sequencer": "polyphonic"}
+clear_sequence {"sequencer": "gated"}
+play_note {"notes": [36], "velocity": 90, "duration_ms": 1}
+all_notes_off {}
+new_patch {"name": "Mine"}
+new_patch {"name": "Folder/Tone", "from": "current", "scope": "tone"}
+save_patch {"name": "Folder/Saved"}
+save_patch {"name": "Factory/Club", "overwrite": true}
+load_patch {"name": "Club"}
+load_patch {"name": "Nobody"}
+list_patches {}
+create_folder {"path": "Kits/Low"}
+move_patch {"from": "Mine", "to": "Kits/"}
+delete_patch {"name": "Kits/Mine"}
+new_buffer {"from": "Factory/Water", "scope": "tone"}
+new_buffer {}
+set_params {"params": {"drive": 0.4}, "buffer": "buf1"}
+set_modulation {"slot": 1, "source": "LFO", "destination": "Level", "amount": 1, "buffer": "buf1"}
+set_layer_setup {"master_volume": 0.25, "buffer": "buf1"}
+set_sequence {"steps": [{"notes": [36]}], "bpm": 88, "buffer": "buf2"}
+get_patch {"buffer": "buf1", "groups": ["kit", "delay", "reverb"]}
+save_patch {"buffer": "buf1", "name": "Folder/From buffer"}
+apply_buffer {"buffer": "buf1", "label": "wetter"}
+init_patch {}
+list_attempts {}
+describe_audio {"reference": "ref1"}
+load_reference {"path": "not-there.wav"}
+transcribe {}
+compare {}
+apply_attempt {"attempt": "try1"}
+render_preview {"source": "Nobody"}
+select_instrument {"instrument": "talos"}
+get_status {}

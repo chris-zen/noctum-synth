@@ -36,6 +36,7 @@ use noctum_desktop_core::{
 };
 use noctum_desktop_hesper::{self as hesper, Hesper};
 use noctum_desktop_selkie::{self as selkie, Selkie};
+use noctum_desktop_talos::{self as talos, Talos};
 
 use crate::{
     app::{APP_TITLE, App, Audio},
@@ -120,6 +121,7 @@ fn open_app(
     let Settings {
         hesper,
         selkie,
+        talos,
         mut desktop,
     } = settings;
     if let Some(port) = midi_port {
@@ -128,11 +130,13 @@ fn open_app(
     let host = HostState::new(desktop);
     let hesper = Hesper::new(audio.links.hesper.clone(), hesper, &host);
     let selkie = Selkie::new(audio.links.selkie.clone(), selkie, &host);
+    let talos = Talos::new(audio.links.talos.clone(), talos, &host);
     let inputs = InstrumentInputs {
         hesper: hesper.midi_input(),
         selkie: selkie.midi_input(),
+        talos: talos.midi_input(),
     };
-    let mut instrument = Instruments::new(hesper, selkie, selected);
+    let mut instrument = Instruments::new(hesper, selkie, talos, selected);
     // Before the output, so that what a synth sends back of the patch is known as
     // an echo.
     let midi_inputs = MidiInputs::open(inputs, &host.desktop.midi, selected);
@@ -144,6 +148,7 @@ fn open_app(
 struct Settings {
     hesper: hesper::Config,
     selkie: selkie::Config,
+    talos: talos::Config,
     desktop: SettingsFile<DesktopSettings>,
 }
 
@@ -162,6 +167,7 @@ impl Settings {
         match self.selected() {
             InstrumentKind::Hesper => RenderOptions::Hesper(self.hesper.engine_options()),
             InstrumentKind::Selkie => RenderOptions::Selkie,
+            InstrumentKind::Talos => RenderOptions::Talos,
         }
     }
 }
@@ -175,6 +181,7 @@ fn load_settings(root: &Path) -> Result<Settings, ConfigError> {
     let desktop = DesktopSettings::load(root, hesper::app_settings(&hesper))?;
     Ok(Settings {
         selkie: selkie::load_config(root)?,
+        talos: talos::load_config(root)?,
         hesper,
         desktop,
     })

@@ -19,9 +19,10 @@ use noctum_placement::audio_rate;
 
 use crate::{
     effects::{self, Effects, MAX_RUN},
-    engine::pattern::{PatternRoutes, RECORDED_KEYS, glide_seconds},
+    engine::pattern::{PatternRoutes, RECORDED_KEYS},
     global_param::GlobalParam,
     kit::{Kit, VOICES, VoiceSettings},
+    laws::glide_seconds,
     midi::ALL_SOUND_OFF,
     param::ParamId,
     voice::{Mix, Voice, saturate_sides},
@@ -29,6 +30,8 @@ use crate::{
 
 /// The lowest sample rate [`Synth::new`] takes, in hertz.
 pub const MIN_SAMPLE_RATE: f32 = 8_000.0;
+/// What holds a voice down that [`Synth::press`] hit, in place of a MIDI note.
+const PAD: u8 = u8::MAX;
 /// How fast the drive and the level of the kit follow their knobs.
 const SMOOTHING_SECONDS: f32 = 0.005;
 
@@ -83,7 +86,7 @@ pub struct Synth<Memory, Patterns = &'static mut PatternBank> {
     routes: PatternRoutes,
     /// Played drums that wait for the host to record them.
     recorded_keys: heapless::Deque<KeyEvent, RECORDED_KEYS>,
-    /// The key that holds each voice down while patterns record.
+    /// The key, or [`PAD`], that holds each voice down while patterns record.
     recorded_down: [Option<u8>; VOICES],
     clock: MidiClockFollower,
     /// Beats per minute in use: the kit's, or MIDI clock's.
@@ -234,6 +237,21 @@ where
         }
     }
 
+    /// Hits one voice, as a pad does: like [`Self::note_on`], whatever its note is.
+    pub fn press(&mut self, voice: usize, velocity: f32) {
+        if voice < VOICES {
+            self.record_press(voice, PAD, velocity);
+            self.hit(voice, velocity, 0.0);
+        }
+    }
+
+    /// The end of a [`Self::press`], which only a recording cares about.
+    pub fn release(&mut self, voice: usize) {
+        if self.recorded_down.get(voice) == Some(&Some(PAD)) {
+            self.record_release(voice);
+        }
+    }
+
     /// Hits a drum with a velocity from 0 to 1, `semitones` away from its Tune. It is not
     /// recorded.
     pub fn hit(&mut self, voice: usize, velocity: f32, semitones: f32) {
@@ -343,6 +361,11 @@ where
             self.tempo_bpm = tempo;
             self.pattern.set_tempo_bpm(tempo);
         }
+    }
+
+    /// How many voices sound.
+    pub fn active_voice_count(&self) -> usize {
+        self.voices.iter().filter(|voice| !voice.is_over()).count()
     }
 
     /// Whether no voice, echo or reverberation sounds. A pattern may still play.

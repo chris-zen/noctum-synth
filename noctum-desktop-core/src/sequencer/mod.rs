@@ -20,6 +20,8 @@ mod picker;
 mod test_host;
 mod view;
 
+use std::borrow::Cow;
+
 use eframe::egui;
 
 use noctum_core::{
@@ -108,6 +110,13 @@ pub trait SequencerHost {
     /// Called only where [`Self::arp_division`] has one.
     fn set_arp_division(&mut self, _layer: usize, _division: ClockDivision) {}
 
+    /// What each note plays on a drum instrument, in the order that a new pattern has
+    /// their rows. Empty on one that plays pitches. Such an instrument has
+    /// [`PatternView::for_drums`].
+    fn drums(&self) -> Vec<Drum> {
+        Vec::new()
+    }
+
     /// What to call a pattern that the user gave no name.
     fn unnamed_pattern(&self, pattern: &Pattern) -> &'static str;
 
@@ -144,10 +153,17 @@ pub struct Tempo {
     pub follows_clock: bool,
 }
 
+/// What a note plays that is not a pitch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Drum {
+    pub note: u8,
+    pub name: String,
+}
+
 /// Something that a parameter row can move.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Destination {
-    pub name: &'static str,
+    pub name: Cow<'static, str>,
     /// By how much a row at full amount and value moves it, if it is a pitch.
     pub semitones: Option<f32>,
 }

@@ -5,6 +5,7 @@ use eframe::egui::{self, CursorIcon, Rect, Sense, pos2, vec2};
 
 use noctum_core::sequencer::{
     BankEdit, MAX_PATTERNS, Pattern, PatternBank, PatternEdit, PatternName, PatternPosition,
+    RowSettings,
 };
 
 use crate::{
@@ -37,6 +38,18 @@ impl<H: SequencerHost> BankEditor<'_, H> {
     pub fn select(&mut self, pattern: u8, now: bool) {
         if now || pattern != self.bank().selected_index() {
             self.apply(BankEdit::Select { pattern, now });
+        }
+    }
+
+    /// Adds a pattern at the end, which has the rows of the drums if there are any.
+    pub fn add(&mut self, pattern: u8) {
+        self.apply(BankEdit::Insert { pattern });
+        for (row, drum) in (0..).zip(self.host.drums()) {
+            let settings = RowSettings::for_drum(drum.note);
+            self.apply(BankEdit::Pattern {
+                pattern,
+                edit: PatternEdit::InsertRow { row, settings },
+            });
         }
     }
 
@@ -139,7 +152,7 @@ fn pattern_tiles(
         patterns.select(pattern, now);
     } else if add.clicked() {
         let pattern = patterns.bank().patterns().len() as u8;
-        patterns.apply(BankEdit::Insert { pattern });
+        patterns.add(pattern);
         patterns.select(pattern, false);
     }
 }
