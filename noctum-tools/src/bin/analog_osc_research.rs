@@ -8,10 +8,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use noctum_core::{
-    MONOLOGUE_MEASURED_PROFILE, PROPHET5_MEASURED_PROFILE,
-    dsp::{MeasuredBank, MeasuredProfile, Waveform},
-};
+use noctum_core::dsp::Waveform;
 use noctum_research::{
     IdealWavetableBank, OscillatorResearchModel, ResearchComparisonMetrics, ResearchModelFamily,
     ResearchModelId, ResearchRegistry, ResearchRenderCase, ResearchRenderSummary,
@@ -260,16 +257,9 @@ fn render(
     case: ResearchRenderCase,
     parameters: &[(String, f32)],
 ) -> Result<RenderOutput, Box<dyn std::error::Error>> {
-    let mut model = if matches!(
-        id,
-        ResearchModelId::MeasuredMonologue | ResearchModelId::MeasuredProphet5
-    ) {
-        ResearchRegistry::create_measured(case.sample_rate_hz, measured_bank(id)?)
-    } else {
-        let bank = (id == ResearchModelId::Wavetable).then(reference_wavetable_bank);
-        ResearchRegistry::create(id, case.sample_rate_hz, bank)
-    }
-    .map_err(|error| format!("could not construct {}: {error:?}", id.as_str()))?;
+    let bank = (id == ResearchModelId::Wavetable).then(reference_wavetable_bank);
+    let mut model = ResearchRegistry::create(id, case.sample_rate_hz, bank)
+        .map_err(|error| format!("could not construct {}: {error:?}", id.as_str()))?;
     for (parameter, value) in parameters {
         model.set_parameter(parameter, *value).map_err(|error| {
             format!(
@@ -555,40 +545,6 @@ fn reference_wavetable_bank() -> IdealWavetableBank {
         IdealWavetableBank::new(Box::leak(samples.into_boxed_slice()))
             .expect("validate research wavetable bank")
     })
-}
-
-fn measured_bank(id: ResearchModelId) -> Result<MeasuredBank, Box<dyn std::error::Error>> {
-    let (file_name, profile): (&str, &'static MeasuredProfile) = match id {
-        ResearchModelId::MeasuredMonologue => (
-            "korg-monologue-measured-wavetable-v2.f32le",
-            &MONOLOGUE_MEASURED_PROFILE,
-        ),
-        ResearchModelId::MeasuredProphet5 => (
-            "prophet5-wavetable-bank-v2.f32le",
-            &PROPHET5_MEASURED_PROFILE,
-        ),
-        _ => return Err("model does not use a wavetable bank".into()),
-    };
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../target/analog-osc/banks")
-        .join(file_name);
-    let bytes = fs::read(&path).map_err(|error| {
-        format!(
-            "could not read measured bank {}: {error}; copy {file_name} into target/analog-osc/banks/",
-            path.display()
-        )
-    })?;
-    if bytes.len() % size_of::<f32>() != 0 {
-        return Err(format!("measured bank {} has a partial f32", path.display()).into());
-    }
-    let mut samples = Vec::with_capacity(bytes.len() / size_of::<f32>());
-    for chunk in bytes.chunks_exact(size_of::<f32>()) {
-        samples.push(f32::from_le_bytes(
-            chunk.try_into().expect("four-byte chunk"),
-        ));
-    }
-    MeasuredBank::new(Box::leak(samples.into_boxed_slice()), profile)
-        .map_err(|error| format!("invalid measured bank {}: {error:?}", path.display()).into())
 }
 
 fn spectrum_metrics(samples: &[f32], sample_rate_hz: f32, expected_hz: f32) -> SpectrumMetrics {

@@ -16,7 +16,7 @@ oscillator-polyblep = ["noctum-core/oscillator-polyblep"]
 profiling = ["noctum-core/profiling"]
 
 [dependencies]
-noctum-core = { path = "../noctum-core", default-features = false, features = ["filter-all", "measured-oscillator", "serde"] }
+noctum-core = { path = "../noctum-core", default-features = false, features = ["filter-all", "serde"] }
 libm = "0.2"
 
 [dev-dependencies]

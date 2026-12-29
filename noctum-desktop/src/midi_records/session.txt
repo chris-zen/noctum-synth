@@ -3,11 +3,10 @@ the app is made
   engine: channel 1: NoteOn { note: 48, velocity: 0.78740156 }
   engine: channel 1: ModWheel { value: 0.2519685 }
   engine: SetGlobalParam { param: GlobalParamIndex(3), value: 2.0 }
-  engine: SetGlobalParam { param: GlobalParamIndex(13), value: 0.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(12), value: 0.0 }
   engine: program Normal A "" cutoff 26579.5 resonance 0.000 bpm 120, B "" cutoff 26579.5 resonance 0.000 bpm 120, rows [0, 0]
   engine: SetGlobalParam { param: GlobalParamIndex(4), value: 0.0 }
   engine: SetGlobalParam { param: GlobalParamIndex(11), value: 0.0 }
-  engine: SetGlobalParam { param: GlobalParamIndex(12), value: 0.0 }
   engine: SetGlobalParam { param: GlobalParamIndex(10), value: 0.0 }
   open input Clock Box
   open input Keys
@@ -39,9 +38,8 @@ the start
   engine: SetGlobalParam { param: GlobalParamIndex(5), value: 1.0 }
   engine: SetGlobalParam { param: GlobalParamIndex(10), value: 0.0 }
   engine: SetGlobalParam { param: GlobalParamIndex(11), value: 0.0 }
-  engine: SetGlobalParam { param: GlobalParamIndex(12), value: 0.0 }
   engine: SetGlobalParam { param: GlobalParamIndex(3), value: 2.0 }
-  engine: SetGlobalParam { param: GlobalParamIndex(13), value: 0.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(12), value: 0.0 }
 a key of the computer
   engine: NoteOn { note: 60, velocity: 0.8 }
   Rev2 gets [94, 3c, 66]

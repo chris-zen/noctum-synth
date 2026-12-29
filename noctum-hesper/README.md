@@ -66,8 +66,7 @@ host chooses its build shape here: `wide-1` to `wide-4`, `wide-8`,
 | Feature | Effect |
 | --- | --- |
 | `engine-analog` (default) | Compiles the analog oscillator as a source engine of the Hesper voice |
-| `engine-measured` | Compiles the measured oscillator (turns on `noctum-core/measured-oscillator`) |
-| `engine-all` | Both engines |
+| `engine-all` | Every engine |
 | `reverb-all` (default) | Every reverb the Reverb effect can run (`GlobalParam::ReverbAlgorithm`); without a `reverb-*` feature only the Schroeder is built |
 | `serde` (default) | Serialisation of patches and parameters (also turns on `noctum-core/serde`) |
 | `profiling` | Render-stage profiling hooks (`noctum-core/profiling`); gates `process_interleaved_profiled` |

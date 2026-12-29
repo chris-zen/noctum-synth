@@ -314,7 +314,7 @@ private constants of the DSP code and are checked by tests in `noctum-desktop-he
 
 `render_preview` plays the current patch, or a named stored patch, in a
 private engine, so it never interrupts live playback. It uses the app's filter
-model, oversampling, source engine, BLEP method, measured bank and sample
+model, oversampling, source engine, BLEP method and sample
 rate, but not the master volume. `source` names a stored patch. Each entry of
 `notes` has `note`, `velocity?`, `start_s?` and `length_s?`; without `notes` it
 holds MIDI 60 for one second. `mod_wheel?` and `aftertouch?` (0 to 1) are held for the

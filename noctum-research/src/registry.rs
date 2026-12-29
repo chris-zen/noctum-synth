@@ -8,8 +8,7 @@ use core::mem::size_of;
 
 use noctum_core::{
     dsp::{
-        BandlimitingMethod, MONOLOGUE_MEASURED_PROFILE, MeasuredBank, MeasuredOscillator,
-        PROPHET5_MEASURED_PROFILE, Waveform,
+        BandlimitingMethod, Waveform,
         oscillator::analog_oscillator::{AnalogOscillator, LaneMask},
     },
     math::{WideF32, vector::Vectorised},
@@ -38,8 +37,6 @@ pub enum ResearchModelId {
     TableBlep,
     PolyBlep,
     Wavetable,
-    MeasuredMonologue,
-    MeasuredProphet5,
     TargetConditioned,
     TargetConditionedV2,
     GrayBoxSawCore,
@@ -48,13 +45,11 @@ pub enum ResearchModelId {
 }
 
 impl ResearchModelId {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 9] = [
         Self::Baseline,
         Self::TableBlep,
         Self::PolyBlep,
         Self::Wavetable,
-        Self::MeasuredMonologue,
-        Self::MeasuredProphet5,
         Self::TargetConditioned,
         Self::TargetConditionedV2,
         Self::GrayBoxSawCore,
@@ -68,8 +63,6 @@ impl ResearchModelId {
             Self::TableBlep => "table-blep-v1",
             Self::PolyBlep => "polyblep-v1",
             Self::Wavetable => "wavetable-prototype-v1",
-            Self::MeasuredMonologue => "korg-monologue-measured-wavetable-v1",
-            Self::MeasuredProphet5 => "prophet5-wavetable-v1",
             Self::TargetConditioned => "target-conditioned-phase-filter-v1",
             Self::TargetConditionedV2 => "target-conditioned-phase-filter-v2",
             Self::GrayBoxSawCore => "korg-monologue-gray-box-saw-core-v1",
@@ -191,9 +184,7 @@ pub enum ResearchEvent {
 pub enum ResearchError {
     UnknownModel,
     MissingIdealWavetableBank,
-    MissingMeasuredBank,
     UnexpectedIdealWavetableBank,
-    UnexpectedMeasuredBank,
     InvalidSampleRate,
     InvalidFrequency,
     InvalidShape,
@@ -282,7 +273,6 @@ enum RegisteredSource {
     TableBlep(AnalogOscillator<1>),
     PolyBlep(AnalogOscillator<1>),
     Wavetable(IdealWavetableOscillator),
-    Measured(MeasuredOscillator<1>),
     TargetConditioned(TargetConditionedOscillator),
     GrayBox(GrayBoxOscillator),
     NonlinearPhase(NonlinearPhaseOscillator),
@@ -297,7 +287,6 @@ pub struct RegisteredResearchModel {
     source: RegisteredSource,
     sample_rate_hz: f32,
     ideal_wavetable_bank: Option<IdealWavetableBank>,
-    measured_bank: Option<MeasuredBank>,
     configured_case: Option<ResearchRenderCase>,
     target_phase_amount: f32,
     target_filter_amount: f32,
@@ -314,9 +303,6 @@ macro_rules! with_source_mut {
                 $body
             }
             RegisteredSource::Wavetable($oscillator) => $body,
-            RegisteredSource::Measured(_) => {
-                unreachable!("measured source uses its scalar adapter")
-            }
             RegisteredSource::TargetConditioned(_) => {
                 unreachable!("target-conditioned source uses its scalar adapter")
             }
@@ -338,17 +324,9 @@ impl RegisteredResearchModel {
         id: ResearchModelId,
         sample_rate_hz: f32,
         ideal_wavetable_bank: Option<IdealWavetableBank>,
-        measured_bank: Option<MeasuredBank>,
     ) -> Result<RegisteredSource, ResearchError> {
         if id != ResearchModelId::Wavetable && ideal_wavetable_bank.is_some() {
             return Err(ResearchError::UnexpectedIdealWavetableBank);
-        }
-        if !matches!(
-            id,
-            ResearchModelId::MeasuredMonologue | ResearchModelId::MeasuredProphet5
-        ) && measured_bank.is_some()
-        {
-            return Err(ResearchError::UnexpectedMeasuredBank);
         }
         match id {
             ResearchModelId::Baseline => Ok(RegisteredSource::Baseline(
@@ -369,15 +347,6 @@ impl RegisteredResearchModel {
                 Ok(RegisteredSource::Wavetable(
                     IdealWavetableOscillator::new_wavetable(sample_rate_hz, bank),
                 ))
-            }
-            ResearchModelId::MeasuredMonologue | ResearchModelId::MeasuredProphet5 => {
-                let bank = measured_bank.ok_or(ResearchError::MissingMeasuredBank)?;
-                Ok(RegisteredSource::Measured(MeasuredOscillator::new_seeded(
-                    bank,
-                    sample_rate_hz,
-                    0,
-                    0,
-                )))
             }
             ResearchModelId::TargetConditioned | ResearchModelId::TargetConditionedV2 => {
                 let profile = if id == ResearchModelId::TargetConditionedV2 {
@@ -402,13 +371,8 @@ impl RegisteredResearchModel {
     }
 
     fn rebuild(&mut self) {
-        self.source = Self::create_source(
-            self.id,
-            self.sample_rate_hz,
-            self.ideal_wavetable_bank,
-            self.measured_bank,
-        )
-        .expect("validated research model assets must remain available");
+        self.source = Self::create_source(self.id, self.sample_rate_hz, self.ideal_wavetable_bank)
+            .expect("validated research model assets must remain available");
         self.apply_target_parameters();
         self.apply_gray_box_parameters();
         self.apply_nlp_parameters();
@@ -469,26 +433,6 @@ impl RegisteredResearchModel {
         if let RegisteredSource::LpBlit(oscillator) = &mut self.source {
             return oscillator.configure(case);
         }
-        if let RegisteredSource::Measured(oscillator) = &mut self.source {
-            if case.sample_rate_hz < 43_200.0 {
-                return Err(ResearchError::UnsupportedEvent);
-            }
-            oscillator.set_waveform(case.waveform);
-            oscillator.set_shape_lanes(RegF32::splat(case.shape));
-            oscillator.set_frequency(RegF32::splat(case.frequency_hz));
-            if case.reset_phase {
-                for lane in 0..WideF32::LANES {
-                    oscillator.trigger_lane(lane, true);
-                }
-            }
-            let mut context = noctum_core::create_render_context!();
-            oscillator.update_control(&mut context);
-            return if oscillator.uses_measured_tables() {
-                Ok(())
-            } else {
-                Err(ResearchError::UnsupportedEvent)
-            };
-        }
         with_source_mut!(&mut self.source, oscillator => {
             oscillator.set_waveform(case.waveform);
             oscillator.set_shape(case.shape);
@@ -533,12 +477,6 @@ impl OscillatorResearchModel for RegisteredResearchModel {
             oscillator.reset(reset_phase);
             return;
         }
-        if let RegisteredSource::Measured(oscillator) = &mut self.source {
-            for lane in 0..WideF32::LANES {
-                oscillator.trigger_lane(lane, reset_phase);
-            }
-            return;
-        }
         self.rebuild();
         if let Some(mut case) = self.configured_case {
             case.reset_phase = reset_phase;
@@ -567,14 +505,6 @@ impl OscillatorResearchModel for RegisteredResearchModel {
                         oscillator.set_frequency(frequency_hz)
                     }
                     RegisteredSource::LpBlit(oscillator) => oscillator.set_frequency(frequency_hz),
-                    RegisteredSource::Measured(oscillator) => {
-                        oscillator.set_frequency(RegF32::splat(frequency_hz));
-                        let mut context = noctum_core::create_render_context!();
-                        oscillator.update_control(&mut context);
-                        if !oscillator.uses_measured_tables() {
-                            return Err(ResearchError::UnsupportedEvent);
-                        }
-                    }
                     source => with_source_mut!(source, oscillator => {
                         oscillator.set_frequency(RegF32::splat(frequency_hz));
                     }),
@@ -592,9 +522,6 @@ impl OscillatorResearchModel for RegisteredResearchModel {
                     RegisteredSource::TargetConditioned(oscillator) => oscillator.set_shape(shape),
                     RegisteredSource::NonlinearPhase(oscillator) => oscillator.set_shape(shape),
                     RegisteredSource::LpBlit(oscillator) => oscillator.set_shape(shape),
-                    RegisteredSource::Measured(oscillator) => {
-                        oscillator.set_shape_lanes(RegF32::splat(shape))
-                    }
 
                     source => with_source_mut!(source, oscillator => oscillator.set_shape(shape)),
                 }
@@ -610,12 +537,6 @@ impl OscillatorResearchModel for RegisteredResearchModel {
                     RegisteredSource::GrayBox(oscillator) => oscillator.hard_sync(subsample_offset),
                     RegisteredSource::TargetConditioned(oscillator) => {
                         oscillator.hard_sync(subsample_offset)
-                    }
-                    RegisteredSource::Measured(oscillator) => {
-                        oscillator.hard_sync_reset(
-                            LaneMask::from_fn(|_| true),
-                            RegF32::splat(subsample_offset),
-                        );
                     }
                     RegisteredSource::NonlinearPhase(_) | RegisteredSource::LpBlit(_) => {
                         return Err(ResearchError::UnsupportedEvent);
@@ -645,15 +566,6 @@ impl OscillatorResearchModel for RegisteredResearchModel {
         if let RegisteredSource::LpBlit(oscillator) = &mut self.source {
             return oscillator.next_sample();
         }
-        if let RegisteredSource::Measured(oscillator) = &mut self.source {
-            let mut context = noctum_core::create_render_context!();
-            return {
-                oscillator.update_control(&mut context);
-                oscillator.render_audio(&mut context)
-            }
-            .output
-            .lane(0);
-        }
         let mut context = noctum_core::create_render_context!();
         match &mut self.source {
             RegisteredSource::Baseline(oscillator)
@@ -663,7 +575,7 @@ impl OscillatorResearchModel for RegisteredResearchModel {
                 oscillator.render_audio(&mut context).output.lane(0)
             }
             RegisteredSource::Wavetable(oscillator) => oscillator.next(&mut context).output.lane(0),
-            _ => unreachable!("scalar and measured sources use their own adapters"),
+            _ => unreachable!("scalar sources use their own adapters"),
         }
     }
 
@@ -839,40 +751,6 @@ impl ResearchRegistry {
                 bounded_render_cost: true,
                 no_std_compatible: true,
             },
-            ResearchModelId::MeasuredMonologue => ResearchModelDescriptor {
-                id: id.as_str(),
-                name: "Measured (Monologue)",
-                revision: 1,
-                family: ResearchModelFamily::PhaseKernel,
-                capabilities: ResearchModelCapabilities {
-                    real_time_safe: true,
-                    slop: true,
-                    ..analysis_only_capabilities
-                },
-                requires_external_asset: true,
-                mutable_state_bytes: size_of::<MeasuredOscillator<1>>(),
-                immutable_asset_bytes: MONOLOGUE_MEASURED_PROFILE.sample_count * size_of::<f32>(),
-                latency_samples: 0,
-                bounded_render_cost: true,
-                no_std_compatible: true,
-            },
-            ResearchModelId::MeasuredProphet5 => ResearchModelDescriptor {
-                id: id.as_str(),
-                name: "Measured (Prophet-5 V)",
-                revision: 1,
-                family: ResearchModelFamily::PhaseKernel,
-                capabilities: ResearchModelCapabilities {
-                    real_time_safe: true,
-                    slop: true,
-                    ..analysis_only_capabilities
-                },
-                requires_external_asset: true,
-                mutable_state_bytes: size_of::<MeasuredOscillator<1>>(),
-                immutable_asset_bytes: PROPHET5_MEASURED_PROFILE.sample_count * size_of::<f32>(),
-                latency_samples: 0,
-                bounded_render_cost: true,
-                no_std_compatible: true,
-            },
             ResearchModelId::TargetConditioned => ResearchModelDescriptor {
                 id: id.as_str(),
                 name: "Monologue Phase + Linear Color",
@@ -1025,16 +903,6 @@ impl ResearchRegistry {
                 KORG_MONOLOGUE_PHASE_FILTER_V2.target_id,
                 PROFILE_JSON_SHA256_V2,
             )),
-            ResearchModelId::MeasuredMonologue => Some((
-                MONOLOGUE_MEASURED_PROFILE.id,
-                MONOLOGUE_MEASURED_PROFILE.target_id,
-                MONOLOGUE_MEASURED_PROFILE.manifest_sha256,
-            )),
-            ResearchModelId::MeasuredProphet5 => Some((
-                PROPHET5_MEASURED_PROFILE.id,
-                PROPHET5_MEASURED_PROFILE.target_id,
-                PROPHET5_MEASURED_PROFILE.manifest_sha256,
-            )),
             ResearchModelId::GrayBoxSawCore => Some((
                 KORG_MONOLOGUE_GRAY_BOX_V1.id,
                 KORG_MONOLOGUE_GRAY_BOX_V1.target_id,
@@ -1058,38 +926,9 @@ impl ResearchRegistry {
                 id,
                 sample_rate_hz,
                 ideal_wavetable_bank,
-                None,
             )?,
             sample_rate_hz,
             ideal_wavetable_bank,
-            measured_bank: None,
-            configured_case: None,
-            target_phase_amount: TARGET_CONDITIONED_PARAMETERS[0].default,
-            target_filter_amount: TARGET_CONDITIONED_PARAMETERS[1].default,
-            gray_box_parameters: GRAY_BOX_PARAMETERS.map(|descriptor| descriptor.default),
-            nlp_parameters: NLP_BLEP_PARAMETERS.map(|descriptor| descriptor.default),
-            lp_blit_parameters: LP_BLIT_PARAMETERS.map(|descriptor| descriptor.default),
-        })
-    }
-
-    pub fn create_measured(
-        sample_rate_hz: f32,
-        bank: MeasuredBank,
-    ) -> Result<RegisteredResearchModel, ResearchError> {
-        if !sample_rate_hz.is_finite() || sample_rate_hz <= 0.0 {
-            return Err(ResearchError::InvalidSampleRate);
-        }
-        let id = match bank.profile().id {
-            id if id == MONOLOGUE_MEASURED_PROFILE.id => ResearchModelId::MeasuredMonologue,
-            id if id == PROPHET5_MEASURED_PROFILE.id => ResearchModelId::MeasuredProphet5,
-            _ => return Err(ResearchError::MissingMeasuredBank),
-        };
-        Ok(RegisteredResearchModel {
-            id,
-            source: RegisteredResearchModel::create_source(id, sample_rate_hz, None, Some(bank))?,
-            sample_rate_hz,
-            ideal_wavetable_bank: None,
-            measured_bank: Some(bank),
             configured_case: None,
             target_phase_amount: TARGET_CONDITIONED_PARAMETERS[0].default,
             target_filter_amount: TARGET_CONDITIONED_PARAMETERS[1].default,

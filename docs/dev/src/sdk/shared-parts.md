@@ -66,8 +66,7 @@ Moving files did not make everything clean. These remain:
 - **Shared code that still carries Rev2 decisions** without depending on the
   crate: `VOICE_COUNT` is the Rev2's sixteen voices; the arpeggiator modes, key modes, clock divisions and MIDI clock modes were
   written for the Rev2 and follow its panel; `REV2_SHAPE_MOD_CENTER` is
-  defined in the oscillator and exported from the crate root; the measured
-  oscillator banks are of Prophet and Monologue oscillators.
+  defined in the oscillator and exported from the crate root.
 
 ## Build features
 

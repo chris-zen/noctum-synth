@@ -1,4 +1,4 @@
-use noctum_core::{MeasuredBankId, dsp::BandlimitingMethod};
+use noctum_core::dsp::BandlimitingMethod;
 use noctum_hesper::instrument::{
     EffectParam, EffectParams, EffectType, LayerPatch, ParamId, SourceEngineKind,
 };
@@ -29,7 +29,6 @@ impl Default for EffectRuntimeParams {
 pub struct ParamsState {
     pub source_engine: SourceEngineKind,
     pub blep_method: BandlimitingMethod,
-    pub measured_bank: MeasuredBankId,
     pub selected_lfo: usize,
     pub selected_mod_route: usize,
     effect_runtime_params: [EffectRuntimeParams; EFFECT_TYPE_COUNT],
@@ -40,7 +39,6 @@ impl Default for ParamsState {
         Self {
             source_engine: SourceEngineKind::default_engine(),
             blep_method: BandlimitingMethod::Blep,
-            measured_bank: MeasuredBankId::Monologue,
             selected_lfo: 0,
             selected_mod_route: 0,
             effect_runtime_params: [EffectRuntimeParams::default(); EFFECT_TYPE_COUNT],

@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false
-description = "Host-side perf, measurement, and measured-bank tooling for noctum-core and the instruments"
+description = "Host-side perf, and measurement tooling for noctum-core and the instruments"
 
 [dependencies]
 noctum-analysis = { path = "../noctum-analysis", version = "0.1.0" }
@@ -22,18 +22,12 @@ clap = { version = "4.6.4", default-features = false, features = [
 ] }
 directories = "6"
 midir = "0.11.0"
-ndarray = { version = "0.17.2", default-features = false, features = ["std"] }
-ndarray-npy = { version = "0.11.0", default-features = false, features = ["compressed_npz"] }
 num-complex = "0.4.6"
 rustfft = "6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.11.0"
 thiserror = "2.0.18"
 
 [dev-dependencies]
 tempfile = "3.27.0"
 
-[[bin]]
-name = "measured_bank"
-path = "src/bin/measured_bank.rs"

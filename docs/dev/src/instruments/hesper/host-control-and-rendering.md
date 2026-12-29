@@ -53,7 +53,7 @@ most 24 bytes.
 | `TwoPoleSelfOscillation`, `FilterOutputSaturation` | Let the filter behave like a Peak's. |
 | `FilterOversampling` | Change nonlinear-filter oversampling without rebuilding the stream. |
 | `ControlDivisor(n)` | Run modulation once every `n` samples (`1` = sample rate, clamped to `1..=128`). Envelope, LFO, glide, and smoothing times stay in seconds. |
-| `SourceEngine`, `BlepMethod`, `MeasuredBank` | Select the source engine and its variant. |
+| `SourceEngine`, `BlepMethod` | Select the source engine and its variant. |
 
 `GLOBAL_PARAMS` describes them as `PARAMS` does the [layer parameters](#parameter-values):
 key, label, range or choices. `GlobalParam::from_message` reads one back.

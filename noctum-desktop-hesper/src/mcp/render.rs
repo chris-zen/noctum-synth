@@ -7,7 +7,7 @@
 use serde_json::{Map, Value, json};
 
 use noctum_core::{
-    MeasuredBankId, VOICE_PACKS,
+    VOICE_PACKS,
     dsp::{BandlimitingMethod, FilterOversampling, FilterType},
 };
 use noctum_hesper::instrument::{
@@ -45,7 +45,6 @@ pub struct RenderSnapshot {
     pub reverb_algorithm: ReverbAlgorithm,
     pub source_engine: SourceEngineKind,
     pub blep_method: BandlimitingMethod,
-    pub measured_bank: MeasuredBankId,
     pub sample_rate: u32,
     pub render_threads: RenderThreads,
 }
@@ -104,7 +103,6 @@ fn render(snapshot: &RenderSnapshot, request: &RenderRequest) -> Result<Rendered
     engine.set_filter_oversampling(snapshot.filter_oversampling);
     engine.set_source_engine(snapshot.source_engine);
     engine.set_blep_method(snapshot.blep_method);
-    engine.set_measured_bank(snapshot.measured_bank);
     let Program { patch, patterns } = snapshot.patch.clone();
     engine.apply_patch_with_patterns(patch, Box::new(patterns));
     engine.handle_control(ControlMessage::SetEditLayer(snapshot.edit_layer.into()));
@@ -219,10 +217,7 @@ fn audible_layers(mode: LayerMode, edit_layer: LayerId) -> Vec<LayerId> {
 
 #[cfg(test)]
 mod tests {
-    use noctum_core::{
-        MeasuredBankId,
-        dsp::{BandlimitingMethod, FilterOversampling, FilterType},
-    };
+    use noctum_core::dsp::{BandlimitingMethod, FilterOversampling, FilterType};
     use noctum_hesper::instrument::{
         EnvId, EnvParam, HesperParam, LayerId, ParamId, Program, ReverbAlgorithm, SourceEngineKind,
         VoiceParam, stress::Torture,
@@ -370,7 +365,6 @@ mod tests {
             filter_oversampling: FilterOversampling::Auto,
             source_engine: SourceEngineKind::default_engine(),
             blep_method: BandlimitingMethod::ALL[0],
-            measured_bank: MeasuredBankId::ALL[0].1,
             sample_rate: 48_000,
             render_threads: RenderThreads::AUTO,
         }

@@ -1,11 +1,10 @@
 the app is made
   engine: SetGlobalParam { param: GlobalParamIndex(2), value: 1.0 }
   engine: SetGlobalParam { param: GlobalParamIndex(3), value: 2.0 }
-  engine: SetGlobalParam { param: GlobalParamIndex(13), value: 0.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(12), value: 0.0 }
   engine: program Normal A "" cutoff 26579.5 resonance 0.000 bpm 120, B "" cutoff 26579.5 resonance 0.000 bpm 120, rows [0, 0]
   engine: SetGlobalParam { param: GlobalParamIndex(4), value: 0.0 }
   engine: SetGlobalParam { param: GlobalParamIndex(11), value: 0.0 }
-  engine: SetGlobalParam { param: GlobalParamIndex(12), value: 0.0 }
   engine: SetGlobalParam { param: GlobalParamIndex(10), value: 0.0 }
   open input Keys
   open input Pads
@@ -36,9 +35,8 @@ Settings are open
   engine: SetGlobalParam { param: GlobalParamIndex(5), value: 1.0 }
   engine: SetGlobalParam { param: GlobalParamIndex(10), value: 0.0 }
   engine: SetGlobalParam { param: GlobalParamIndex(11), value: 0.0 }
-  engine: SetGlobalParam { param: GlobalParamIndex(12), value: 0.0 }
   engine: SetGlobalParam { param: GlobalParamIndex(3), value: 2.0 }
-  engine: SetGlobalParam { param: GlobalParamIndex(13), value: 0.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(12), value: 0.0 }
 < Keys [fa]
   engine: MidiRealtime(Start)
   Rev2 gets [fa]

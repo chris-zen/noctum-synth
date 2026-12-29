@@ -10,8 +10,6 @@
 //! [`SourceEngine::update_control`]; [`SourceEngine::render_audio`] then
 //! produces one sample per call.
 
-#[cfg(feature = "engine-measured")]
-use noctum_core::dsp::MeasuredOscillator;
 use noctum_core::{
     REV2_SHAPE_MOD_CENTER,
     dsp::{
@@ -134,8 +132,6 @@ macro_rules! impl_engine_oscillator {
 }
 
 impl_engine_oscillator!(AnalogOscillator<BLOCK_REGISTERS>);
-#[cfg(feature = "engine-measured")]
-impl_engine_oscillator!(MeasuredOscillator<BLOCK_REGISTERS>);
 
 /// The Rev2 source engine of one voice block: two oscillators, the sub
 /// oscillator and noise.
@@ -174,31 +170,6 @@ impl HesperEngine<AnalogOscillator<BLOCK_REGISTERS>> {
     pub fn set_bandlimiting_method(&mut self, method: BandlimitingMethod) {
         self.osc1.set_bandlimiting_method(method);
         self.osc2.set_bandlimiting_method(method);
-    }
-}
-
-#[cfg(feature = "engine-measured")]
-impl HesperEngine<MeasuredOscillator<BLOCK_REGISTERS>> {
-    pub fn new_measured_seeded(
-        sample_rate: f32,
-        bank: noctum_core::dsp::MeasuredBank,
-        block_index: usize,
-    ) -> Self {
-        let first_voice = block_index * VOICES_PER_BLOCK;
-        Self::with_sources(
-            MeasuredOscillator::new_seeded(bank, sample_rate, first_voice, OSC1_SEED_ROLE),
-            MeasuredOscillator::new_seeded(bank, sample_rate, first_voice, OSC2_SEED_ROLE),
-            WhiteNoise::new_seeded(first_voice, NOISE_SEED_ROLE),
-        )
-    }
-
-    pub fn set_measured_bank(&mut self, bank: noctum_core::dsp::MeasuredBank) {
-        self.osc1.set_bank(bank);
-        self.osc2.set_bank(bank);
-    }
-
-    pub(crate) fn measured_support_status(&self) -> noctum_core::dsp::MeasuredSupportStatus {
-        self.osc1.support_status()
     }
 }
 
@@ -459,18 +430,6 @@ impl<Osc: EngineOscillator> HesperEngine<Osc> {
     /// Frequency oscillator 1 is running at, after tuning, glide and slop.
     pub fn osc1_frequency_hz(&self) -> VoicesVecF32 {
         self.osc1.frequency_hz()
-    }
-
-    /// Takes over the settings and note pitch of the engine this one replaces
-    /// in the slot. Phase and history start fresh.
-    #[cfg(all(feature = "engine-analog", feature = "engine-measured"))]
-    pub(crate) fn continue_from<PreviousOsc: EngineOscillator>(
-        &mut self,
-        previous: &HesperEngine<PreviousOsc>,
-    ) {
-        self.requested = previous.requested.clone();
-        self.keyboard_semitones = previous.keyboard_semitones;
-        self.dirty = DirtyFlags::all();
     }
 
     fn apply_oscillator_patch(&mut self, index: usize, patch: &OscillatorPatch) {

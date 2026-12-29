@@ -19,9 +19,6 @@ downsampling-4-3 = []
 oscillator-polyblep = []
 # Experimental cost-reduced copy of the analog oscillator.
 fast-analog-oscillator = []
-# Measured-oscillator banks and their lookup tables in `dsp`. Instrument
-# features turn it on; it names no instrument.
-measured-oscillator = []
 wide-8 = []
 wide-4 = []
 # Two and three lanes exist in the `fast-math` backend only.

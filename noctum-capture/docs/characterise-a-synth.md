@@ -2,12 +2,12 @@
 
 **Start here** for the end-to-end oscillator characterisation loop:
 
-virtual routing → MIDI Learn → capture → extract → measured bank.
+virtual routing → MIDI Learn → capture → extract.
 
 This covers the **`oscillator-static-v1`** protocol only. Broader full-voice
 protocols (filter, envelopes, control laws) are catalogued in
 [`plans/analog-osc/08-full-voice-characterisation.md`](../../plans/analog-osc/08-full-voice-characterisation.md)
-and are not required for a static measured bank.
+and are not required for a static characterisation.
 
 Worked example: **Prophet-5 V** (`prophet5-v1`). Hardware targets such as
 **Sequential Pro-2** (`pro2-v1`) follow the same loop; see the Pro-2 section
@@ -23,13 +23,13 @@ projects verify and extract. See
 [`19-rev2-characterisation.md`](../../plans/analog-osc/19-rev2-characterisation.md).
 
 ```text
-devices → new → doctor → run → verify → extract → measured_bank
+devices → new → doctor → run → verify → extract
 ```
 
 ## Identity and attribution
 
 - Prophet-5 V is **software**, not Sequential/Prophet hardware. Do not
-  label banks or papers as hardware Prophet references.
+  label captures or papers as hardware Prophet references.
 - Static chromatic capture / cycle extraction follows the public Korg Monologue
   dataset by Simionato & Fasciani
   ([DOI 10.5281/zenodo.15196138](https://doi.org/10.5281/zenodo.15196138),
@@ -119,58 +119,13 @@ Writes under `…/derived/`:
 
 Fitting inputs: `median_cycles` (normalized) and `measured_frequency_hz`.
 
-## 5. Build measured bank
-
-```bash
-cargo run --release -p noctum-tools --locked --bin measured_bank -- \
-  --derived-root plans/analog-osc/research/captures/arturia-prophet5-v1-r7/derived \
-  --output-dir plans/analog-osc/research/banks
-```
-
-Defaults (if args are omitted) resolve from the current repository checkout,
-never from a hard-coded `~/dev/analog-synth` path.
-
-Outputs:
-
-- `arturia-prophet5-measured-bank-v1.f32le` — little-endian f32 tables  
-  layout: waveform × training pitch × 2048 samples (`saw`, `triangle`, `pulse50`)
-- `arturia-prophet5-measured-bank-v1.json` — manifest (freqs, Nyquist limits,
-  checksums, identity warning, prior-work DOI)
-- `noctum-core/src/dsp/oscillator/measured/profiles/prophet5.rs` —
-  regenerated compile-time metadata beside the compiled bank binary
-
-Policy notes:
-
-- Source capture rate **96 kHz**; generated playback-bank reference **48 kHz**
-  with Nyquist guard **0.45**
-- Training rows: NPZ `role == 0` (scientific Training)
-- Phase: extraction landmark (no Monologue “align to production source”)
-- Adjacent training cycles must pass the phase-invariant spectral-coherence gate
-  (`cosine >= 0.90`), otherwise generation stops with the failing pitches.
-
-Harness install (desktop app + research binaries):
-
-```bash
-mkdir -p target/analog-osc/banks
-cp plans/analog-osc/research/banks/arturia-prophet5-measured-bank-v1.f32le \
-  target/analog-osc/banks/
-```
-
-Keep the existing Monologue bank beside it
-(`korg-monologue-measured-bank-v1.f32le`). The Rev2 in `noctum-desktop` has both and shows
-two combo entries: **Measured Rev2 (Monologue)** and
-**Measured Rev2 (Prophet-5 V)**. Compile-time profile metadata for each bank lives
-beside the compiled `.f32le` assets in
-`noctum-core/src/dsp/oscillator/measured/profiles/`.
-
 ## 6. What “done” means
 
 For **oscillator-static** characterisation you have:
 
 1. Verified immutable WAV project  
 2. Derived cycle NPZs + summaries  
-3. Measured bank binary + manifest  
 
 Next research steps (out of this runbook): held-out residual metrics, listening
 gates, optional live adapter — see research plans 07 / 16. New synths need a
-`SynthTarget` adapter only; protocols and this bank tool stay shared.
+`SynthTarget` adapter only; protocols stay shared.

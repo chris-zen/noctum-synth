@@ -43,7 +43,7 @@ Dependency direction and "which crate do I change": [`docs/dev/src/sdk/workspace
 
 - Before measuring or comparing DSP performance, read [the performance measurement guide](hardware/daisy/firmware/PERFORMANCE.md): timing scopes, feature flags, counter ownership, and production versus profiling builds.
 - Harness, workspace tests (`RUST_MIN_STACK`), tooling entrypoints: [`README.md` § Development](README.md#development), [`README.md` § Running](README.md#running-the-development-harness)
-- Oscillator characterisation (capture → extract → measured bank): [`noctum-capture/docs/characterise-a-synth.md`](noctum-capture/docs/characterise-a-synth.md)
+- Oscillator characterisation (capture → extract): [`noctum-capture/docs/characterise-a-synth.md`](noctum-capture/docs/characterise-a-synth.md)
 - Core tests / `test-matrix`: [`noctum-core/README.md` § Tests](noctum-core/README.md#tests-and-benchmarks); instrument tests (`RUST_MIN_STACK`) and matrix: [`noctum-hesper/README.md` § Tests](noctum-hesper/README.md#tests-and-benchmarks); Selkie tests and matrix (`make test-selkie-matrix`): [`noctum-selkie/README.md` § Tests](noctum-selkie/README.md#tests)
 - Front panel tests, and the golden screens that pin the Hesper panel: [`noctum-panel/README.md` § Tests](noctum-panel/README.md#tests)
 - Tool catalog & per-bin CLI: [`noctum-tools/README.md`](noctum-tools/README.md)

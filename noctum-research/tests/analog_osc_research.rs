@@ -1,13 +1,6 @@
 use std::sync::OnceLock;
 
-use noctum_core::{
-    MONOLOGUE_MEASURED_PROFILE, MeasuredBankId, REV2_SHAPE_MOD_CENTER,
-    dsp::{FilterType, MeasuredBank, Waveform},
-};
-use noctum_hesper::instrument::{
-    EnvId, EnvParam, HesperParam, OscParam, OscSlot, ParamId, SourceEngineKind,
-    SynthEngineWithMemory,
-};
+use noctum_core::{REV2_SHAPE_MOD_CENTER, dsp::Waveform};
 use noctum_research::{
     IdealWavetableBank, OscillatorResearchModel, ResearchComparisonMetrics, ResearchError,
     ResearchEvent, ResearchModelCapabilities, ResearchModelDescriptor, ResearchModelFamily,
@@ -38,218 +31,6 @@ fn zero_wavetable_bank() -> IdealWavetableBank {
     })
 }
 
-fn generated_measured_bank() -> Option<MeasuredBank> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../target/analog-osc/banks/korg-monologue-measured-wavetable-v2.f32le");
-    let bytes = std::fs::read(path).ok()?;
-    if bytes.len() % 4 != 0 {
-        return None;
-    }
-    let samples = bytes
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
-        .collect::<Vec<_>>()
-        .into_boxed_slice();
-    MeasuredBank::new(Box::leak(samples), &MONOLOGUE_MEASURED_PROFILE).ok()
-}
-
-#[test]
-fn wavetable_live_engine_smoke_test() {
-    let effects = vec![0.0; 96_000].into_boxed_slice();
-    let mut engine =
-        SynthEngineWithMemory::<_, 1>::new_with_effects_memory(48_000.0, effects).unwrap();
-    engine.set_measured_bank(MeasuredBankId::Monologue);
-    engine.set_source_engine(SourceEngineKind::Measured);
-    engine.set_filter_type(FilterType::PassThrough);
-    engine.set_param(
-        ParamId::hesper_osc(OscSlot::Osc1, OscParam::Waveform),
-        Waveform::Triangle.index() as f32,
-    );
-    engine.note_on(57, 1.0);
-    let mut output = vec![0.0; 16_384];
-    engine.process(&mut output);
-    assert!(output.iter().all(|sample| sample.is_finite()));
-    assert!(output.iter().any(|sample| sample.abs() > 1.0e-4));
-
-    for (waveform, shape) in [
-        (Waveform::Saw, 0.8),
-        (Waveform::SawTri, 0.65),
-        (Waveform::Triangle, 0.8),
-        (Waveform::Pulse, 0.0),
-        (Waveform::Pulse, 0.9),
-    ] {
-        engine.set_param(
-            ParamId::hesper_osc(OscSlot::Osc1, OscParam::Waveform),
-            waveform.index() as f32,
-        );
-        engine.set_param(ParamId::hesper_osc(OscSlot::Osc1, OscParam::Shape), shape);
-        let mut shaped = vec![0.0; 2_048];
-        engine.process(&mut shaped);
-        assert!(
-            shaped.iter().all(|sample| sample.is_finite()),
-            "{waveform:?} shape {shape} produced a non-finite sample"
-        );
-        assert!(
-            shaped.iter().any(|sample| sample.abs() > 1.0e-4),
-            "{waveform:?} shape {shape} was unexpectedly silent"
-        );
-    }
-
-    engine.set_source_engine(SourceEngineKind::Analog);
-    let mut after_switch = vec![0.0; 1_024];
-    engine.process(&mut after_switch);
-    assert!(after_switch.iter().all(|sample| sample.is_finite()));
-}
-
-#[test]
-fn oscillator_selection_changes_preserve_held_voices() {
-    let effects = vec![0.0; 96_000].into_boxed_slice();
-    let mut engine =
-        SynthEngineWithMemory::<_, 1>::new_with_effects_memory(48_000.0, effects).unwrap();
-    engine.set_filter_type(FilterType::PassThrough);
-    engine.set_param(ParamId::Env(EnvId::Amp, EnvParam::Attack), 0.0);
-    engine.set_param(ParamId::Env(EnvId::Amp, EnvParam::Decay), 0.0);
-    engine.set_param(ParamId::Env(EnvId::Amp, EnvParam::Sustain), 1.0);
-    engine.set_param(ParamId::Env(EnvId::Amp, EnvParam::Release), 1.0);
-    engine.note_on(57, 1.0);
-    let mut warmup = vec![0.0; 2_048];
-    engine.process(&mut warmup);
-    assert_eq!(engine.active_voice_count(), 1);
-
-    engine.set_source_engine(SourceEngineKind::Measured);
-    assert_eq!(engine.active_voice_count(), 1);
-    engine.set_measured_bank(MeasuredBankId::Monologue);
-    assert_eq!(engine.active_voice_count(), 1);
-    engine.set_source_engine(SourceEngineKind::Analog);
-    assert_eq!(engine.active_voice_count(), 1);
-    engine.set_blep_method(noctum_core::dsp::BandlimitingMethod::PolyBlep);
-    assert_eq!(engine.active_voice_count(), 1);
-
-    let mut after_switch = vec![0.0; 2_048];
-    engine.process(&mut after_switch);
-    assert!(after_switch.iter().all(|sample| sample.is_finite()));
-    assert!(after_switch.iter().any(|sample| sample.abs() > 1.0e-4));
-}
-
-#[test]
-fn measured_banks_survive_initial_patch_apply() {
-    fn render(engine_type: SourceEngineKind) -> Vec<f32> {
-        let effects = vec![0.0; 96_000].into_boxed_slice();
-        let mut engine =
-            SynthEngineWithMemory::<_, 1>::new_with_effects_memory(48_000.0, effects).unwrap();
-        engine.set_measured_bank(MeasuredBankId::Monologue);
-        engine.apply_patch(&noctum_hesper::instrument::Patch::default());
-        engine.set_source_engine(engine_type);
-        engine.set_filter_type(FilterType::PassThrough);
-        engine.set_param(
-            ParamId::hesper_osc(OscSlot::Osc1, OscParam::Waveform),
-            Waveform::Saw.index() as f32,
-        );
-        engine.set_param(ParamId::hesper_osc(OscSlot::Osc1, OscParam::Enabled), 1.0);
-        engine.set_param(ParamId::hesper_osc(OscSlot::Osc2, OscParam::Enabled), 0.0);
-        engine.note_on(57, 1.0);
-        let mut output = vec![0.0; 8_192];
-        engine.process(&mut output);
-        output
-    }
-
-    let measured = render(SourceEngineKind::Measured);
-    let baseline = render(SourceEngineKind::Analog);
-    let maximum_difference = measured
-        .iter()
-        .zip(&baseline)
-        .map(|(a, b)| (a - b).abs())
-        .fold(0.0_f32, f32::max);
-    assert!(
-        maximum_difference > 1.0e-3,
-        "measured output collapsed to baseline after patch apply: {maximum_difference}"
-    );
-}
-
-#[test]
-fn wavetable_live_engine_slop_changes_the_audible_output() {
-    fn render(slop: f32) -> Vec<f32> {
-        let effects = vec![0.0; 96_000].into_boxed_slice();
-        let mut engine =
-            SynthEngineWithMemory::<_, 1>::new_with_effects_memory(48_000.0, effects).unwrap();
-        engine.set_measured_bank(MeasuredBankId::Monologue);
-        engine.set_source_engine(SourceEngineKind::Measured);
-        engine.set_filter_type(FilterType::PassThrough);
-        engine.set_param(
-            ParamId::hesper_osc(OscSlot::Osc1, OscParam::Waveform),
-            Waveform::Saw.index() as f32,
-        );
-        engine.set_param(ParamId::hesper_osc(OscSlot::Osc1, OscParam::Enabled), 1.0);
-        engine.set_param(ParamId::hesper_osc(OscSlot::Osc2, OscParam::Enabled), 0.0);
-        engine.set_param(ParamId::hesper(HesperParam::Slop), slop);
-        engine.process(&mut [0.0; 2]);
-        engine.note_on(57, 1.0);
-        let mut output = vec![0.0; 16_384];
-        engine.process(&mut output);
-        output
-    }
-
-    let stable = render(0.0);
-    let sloppy = render(1.0);
-    assert!(stable.iter().all(|sample| sample.is_finite()));
-    assert!(sloppy.iter().all(|sample| sample.is_finite()));
-    let maximum_difference = stable
-        .iter()
-        .zip(&sloppy)
-        .map(|(stable, sloppy)| (stable - sloppy).abs())
-        .fold(0.0_f32, f32::max);
-    assert!(
-        maximum_difference > 1.0e-4,
-        "slop did not change the live measured output: {maximum_difference}"
-    );
-}
-
-#[test]
-fn wavetable_live_engine_hard_sync_changes_the_audible_output() {
-    fn render(hard_sync: bool) -> Vec<f32> {
-        let effects = vec![0.0; 96_000].into_boxed_slice();
-        let mut engine =
-            SynthEngineWithMemory::<_, 1>::new_with_effects_memory(48_000.0, effects).unwrap();
-        engine.set_measured_bank(MeasuredBankId::Monologue);
-        engine.set_source_engine(SourceEngineKind::Measured);
-        engine.set_filter_type(FilterType::PassThrough);
-        engine.set_param(
-            ParamId::hesper_osc(OscSlot::Osc1, OscParam::Waveform),
-            Waveform::Saw.index() as f32,
-        );
-        engine.set_param(
-            ParamId::hesper_osc(OscSlot::Osc2, OscParam::Waveform),
-            Waveform::Saw.index() as f32,
-        );
-        engine.set_param(ParamId::hesper_osc(OscSlot::Osc1, OscParam::Pitch), 36.0);
-        engine.set_param(ParamId::hesper_osc(OscSlot::Osc2, OscParam::Pitch), 60.0);
-        engine.set_param(ParamId::hesper_osc(OscSlot::Osc1, OscParam::Enabled), 1.0);
-        engine.set_param(ParamId::hesper_osc(OscSlot::Osc2, OscParam::Enabled), 1.0);
-        engine.set_param(ParamId::hesper(HesperParam::Mix), 0.0);
-        engine.set_param(ParamId::hesper(HesperParam::HardSync), f32::from(hard_sync));
-        engine.note_on(57, 1.0);
-        let mut output = vec![0.0; 16_384];
-        engine.process(&mut output);
-        output
-    }
-
-    let free = render(false);
-    let synced = render(true);
-    assert!(free.iter().all(|sample| sample.is_finite()));
-    assert!(synced.iter().all(|sample| sample.is_finite()));
-    let maximum_difference = free
-        .iter()
-        .zip(&synced)
-        .map(|(free, synced)| (free - synced).abs())
-        .fold(0.0_f32, f32::max);
-    assert!(
-        maximum_difference > 1.0e-4,
-        "hard sync did not change the live measured output: {maximum_difference}"
-    );
-}
-
 #[test]
 fn registry_order_and_descriptors_are_stable() {
     let descriptors: Vec<_> = ResearchRegistry::descriptors().collect();
@@ -258,45 +39,34 @@ fn registry_order_and_descriptors_are_stable() {
     assert_eq!(descriptors[1].id, "table-blep-v1");
     assert_eq!(descriptors[2].id, "polyblep-v1");
     assert_eq!(descriptors[3].id, "wavetable-prototype-v1");
-    assert_eq!(descriptors[4].id, "korg-monologue-measured-wavetable-v1");
-    assert_eq!(descriptors[5].id, "prophet5-wavetable-v1");
-    assert_eq!(descriptors[6].id, "target-conditioned-phase-filter-v1");
-    assert_eq!(descriptors[7].id, "target-conditioned-phase-filter-v2");
-    assert_eq!(descriptors[8].id, "korg-monologue-gray-box-saw-core-v1");
-    assert_eq!(descriptors[9].id, "nonlinear-phase-blep-v1");
-    assert_eq!(descriptors[10].id, "lp-blit-v1");
+    assert_eq!(descriptors[4].id, "target-conditioned-phase-filter-v1");
+    assert_eq!(descriptors[5].id, "target-conditioned-phase-filter-v2");
+    assert_eq!(descriptors[6].id, "korg-monologue-gray-box-saw-core-v1");
+    assert_eq!(descriptors[7].id, "nonlinear-phase-blep-v1");
+    assert_eq!(descriptors[8].id, "lp-blit-v1");
     assert!(
-        descriptors[..7]
+        descriptors[..5]
             .iter()
             .all(|descriptor| descriptor.revision == 1)
     );
-    assert_eq!(descriptors[7].revision, 2);
+    assert_eq!(descriptors[5].revision, 2);
     assert!(!descriptors[0].requires_external_asset);
     assert!(descriptors[3].requires_external_asset);
     assert!(!descriptors[3].capabilities.real_time_safe);
-    assert!(descriptors[4].capabilities.real_time_safe);
-    assert!(descriptors[4].capabilities.saw_triangle);
-    assert!(descriptors[4].capabilities.shape);
-    assert!(descriptors[4].capabilities.audio_rate_pwm);
-    assert!(descriptors[4].capabilities.hard_sync);
-    assert!(descriptors[4].capabilities.slop);
-    assert!(descriptors[4].requires_external_asset);
-    assert!(descriptors[5].capabilities.real_time_safe);
-    assert!(descriptors[5].requires_external_asset);
-    assert!(!descriptors[6].requires_external_asset);
-    assert!(!descriptors[7].requires_external_asset);
-    assert_eq!(descriptors[8].family, ResearchModelFamily::Stateful);
+    assert!(!descriptors[4].requires_external_asset);
+    assert!(!descriptors[5].requires_external_asset);
+    assert_eq!(descriptors[6].family, ResearchModelFamily::Stateful);
+    assert!(descriptors[6].bounded_render_cost);
+    assert!(descriptors[6].capabilities.saw_triangle);
+    assert!(!descriptors[6].capabilities.real_time_safe);
+    assert!(descriptors[7].capabilities.saw);
+    assert!(descriptors[7].capabilities.pulse);
+    assert!(descriptors[7].bounded_render_cost);
+    assert!(descriptors[8].capabilities.saw);
+    assert!(descriptors[8].capabilities.triangle);
+    assert!(descriptors[8].capabilities.pulse);
     assert!(descriptors[8].bounded_render_cost);
-    assert!(descriptors[8].capabilities.saw_triangle);
-    assert!(!descriptors[8].capabilities.real_time_safe);
-    assert!(descriptors[9].capabilities.saw);
-    assert!(descriptors[9].capabilities.pulse);
-    assert!(descriptors[9].bounded_render_cost);
-    assert!(descriptors[10].capabilities.saw);
-    assert!(descriptors[10].capabilities.triangle);
-    assert!(descriptors[10].capabilities.pulse);
-    assert!(descriptors[10].bounded_render_cost);
-    assert!(descriptors[10].latency_samples > 0);
+    assert!(descriptors[8].latency_samples > 0);
     let profile = ResearchRegistry::target_profile_metadata(ResearchModelId::TargetConditioned)
         .expect("fitted model has profile provenance");
     assert_eq!(profile.0, "korg-monologue-phase-filter-v1");
@@ -308,16 +78,6 @@ fn registry_order_and_descriptors_are_stable() {
     assert_eq!(v2_profile.0, "korg-monologue-phase-filter-v2");
     assert_eq!(v2_profile.1, "korg-monologue-v1");
     assert_eq!(v2_profile.2.len(), 64);
-    let measured = ResearchRegistry::target_profile_metadata(ResearchModelId::MeasuredMonologue)
-        .expect("measured bank has target provenance");
-    assert_eq!(measured.0, "korg-monologue-measured-wavetable-v2");
-    assert_eq!(measured.1, "korg-monologue-v1");
-    assert_eq!(measured.2.len(), 64);
-    let arturia = ResearchRegistry::target_profile_metadata(ResearchModelId::MeasuredProphet5)
-        .expect("prophet5 wavetable bank has target provenance");
-    assert_eq!(arturia.0, "prophet5-wavetable-bank-v2");
-    assert_eq!(arturia.1, "arturia-prophet5-v1");
-    assert_eq!(arturia.2.len(), 64);
     let gray_box = ResearchRegistry::target_profile_metadata(ResearchModelId::GrayBoxSawCore)
         .expect("gray-box model has profile provenance");
     assert_eq!(gray_box.0, "korg-monologue-gray-box-saw-core-v1");
@@ -732,43 +492,6 @@ fn target_conditioned_triangle_remains_continuous_during_dense_pitch_sweep() {
 }
 
 #[test]
-fn wavetable_triangle_remains_continuous_during_dense_pitch_sweep() {
-    let Some(bank) = generated_measured_bank() else {
-        eprintln!("generated measured bank is absent; skipping pitch-continuity test");
-        return;
-    };
-    let mut case = static_case(Waveform::Triangle);
-    case.frequency_hz = 20.7;
-    case.shape = 0.4;
-    case.warmup_samples = 0;
-    let mut model = ResearchRegistry::create_measured(48_000.0, bank).unwrap();
-    model.configure(case).unwrap();
-    for _ in 0..8_192 {
-        let _ = model.next_sample();
-    }
-
-    let sample_count = 96_000;
-    let frequency_ratio = 1_200.0_f32 / case.frequency_hz;
-    let mut previous = model.next_sample();
-    let mut maximum_step = 0.0_f32;
-    for index in 0..sample_count {
-        let amount = index as f32 / (sample_count - 1) as f32;
-        let frequency = case.frequency_hz * frequency_ratio.powf(amount);
-        model
-            .apply_event(ResearchEvent::SetFrequency(frequency))
-            .unwrap();
-        let sample = model.next_sample();
-        assert!(sample.is_finite());
-        maximum_step = maximum_step.max((sample - previous).abs());
-        previous = sample;
-    }
-    assert!(
-        maximum_step < 0.20,
-        "unexpected measured-table pitch discontinuity: {maximum_step}"
-    );
-}
-
-#[test]
 fn repeated_builtin_render_is_bit_identical() {
     let case = static_case(Waveform::Pulse);
     let mut first_model = ResearchRegistry::create(ResearchModelId::Baseline, 48_000.0, None)
@@ -826,108 +549,6 @@ fn built_in_hard_sync_event_uses_a_real_lane_mask() {
         })
         .unwrap();
     assert_eq!(advanced.next_sample().to_bits(), expected.to_bits());
-}
-
-#[test]
-fn wavetable_hard_sync_preserves_subsample_timing() {
-    let Some(bank) = generated_measured_bank() else {
-        eprintln!("generated measured bank is absent; skipping hard-sync timing test");
-        return;
-    };
-    let mut case = static_case(Waveform::Saw);
-    case.frequency_hz = 440.0;
-    case.shape = 0.35;
-    case.warmup_samples = 0;
-
-    let mut at_start = ResearchRegistry::create_measured(48_000.0, bank).unwrap();
-    let mut at_end = ResearchRegistry::create_measured(48_000.0, bank).unwrap();
-    let mut repeated = ResearchRegistry::create_measured(48_000.0, bank).unwrap();
-    for model in [&mut at_start, &mut at_end, &mut repeated] {
-        model.configure(case).unwrap();
-        for _ in 0..137 {
-            let _ = model.next_sample();
-        }
-    }
-    at_start
-        .apply_event(ResearchEvent::HardSync {
-            subsample_offset: 0.0,
-        })
-        .unwrap();
-    at_end
-        .apply_event(ResearchEvent::HardSync {
-            subsample_offset: 1.0,
-        })
-        .unwrap();
-    repeated
-        .apply_event(ResearchEvent::HardSync {
-            subsample_offset: 0.0,
-        })
-        .unwrap();
-
-    let start_samples: Vec<_> = (0..16).map(|_| at_start.next_sample()).collect();
-    let end_samples: Vec<_> = (0..16).map(|_| at_end.next_sample()).collect();
-    let repeated_samples: Vec<_> = (0..16).map(|_| repeated.next_sample()).collect();
-    assert!(start_samples.iter().all(|sample| sample.is_finite()));
-    assert!(end_samples.iter().all(|sample| sample.is_finite()));
-    assert_eq!(
-        start_samples
-            .iter()
-            .map(|sample| sample.to_bits())
-            .collect::<Vec<_>>(),
-        repeated_samples
-            .iter()
-            .map(|sample| sample.to_bits())
-            .collect::<Vec<_>>()
-    );
-    assert!(
-        start_samples
-            .iter()
-            .zip(&end_samples)
-            .any(|(start, end)| (start - end).abs() > 1.0e-5),
-        "fractional sync offsets collapsed to the same reset phase"
-    );
-}
-
-#[test]
-fn wavetable_hard_sync_is_bounded_for_every_shape_path() {
-    let Some(bank) = generated_measured_bank() else {
-        eprintln!("generated measured bank is absent; skipping hard-sync waveform test");
-        return;
-    };
-
-    for (waveform, shape) in [
-        (Waveform::Saw, 0.8),
-        (Waveform::SawTri, 0.65),
-        (Waveform::Triangle, 0.8),
-        (Waveform::Pulse, 0.0),
-        (Waveform::Pulse, 0.9),
-    ] {
-        let mut case = static_case(waveform);
-        case.frequency_hz = 440.0;
-        case.shape = shape;
-        case.warmup_samples = 0;
-        let mut model = ResearchRegistry::create_measured(48_000.0, bank).unwrap();
-        model.configure(case).unwrap();
-
-        for offset in [0.0, 0.25, 0.5, 0.75, 1.0] {
-            for _ in 0..37 {
-                let sample = model.next_sample();
-                assert!(sample.is_finite());
-            }
-            model
-                .apply_event(ResearchEvent::HardSync {
-                    subsample_offset: offset,
-                })
-                .unwrap();
-            for _ in 0..16 {
-                let sample = model.next_sample();
-                assert!(
-                    sample.is_finite() && sample.abs() < 4.0,
-                    "{waveform:?} shape {shape} offset {offset} produced {sample}"
-                );
-            }
-        }
-    }
 }
 
 #[test]
@@ -1123,10 +744,6 @@ fn invalid_cases_and_assets_fail_before_rendering() {
     assert!(matches!(
         ResearchRegistry::create(ResearchModelId::Wavetable, 48_000.0, None),
         Err(ResearchError::MissingIdealWavetableBank)
-    ));
-    assert!(matches!(
-        ResearchRegistry::create(ResearchModelId::MeasuredMonologue, 48_000.0, None),
-        Err(ResearchError::MissingMeasuredBank)
     ));
     assert!(matches!(
         ResearchRegistry::create(

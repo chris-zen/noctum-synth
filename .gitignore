@@ -29,7 +29,6 @@ plans/wavetable-listening/
 *.pkl
 *.pickle
 *.f32le
-!noctum-core/src/dsp/oscillator/measured/profiles/*.f32le
 *.sendmidi
 # Copies of a board's flash (`make flash-dump`).
 hardware/daisy/flash-dumps/

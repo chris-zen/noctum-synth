@@ -18,10 +18,9 @@ render-phases = []
 # Source engines (the oscillator section) compiled into the Hesper voice. They
 # do not select an instrument: the instrument modules are always compiled.
 engine-analog = []
-engine-measured = ["noctum-core/measured-oscillator"]
 # Cost-reduced copy of the analog engine for the Micro.
 engine-analog-fast = ["noctum-core/fast-analog-oscillator"]
-engine-all = ["engine-analog", "engine-measured", "engine-analog-fast"]
+engine-all = ["engine-analog", "engine-analog-fast"]
 official-sysex-fixtures = []
 
 # Build shapes of noctum-core, chosen through this crate.

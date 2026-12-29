@@ -25,10 +25,7 @@ pub(crate) mod hesper;
 pub(crate) mod hesper_fast;
 
 use noctum_core::{
-    dsp::{
-        BandlimitingMethod, DEFAULT_BANDLIMITING_METHOD, MeasuredBankId, MeasuredSupportStatus,
-        Waveform,
-    },
+    dsp::{BandlimitingMethod, DEFAULT_BANDLIMITING_METHOD, Waveform},
     profiling::RenderContext,
     voice::VoicesVecF32,
 };
@@ -43,7 +40,7 @@ pub use hesper::{HesperEngine, HesperParam, OscillatorModulation, OscillatorPara
 /// A parameter of the source engine.
 ///
 /// Each engine architecture defines its own parameters, so there is one
-/// variant per architecture. The analog and measured Rev2 engines share
+/// variant per architecture. The analog engines share
 /// [`HesperParam`] because they have the same controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SourceParam {
@@ -54,7 +51,7 @@ pub enum SourceParam {
 ///
 /// An engine owns its parameters: [`Self::ParamId`] names them and
 /// [`Self::param`] says which patch-wide addresses reach it. Settings that are
-/// not parameters, such as the band-limiting method or the measured bank,
+/// not parameters, such as the band-limiting method,
 /// stay on the engine that has them.
 pub trait SourceEngine {
     /// The engine's own parameters.
@@ -135,15 +132,9 @@ pub enum OscParam {
 #[cfg(feature = "engine-analog")]
 pub type AnalogEngine = HesperEngine;
 
-/// The Rev2 architecture with measured oscillators.
 /// The cost-reduced copy of the analog Rev2 engine.
 #[cfg(feature = "engine-analog-fast")]
 pub type AnalogFastEngine = hesper_fast::HesperFastEngine;
-
-#[cfg(feature = "engine-measured")]
-pub type MeasuredEngine = HesperEngine<
-    noctum_core::dsp::MeasuredOscillator<{ noctum_core::voice::block_layout::BLOCK_REGISTERS }>,
->;
 
 /// Stable, session-level source engine selection.
 ///
@@ -152,8 +143,6 @@ pub type MeasuredEngine = HesperEngine<
 pub enum SourceEngineKind {
     #[cfg(feature = "engine-analog")]
     Analog,
-    #[cfg(feature = "engine-measured")]
-    Measured,
     #[cfg(feature = "engine-analog-fast")]
     AnalogFast,
 }
@@ -162,8 +151,6 @@ impl SourceEngineKind {
     pub const ALL: &'static [(&'static str, Self)] = &[
         #[cfg(feature = "engine-analog")]
         ("analog", Self::Analog),
-        #[cfg(feature = "engine-measured")]
-        ("measured", Self::Measured),
         #[cfg(feature = "engine-analog-fast")]
         ("analog-fast", Self::AnalogFast),
     ];
@@ -174,18 +161,12 @@ impl SourceEngineKind {
         ("blep", Self::Analog),
         #[cfg(feature = "engine-analog")]
         ("analog-rev2", Self::Analog),
-        #[cfg(feature = "engine-measured")]
-        ("wavetable", Self::Measured),
-        #[cfg(feature = "engine-measured")]
-        ("measured-rev2", Self::Measured),
     ];
 
     pub const fn id(self) -> &'static str {
         match self {
             #[cfg(feature = "engine-analog")]
             Self::Analog => "analog",
-            #[cfg(feature = "engine-measured")]
-            Self::Measured => "measured",
             #[cfg(feature = "engine-analog-fast")]
             Self::AnalogFast => "analog-fast",
         }
@@ -203,8 +184,6 @@ impl SourceEngineKind {
         match self {
             #[cfg(feature = "engine-analog")]
             Self::Analog => "Analog",
-            #[cfg(feature = "engine-measured")]
-            Self::Measured => "Measured",
             #[cfg(feature = "engine-analog-fast")]
             Self::AnalogFast => "Analog Fast",
         }
@@ -212,17 +191,15 @@ impl SourceEngineKind {
 
     /// Kinds there are, with or without this build's.
     pub(crate) const KIND_COUNT: usize = Self::KIND_NAMES.len();
-    const KIND_NAMES: [&'static str; 3] = ["Analog", "Measured", "Analog Fast"];
+    const KIND_NAMES: [&'static str; 2] = ["Analog", "Analog Fast"];
 
     /// The kind's number, which is the same in every build.
     pub(crate) const fn index(self) -> usize {
         match self {
             #[cfg(feature = "engine-analog")]
             Self::Analog => 0,
-            #[cfg(feature = "engine-measured")]
-            Self::Measured => 1,
             #[cfg(feature = "engine-analog-fast")]
-            Self::AnalogFast => 2,
+            Self::AnalogFast => 1,
         }
     }
 
@@ -240,57 +217,29 @@ impl SourceEngineKind {
     pub const fn default_engine() -> Self {
         #[cfg(feature = "engine-analog")]
         return Self::Analog;
-        #[cfg(all(not(feature = "engine-analog"), feature = "engine-analog-fast"))]
-        return Self::AnalogFast;
-        #[cfg(all(
-            not(feature = "engine-analog"),
-            not(feature = "engine-analog-fast"),
-            feature = "engine-measured"
-        ))]
-        Self::Measured
+        #[cfg(not(feature = "engine-analog"))]
+        Self::AnalogFast
     }
 
     pub const fn blep_methods(self) -> &'static [BandlimitingMethod] {
         match self {
             #[cfg(feature = "engine-analog")]
             Self::Analog => BandlimitingMethod::ALL,
-            #[cfg(feature = "engine-measured")]
-            Self::Measured => &[],
             #[cfg(feature = "engine-analog-fast")]
             Self::AnalogFast => BandlimitingMethod::ALL,
         }
     }
 
-    pub const fn measured_banks(self) -> &'static [(&'static str, MeasuredBankId)] {
-        match self {
-            #[cfg(feature = "engine-analog")]
-            Self::Analog => &[],
-            #[cfg(feature = "engine-measured")]
-            Self::Measured => MeasuredBankId::ALL,
-            #[cfg(feature = "engine-analog-fast")]
-            Self::AnalogFast => &[],
-        }
-    }
-
     /// The engine together with the variant it is set to, as shown in a list.
-    pub const fn selection_name(
-        self,
-        _blep_method: BandlimitingMethod,
-        _bank: MeasuredBankId,
-    ) -> &'static str {
+    pub const fn selection_name(self, blep_method: BandlimitingMethod) -> &'static str {
         match self {
             #[cfg(feature = "engine-analog")]
-            Self::Analog => match _blep_method {
+            Self::Analog => match blep_method {
                 BandlimitingMethod::Blep => "Analog Rev2 (Table BLEP)",
                 BandlimitingMethod::PolyBlep => "Analog Rev2 (PolyBLEP / PolyBLAMP)",
             },
-            #[cfg(feature = "engine-measured")]
-            Self::Measured => match _bank {
-                MeasuredBankId::Monologue => "Measured Rev2 (Monologue)",
-                MeasuredBankId::Prophet5 => "Measured Rev2 (Prophet-5 V)",
-            },
             #[cfg(feature = "engine-analog-fast")]
-            Self::AnalogFast => match _blep_method {
+            Self::AnalogFast => match blep_method {
                 BandlimitingMethod::Blep => "Analog Fast (Table BLEP)",
                 BandlimitingMethod::PolyBlep => "Analog Fast (PolyBLEP / PolyBLAMP)",
             },
@@ -311,8 +260,6 @@ pub struct SourceEngineSlot {
     block_index: usize,
     #[cfg(any(feature = "engine-analog", feature = "engine-analog-fast"))]
     blep_method: BandlimitingMethod,
-    #[cfg(feature = "engine-measured")]
-    measured_bank: MeasuredBankId,
 }
 
 /// The engines a slot can hold: one variant per engine compiled into the
@@ -324,8 +271,6 @@ pub struct SourceEngineSlot {
 enum Engine {
     #[cfg(feature = "engine-analog")]
     Analog(AnalogEngine),
-    #[cfg(feature = "engine-measured")]
-    Measured(MeasuredEngine),
     #[cfg(feature = "engine-analog-fast")]
     AnalogFast(AnalogFastEngine),
 }
@@ -336,8 +281,6 @@ macro_rules! with_engine {
         match $slot_engine {
             #[cfg(feature = "engine-analog")]
             Engine::Analog($engine) => $body,
-            #[cfg(feature = "engine-measured")]
-            Engine::Measured($engine) => $body,
             #[cfg(feature = "engine-analog-fast")]
             Engine::AnalogFast($engine) => $body,
         }
@@ -353,8 +296,6 @@ impl SourceEngineSlot {
         let kind = SourceEngineKind::default_engine();
         #[cfg(any(feature = "engine-analog", feature = "engine-analog-fast"))]
         let blep_method = DEFAULT_BANDLIMITING_METHOD;
-        #[cfg(feature = "engine-measured")]
-        let measured_bank = MeasuredBankId::Monologue;
         Self {
             engine: Engine::build(
                 kind,
@@ -362,16 +303,12 @@ impl SourceEngineSlot {
                 block_index,
                 #[cfg(any(feature = "engine-analog", feature = "engine-analog-fast"))]
                 blep_method,
-                #[cfg(feature = "engine-measured")]
-                measured_bank,
             ),
             requested: kind,
             sample_rate,
             block_index,
             #[cfg(any(feature = "engine-analog", feature = "engine-analog-fast"))]
             blep_method,
-            #[cfg(feature = "engine-measured")]
-            measured_bank,
         }
     }
 
@@ -415,39 +352,6 @@ impl SourceEngineSlot {
         }
         #[cfg(not(any(feature = "engine-analog", feature = "engine-analog-fast")))]
         let _ = method;
-    }
-
-    pub const fn measured_bank(&self) -> MeasuredBankId {
-        #[cfg(feature = "engine-measured")]
-        return self.measured_bank;
-        #[cfg(not(feature = "engine-measured"))]
-        MeasuredBankId::Monologue
-    }
-
-    /// Sets the bank of the measured engine. It is remembered while another
-    /// engine is in the slot.
-    pub fn set_measured_bank(&mut self, bank: MeasuredBankId) {
-        #[cfg(feature = "engine-measured")]
-        if self.measured_bank != bank {
-            self.measured_bank = bank;
-            #[allow(irrefutable_let_patterns)]
-            if let Engine::Measured(engine) = &mut self.engine {
-                engine.set_measured_bank(bank.compiled_bank());
-            }
-        }
-        #[cfg(not(feature = "engine-measured"))]
-        let _ = bank;
-    }
-
-    pub fn measured_support_status(&self) -> MeasuredSupportStatus {
-        match &self.engine {
-            #[cfg(feature = "engine-analog")]
-            Engine::Analog(_) => MeasuredSupportStatus::Measured,
-            #[cfg(feature = "engine-measured")]
-            Engine::Measured(engine) => engine.measured_support_status(),
-            #[cfg(feature = "engine-analog-fast")]
-            Engine::AnalogFast(_) => MeasuredSupportStatus::Measured,
-        }
     }
 
     #[cfg(test)]
@@ -514,8 +418,6 @@ impl SourceEngineSlot {
             self.block_index,
             #[cfg(any(feature = "engine-analog", feature = "engine-analog-fast"))]
             self.blep_method,
-            #[cfg(feature = "engine-measured")]
-            self.measured_bank,
         );
         next.continue_from(&self.engine);
         self.engine = next;
@@ -529,7 +431,6 @@ impl Engine {
         block_index: usize,
         #[cfg(any(feature = "engine-analog", feature = "engine-analog-fast"))]
         blep_method: BandlimitingMethod,
-        #[cfg(feature = "engine-measured")] measured_bank: MeasuredBankId,
     ) -> Self {
         match kind {
             #[cfg(feature = "engine-analog")]
@@ -538,12 +439,6 @@ impl Engine {
                 engine.set_bandlimiting_method(blep_method);
                 Self::Analog(engine)
             }
-            #[cfg(feature = "engine-measured")]
-            SourceEngineKind::Measured => Self::Measured(MeasuredEngine::new_measured_seeded(
-                sample_rate,
-                measured_bank.compiled_bank(),
-                block_index,
-            )),
             #[cfg(feature = "engine-analog-fast")]
             SourceEngineKind::AnalogFast => {
                 let mut engine = AnalogFastEngine::new_seeded(sample_rate, block_index);
@@ -557,8 +452,6 @@ impl Engine {
         match self {
             #[cfg(feature = "engine-analog")]
             Self::Analog(_) => SourceEngineKind::Analog,
-            #[cfg(feature = "engine-measured")]
-            Self::Measured(_) => SourceEngineKind::Measured,
             #[cfg(feature = "engine-analog-fast")]
             Self::AnalogFast(_) => SourceEngineKind::AnalogFast,
         }
@@ -567,22 +460,13 @@ impl Engine {
     /// Takes over from the engine this one replaces. Engines of the same
     /// architecture hand over their settings and pitch directly.
     fn continue_from(&mut self, previous: &Self) {
-        #[cfg(all(feature = "engine-analog", feature = "engine-measured"))]
-        match (&mut *self, previous) {
-            (Self::Analog(next), Self::Measured(previous)) => next.continue_from(previous),
-            (Self::Measured(next), Self::Analog(previous)) => next.continue_from(previous),
-            _ => {}
-        }
         #[cfg(all(feature = "engine-analog", feature = "engine-analog-fast"))]
         match (&mut *self, previous) {
             (Self::AnalogFast(next), Self::Analog(previous)) => next.continue_from(previous),
             (Self::Analog(next), Self::AnalogFast(previous)) => next.continue_from_fast(previous),
             _ => {}
         }
-        #[cfg(not(any(
-            all(feature = "engine-analog", feature = "engine-measured"),
-            all(feature = "engine-analog", feature = "engine-analog-fast")
-        )))]
+        #[cfg(not(all(feature = "engine-analog", feature = "engine-analog-fast")))]
         let _ = previous;
     }
 }
@@ -603,11 +487,9 @@ impl OscillatorPreview {
         sample_rate: f32,
         engine: SourceEngineKind,
         blep_method: BandlimitingMethod,
-        bank: MeasuredBankId,
     ) -> Self {
         let mut slot = SourceEngineSlot::new(sample_rate);
         slot.set_blep_method(blep_method);
-        slot.set_measured_bank(bank);
         slot.select(engine);
         for (id, value) in [
             (ParamId::hesper_osc(OscSlot::Osc1, OscParam::Enabled), 1.0),
@@ -654,16 +536,12 @@ impl OscillatorPreview {
             .update_control(None, &OscillatorModulation::default(), context);
         self.slot.render_audio(context).audio.lane(0)
     }
-
-    pub fn measured_support_status(&self) -> MeasuredSupportStatus {
-        self.slot.measured_support_status()
-    }
 }
 
 #[cfg(test)]
 mod tests {
-    #[cfg(feature = "engine-measured")]
-    use super::{MeasuredBankId, OscillatorPreview};
+    #[cfg(feature = "engine-analog")]
+    use super::OscillatorPreview;
     use super::{SourceEngineKind, SourceEngineSlot};
     #[cfg(feature = "engine-analog")]
     use crate::instrument::voice::source::{HesperEngine, SourceEngine};
@@ -676,7 +554,7 @@ mod tests {
         HesperParam, OscParam, OscSlot, ParamId, voice::source::OscillatorModulation,
     };
 
-    #[cfg(all(feature = "engine-analog", feature = "engine-measured"))]
+    #[cfg(all(feature = "engine-analog", feature = "engine-analog-fast"))]
     #[test]
     fn engine_selection_is_applied_only_on_a_control_tick() {
         let mut slot = SourceEngineSlot::new(48_000.0);
@@ -686,8 +564,8 @@ mod tests {
             engine.set_note_frequency(VoicesVecF32::splat(220.0));
             engine.update_control(None, &OscillatorModulation::default(), &mut context);
         }
-        slot.select(SourceEngineKind::Measured);
-        assert_eq!(slot.requested(), SourceEngineKind::Measured);
+        slot.select(SourceEngineKind::AnalogFast);
+        assert_eq!(slot.requested(), SourceEngineKind::AnalogFast);
         for _ in 0..32 {
             assert_eq!(
                 slot.render_audio(&mut context).audio,
@@ -696,7 +574,7 @@ mod tests {
         }
         assert_eq!(slot.engine.kind(), SourceEngineKind::Analog);
         slot.update_control(None, &OscillatorModulation::default(), &mut context);
-        assert_eq!(slot.engine.kind(), SourceEngineKind::Measured);
+        assert_eq!(slot.engine.kind(), SourceEngineKind::AnalogFast);
         assert_eq!(slot.osc1_frequency_hz(), reference.osc1_frequency_hz());
     }
 
@@ -829,79 +707,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "engine-measured")]
-    #[test]
-    fn measured_bank_round_trip_retains_phase_history() {
-        fn configured() -> SourceEngineSlot {
-            let mut slot = SourceEngineSlot::new(96_000.0);
-            slot.select(SourceEngineKind::Measured);
-            slot.set_param(
-                ParamId::hesper_osc(OscSlot::Osc1, OscParam::Waveform),
-                Waveform::Pulse.index() as f32,
-            );
-            slot.set_note_frequency(VoicesVecF32::splat(220.0));
-            slot
-        }
-
-        let mut reference = configured();
-        let mut changed = configured();
-        for _ in 0..127 {
-            let mut reference_context = noctum_core::create_render_context!();
-            let mut changed_context = noctum_core::create_render_context!();
-            let _ = {
-                reference.update_control(
-                    None,
-                    &OscillatorModulation::default(),
-                    &mut reference_context,
-                );
-                reference.render_audio(&mut reference_context)
-            };
-            let _ = {
-                changed.update_control(
-                    None,
-                    &OscillatorModulation::default(),
-                    &mut changed_context,
-                );
-                changed.render_audio(&mut changed_context)
-            };
-        }
-        changed.set_measured_bank(MeasuredBankId::Prophet5);
-        changed.set_measured_bank(MeasuredBankId::Monologue);
-
-        for _ in 0..32 {
-            let mut reference_context = noctum_core::create_render_context!();
-            let mut changed_context = noctum_core::create_render_context!();
-            let expected = {
-                reference.update_control(
-                    None,
-                    &OscillatorModulation::default(),
-                    &mut reference_context,
-                );
-                reference.render_audio(&mut reference_context)
-            };
-            let actual = {
-                changed.update_control(
-                    None,
-                    &OscillatorModulation::default(),
-                    &mut changed_context,
-                );
-                changed.render_audio(&mut changed_context)
-            };
-            assert_eq!(
-                expected
-                    .audio
-                    .into_array::<VOICES_PER_BLOCK>()
-                    .map(f32::to_bits),
-                actual
-                    .audio
-                    .into_array::<VOICES_PER_BLOCK>()
-                    .map(f32::to_bits),
-                "bank round trip discarded measured phase history"
-            );
-        }
-    }
-
-    #[cfg(all(feature = "engine-analog", feature = "engine-measured"))]
+    #[cfg(all(feature = "engine-analog", feature = "engine-analog-fast"))]
     #[test]
     fn a_selection_reverted_before_the_control_tick_keeps_the_engine() {
         fn configured() -> SourceEngineSlot {
@@ -935,7 +741,7 @@ mod tests {
         }
 
         let pitch_before = switched.osc1_frequency_hz();
-        switched.select(SourceEngineKind::Measured);
+        switched.select(SourceEngineKind::AnalogFast);
         assert_eq!(switched.osc1_frequency_hz(), pitch_before);
         switched.select(SourceEngineKind::Analog);
 
@@ -970,7 +776,7 @@ mod tests {
         );
     }
 
-    #[cfg(all(feature = "engine-analog", feature = "engine-measured"))]
+    #[cfg(all(feature = "engine-analog", feature = "engine-analog-fast"))]
     fn render<const SAMPLES: usize>(
         slot: &mut SourceEngineSlot,
     ) -> [[u32; VOICES_PER_BLOCK]; SAMPLES] {
@@ -984,7 +790,7 @@ mod tests {
         })
     }
 
-    #[cfg(all(feature = "engine-analog", feature = "engine-measured"))]
+    #[cfg(all(feature = "engine-analog", feature = "engine-analog-fast"))]
     fn set_test_patch(slot: &mut SourceEngineSlot) {
         for (id, value) in [
             (
@@ -1001,7 +807,7 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "engine-analog", feature = "engine-measured"))]
+    #[cfg(all(feature = "engine-analog", feature = "engine-analog-fast"))]
     #[test]
     fn a_replacing_engine_takes_over_settings_and_pitch() {
         let mut slot = SourceEngineSlot::new(48_000.0);
@@ -1011,10 +817,10 @@ mod tests {
         let settings = slot.params().clone();
         let pitch = slot.osc1_frequency_hz();
 
-        slot.select(SourceEngineKind::Measured);
+        slot.select(SourceEngineKind::AnalogFast);
         render::<1>(&mut slot);
 
-        assert_eq!(slot.engine.kind(), SourceEngineKind::Measured);
+        assert_eq!(slot.engine.kind(), SourceEngineKind::AnalogFast);
         assert_eq!(*slot.params(), settings);
         assert_eq!(slot.osc1_frequency_hz(), pitch);
     }
@@ -1022,7 +828,7 @@ mod tests {
     /// Returning to an engine builds it again: it sounds like one that was
     /// never replaced, given the same settings and note, and it has the
     /// band-limiting method that was set while it was out of the slot.
-    #[cfg(all(feature = "engine-analog", feature = "engine-measured"))]
+    #[cfg(all(feature = "engine-analog", feature = "engine-analog-fast"))]
     #[test]
     fn an_engine_selected_again_starts_fresh_with_its_remembered_settings() {
         let method = noctum_core::dsp::BandlimitingMethod::PolyBlep;
@@ -1032,7 +838,7 @@ mod tests {
         set_test_patch(&mut switched);
         switched.trigger_note(0, note);
         render::<64>(&mut switched);
-        switched.select(SourceEngineKind::Measured);
+        switched.select(SourceEngineKind::AnalogFast);
         render::<64>(&mut switched);
         switched.set_blep_method(method);
         switched.select(SourceEngineKind::Analog);
@@ -1049,70 +855,14 @@ mod tests {
         assert_eq!(render::<256>(&mut switched), render::<256>(&mut fresh));
     }
 
-    #[cfg(all(feature = "engine-analog", feature = "engine-measured"))]
-    #[test]
-    fn the_measured_bank_is_remembered_while_another_engine_is_in_the_slot() {
-        let mut set_before = SourceEngineSlot::new(48_000.0);
-        set_before.set_measured_bank(MeasuredBankId::Prophet5);
-        set_before.select(SourceEngineKind::Measured);
-        set_before.apply_selection();
-
-        let mut set_after = SourceEngineSlot::new(48_000.0);
-        set_after.select(SourceEngineKind::Measured);
-        set_after.apply_selection();
-        set_after.set_measured_bank(MeasuredBankId::Prophet5);
-
-        let mut other_bank = SourceEngineSlot::new(48_000.0);
-        other_bank.select(SourceEngineKind::Measured);
-        other_bank.apply_selection();
-
-        for slot in [&mut set_before, &mut set_after, &mut other_bank] {
-            set_test_patch(slot);
-            slot.trigger_note(0, [[67.0; VOICES_PER_BLOCK]; 2]);
-        }
-        let expected = render::<256>(&mut set_after);
-        assert_eq!(render::<256>(&mut set_before), expected);
-        assert_ne!(render::<256>(&mut other_bank), expected);
-    }
-
-    #[cfg(feature = "engine-measured")]
-    #[test]
-    fn measured_engine_applies_detune_and_keyboard_pitch_updates() {
-        let mut slot = SourceEngineSlot::new(48_000.0);
-        slot.select(SourceEngineKind::Measured);
-        slot.set_param(ParamId::hesper_osc(OscSlot::Osc1, OscParam::Pitch), 24.0);
-        slot.set_param(ParamId::hesper_osc(OscSlot::Osc1, OscParam::FineTune), 37.0);
-        slot.set_note_frequency(VoicesVecF32::splat(noctum_core::tuning::midi_to_hz(60)));
-        let mut context = noctum_core::create_render_context!();
-        slot.update_control(None, &OscillatorModulation::default(), &mut context);
-        let expected = noctum_core::tuning::midi_to_hz(60) * libm::exp2f(0.37 / 12.0);
-        let actual = slot.osc1_frequency_hz().lane(0);
-        assert!(
-            (actual - expected).abs() < 0.02,
-            "detuned frequency {actual}"
-        );
-
-        slot.trigger_note(0, [[48.0; VOICES_PER_BLOCK]; 2]);
-        slot.update_control(None, &OscillatorModulation::default(), &mut context);
-        let before = slot.osc1_frequency_hz().lane(0);
-        let mut context = noctum_core::create_render_context!();
-        slot.update_control(
-            Some([[72.0; VOICES_PER_BLOCK]; 2]),
-            &OscillatorModulation::default(),
-            &mut context,
-        );
-        assert!(slot.osc1_frequency_hz().lane(0) > before);
-    }
-
-    #[cfg(feature = "engine-measured")]
+    #[cfg(feature = "engine-analog")]
     #[test]
     fn oscillator_preview_matches_the_live_engine_path() {
         for sample_rate in [44_100.0, 48_000.0, 96_000.0, 192_000.0] {
             let mut preview = OscillatorPreview::new(
                 sample_rate,
-                SourceEngineKind::Measured,
+                SourceEngineKind::Analog,
                 noctum_core::dsp::BandlimitingMethod::Blep,
-                MeasuredBankId::Monologue,
             );
             preview.set_waveform(Waveform::Pulse);
             preview.set_shape(0.63);
@@ -1120,8 +870,7 @@ mod tests {
             preview.reset();
 
             let mut live = SourceEngineSlot::new(sample_rate);
-            live.set_measured_bank(MeasuredBankId::Monologue);
-            live.select(SourceEngineKind::Measured);
+            live.select(SourceEngineKind::Analog);
             live.set_param(ParamId::hesper_osc(OscSlot::Osc1, OscParam::Enabled), 1.0);
             live.set_param(ParamId::hesper_osc(OscSlot::Osc2, OscParam::Enabled), 0.0);
             live.set_param(ParamId::hesper(HesperParam::Mix), 0.0);
@@ -1153,206 +902,12 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "engine-measured")]
     #[test]
-    fn monologue_v2_is_measured_across_qualified_and_core_rates() {
-        for sample_rate in [24_000.0, 44_100.0, 48_000.0, 96_000.0, 192_000.0] {
-            for (waveform, frequencies) in [
-                (Waveform::Saw, [55.0, 440.0, 2_300.0]),
-                (Waveform::SawTri, [55.0, 440.0, 1_200.0]),
-                (Waveform::Triangle, [30.0, 220.0, 1_200.0]),
-                (Waveform::Pulse, [30.0, 220.0, 1_200.0]),
-            ] {
-                let mut preview = OscillatorPreview::new(
-                    sample_rate,
-                    SourceEngineKind::Measured,
-                    noctum_core::dsp::BandlimitingMethod::Blep,
-                    MeasuredBankId::Monologue,
-                );
-                preview.set_waveform(waveform);
-                for frequency in frequencies {
-                    preview.set_frequency(frequency);
-                    assert_eq!(
-                        {
-                            let mut context = noctum_core::create_render_context!();
-                            preview.next_sample(&mut context);
-                            preview.measured_support_status()
-                        },
-                        noctum_core::dsp::MeasuredSupportStatus::Measured,
-                        "rate={sample_rate} waveform={waveform:?} frequency={frequency}"
-                    );
-                }
-            }
-        }
-    }
-
-    #[cfg(feature = "engine-measured")]
-    #[test]
-    fn prophet5_v2_is_measured_across_qualified_and_core_rates() {
-        for sample_rate in [24_000.0, 44_100.0, 48_000.0, 96_000.0, 192_000.0] {
-            for (waveform, frequencies) in [
-                (Waveform::Saw, [55.0, 440.0, 1_200.0]),
-                (Waveform::SawTri, [55.0, 440.0, 1_200.0]),
-                (Waveform::Triangle, [30.0, 220.0, 1_200.0]),
-                (Waveform::Pulse, [30.0, 220.0, 1_200.0]),
-            ] {
-                let mut preview = OscillatorPreview::new(
-                    sample_rate,
-                    SourceEngineKind::Measured,
-                    noctum_core::dsp::BandlimitingMethod::Blep,
-                    MeasuredBankId::Prophet5,
-                );
-                preview.set_waveform(waveform);
-                for frequency in frequencies {
-                    preview.set_frequency(frequency);
-                    assert_eq!(
-                        {
-                            let mut context = noctum_core::create_render_context!();
-                            preview.next_sample(&mut context);
-                            preview.measured_support_status()
-                        },
-                        noctum_core::dsp::MeasuredSupportStatus::Measured,
-                        "rate={sample_rate} waveform={waveform:?} frequency={frequency}"
-                    );
-                }
-            }
-        }
-    }
-
-    #[cfg(feature = "engine-measured")]
-    #[test]
-    fn compiled_banks_report_domain_status_across_captured_midi() {
-        for (bank_id, max_hz) in [
-            (
-                MeasuredBankId::Monologue,
-                noctum_core::MONOLOGUE_MEASURED_PROFILE.saw_max_hz,
-            ),
-            (
-                MeasuredBankId::Prophet5,
-                noctum_core::PROPHET5_MEASURED_PROFILE.saw_max_hz,
-            ),
-        ] {
-            let mut preview = OscillatorPreview::new(
-                48_000.0,
-                SourceEngineKind::Measured,
-                noctum_core::dsp::BandlimitingMethod::Blep,
-                bank_id,
-            );
-            preview.set_waveform(Waveform::Saw);
-            for midi in 16..=90 {
-                let frequency = 440.0 * libm::exp2f((midi as f32 - 69.0) / 12.0);
-                preview.set_frequency(frequency);
-                let status = preview.measured_support_status();
-                if frequency <= max_hz {
-                    assert_eq!(
-                        status,
-                        noctum_core::dsp::MeasuredSupportStatus::Measured,
-                        "bank={bank_id:?} midi={midi} frequency={frequency}"
-                    );
-                } else if frequency < max_hz * libm::exp2f(1.0 / 12.0) {
-                    assert_eq!(
-                        status,
-                        noctum_core::dsp::MeasuredSupportStatus::TransitionToFallback,
-                        "bank={bank_id:?} midi={midi} frequency={frequency}"
-                    );
-                } else {
-                    assert_eq!(
-                        status,
-                        noctum_core::dsp::MeasuredSupportStatus::AboveCapturedRange,
-                        "bank={bank_id:?} midi={midi} frequency={frequency}"
-                    );
-                }
-            }
-        }
-    }
-
-    #[cfg(feature = "engine-measured")]
-    #[test]
-    fn oscillator_preview_exposes_the_captured_range_transition() {
-        let mut preview = OscillatorPreview::new(
-            48_000.0,
-            SourceEngineKind::Measured,
-            noctum_core::dsp::BandlimitingMethod::Blep,
-            MeasuredBankId::Monologue,
-        );
-        preview.set_waveform(Waveform::Pulse);
-        preview.set_frequency(1_263.157_8 * libm::exp2f(0.5 / 12.0));
-        assert_eq!(
-            {
-                let mut context = noctum_core::create_render_context!();
-                preview.next_sample(&mut context);
-                preview.measured_support_status()
-            },
-            noctum_core::dsp::MeasuredSupportStatus::TransitionToFallback
-        );
-        preview.set_frequency(1_263.157_8 * libm::exp2f(1.01 / 12.0));
-        assert_eq!(
-            {
-                let mut context = noctum_core::create_render_context!();
-                preview.next_sample(&mut context);
-                preview.measured_support_status()
-            },
-            noctum_core::dsp::MeasuredSupportStatus::AboveCapturedRange
-        );
-    }
-
-    #[cfg(feature = "engine-measured")]
-    #[test]
-    fn compiled_bank_selection_changes_measured_output() {
-        fn configured(bank: super::MeasuredBankId) -> SourceEngineSlot {
-            let mut slot = SourceEngineSlot::new(96_000.0);
-            slot.set_measured_bank(bank);
-            slot.select(SourceEngineKind::Measured);
-            slot.set_param(
-                ParamId::hesper_osc(OscSlot::Osc1, OscParam::Waveform),
-                Waveform::Saw.index() as f32,
-            );
-            slot.set_param(ParamId::hesper_osc(OscSlot::Osc2, OscParam::Enabled), 0.0);
-            slot.set_param(ParamId::hesper(HesperParam::Mix), 0.0);
-            slot.set_note_frequency(VoicesVecF32::splat(220.0));
-            slot
-        }
-
-        let mut monologue = configured(super::MeasuredBankId::Monologue);
-        let mut prophet5 = configured(super::MeasuredBankId::Prophet5);
-        let mut maximum_difference = 0.0_f32;
-        for _ in 0..512 {
-            let mut monologue_context = noctum_core::create_render_context!();
-            let mut prophet5_context = noctum_core::create_render_context!();
-            let first = {
-                monologue.update_control(
-                    None,
-                    &OscillatorModulation::default(),
-                    &mut monologue_context,
-                );
-                monologue.render_audio(&mut monologue_context)
-            };
-            let second = {
-                prophet5.update_control(
-                    None,
-                    &OscillatorModulation::default(),
-                    &mut prophet5_context,
-                );
-                prophet5.render_audio(&mut prophet5_context)
-            };
-            maximum_difference =
-                maximum_difference.max((first.audio.lane(0) - second.audio.lane(0)).abs());
-        }
-
-        assert!(maximum_difference > 1.0e-4);
-    }
-
-    #[test]
-    fn stable_engine_and_bank_ids_round_trip_through_descriptors() {
+    fn stable_engine_ids_round_trip_through_descriptors() {
         for &(id, engine) in SourceEngineKind::ALL {
             assert_eq!(SourceEngineKind::from_id(id), Some(engine));
         }
         assert_eq!(SourceEngineKind::from_id("unknown"), None);
-
-        for &(id, bank) in super::MeasuredBankId::ALL {
-            assert_eq!(super::MeasuredBankId::from_id(id), Some(bank));
-        }
-        assert_eq!(super::MeasuredBankId::from_id("unknown"), None);
     }
 
     #[test]
@@ -1363,17 +918,8 @@ mod tests {
             assert_eq!(engine, SourceEngineKind::Analog);
             assert_eq!(engine.id(), "analog");
         }
-        #[cfg(feature = "engine-measured")]
-        {
-            let engine = SourceEngineKind::from_id("wavetable").expect("earlier measured id");
-            assert_eq!(engine, SourceEngineKind::Measured);
-            assert_eq!(engine.id(), "measured");
-        }
         for &(id, _) in SourceEngineKind::ALL {
-            assert!(
-                !matches!(id, "blep" | "wavetable"),
-                "{id} is no longer written"
-            );
+            assert!(id != "blep", "{id} is no longer written");
         }
     }
 }

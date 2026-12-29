@@ -10,7 +10,7 @@ use noctum_placement::audio_rate;
 #[cfg(feature = "profiling")]
 use noctum_core::RenderProfiler;
 use noctum_core::{
-    ClockDivision, MeasuredBankId, VOICE_PACKS,
+    ClockDivision, VOICE_PACKS,
     control_clock::ControlClock,
     dsp::{FilterOversampling, FilterType, master_output::MasterOutput},
     handover::Handover,
@@ -137,7 +137,6 @@ pub struct SynthEngineWithMemory<
     recorded_keys: heapless::Deque<RecordedKey, MAX_ROWS>,
     source_engine: SourceEngineKind,
     blep_method: noctum_core::dsp::BandlimitingMethod,
-    measured_bank: MeasuredBankId,
     #[cfg(feature = "render-phases")]
     phases: RenderPhases<PACKS, LAYERS>,
 }
@@ -325,7 +324,6 @@ where
             addr_of_mut!((*this).recorded_keys).write(heapless::Deque::new());
             addr_of_mut!((*this).source_engine).write(SourceEngineKind::default_engine());
             addr_of_mut!((*this).blep_method).write(noctum_core::dsp::DEFAULT_BANDLIMITING_METHOD);
-            addr_of_mut!((*this).measured_bank).write(MeasuredBankId::Monologue);
             #[cfg(feature = "render-phases")]
             write_render_phases(addr_of_mut!((*this).phases));
         }
@@ -360,7 +358,6 @@ where
             recorded_keys: _,
             source_engine: _,
             blep_method: _,
-            measured_bank: _,
             #[cfg(feature = "render-phases")]
                 phases: _,
         } = self;
@@ -525,7 +522,6 @@ where
             GlobalParam::ControlDivisor(divisor) => self.set_control_divisor(divisor),
             GlobalParam::SourceEngine(engine) => self.set_source_engine(engine),
             GlobalParam::BlepMethod(method) => self.set_blep_method(method),
-            GlobalParam::MeasuredBank(bank) => self.set_measured_bank(bank),
             GlobalParam::MultiMode(multi_mode) => self.set_multi_mode(multi_mode),
         }
     }
@@ -1150,7 +1146,6 @@ where
         for block in self.voice_pool.blocks_mut() {
             block.set_source_engine(self.source_engine);
             block.set_blep_method(self.blep_method);
-            block.set_measured_bank(self.measured_bank);
         }
         self.master_output.reset();
         self.rate_adapter = RateAdapter::default();
@@ -1320,16 +1315,6 @@ where
         self.blep_method = method;
         for block in self.voice_pool.blocks_mut() {
             block.set_blep_method(method);
-        }
-    }
-
-    pub fn set_measured_bank(&mut self, bank: MeasuredBankId) {
-        if self.measured_bank == bank {
-            return;
-        }
-        self.measured_bank = bank;
-        for block in self.voice_pool.blocks_mut() {
-            block.set_measured_bank(bank);
         }
     }
 

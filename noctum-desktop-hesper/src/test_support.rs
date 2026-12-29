@@ -1,10 +1,7 @@
 //! Lets the tests of the app read the queues of Hesper, as text: what reached
 //! the engine, and what MIDI told the UI. And makes a sound to render.
 
-use noctum_core::{
-    MeasuredBankId,
-    dsp::{BandlimitingMethod, FilterOversampling, FilterType},
-};
+use noctum_core::dsp::{BandlimitingMethod, FilterOversampling, FilterType};
 use noctum_hesper::{
     instrument::{
         LayerId, LayerPatch, Patch, Program, ProgramPatterns, ReverbAlgorithm, SourceEngineKind,
@@ -58,7 +55,6 @@ impl RenderSnapshot {
             reverb_algorithm: ReverbAlgorithm::default(),
             source_engine: SourceEngineKind::default_engine(),
             blep_method: BandlimitingMethod::ALL[0],
-            measured_bank: MeasuredBankId::ALL[0].1,
             sample_rate: 48_000,
             render_threads: RenderThreads::AUTO,
         }

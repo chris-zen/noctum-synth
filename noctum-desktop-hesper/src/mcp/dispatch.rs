@@ -422,7 +422,6 @@ fn snapshot(ctx: &mut McpContext<'_>, source: PatchSource) -> Result<RenderSnaps
         reverb_algorithm: ctx.reverb_algorithm,
         source_engine: ctx.params_state.source_engine,
         blep_method: ctx.params_state.blep_method,
-        measured_bank: ctx.params_state.measured_bank,
         sample_rate: if ctx.sample_rate > 0 {
             ctx.sample_rate
         } else {

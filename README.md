@@ -106,7 +106,7 @@ cargo deny check advisories bans licenses sources
 
 External synth reference capture (`noctum-capture`) docs and CLI:
 [`noctum-capture/README.md`](noctum-capture/README.md).
-End-to-end oscillator characterisation (capture → extract → measured bank):
+End-to-end oscillator characterisation (capture → extract):
 [`noctum-capture/docs/characterise-a-synth.md`](noctum-capture/docs/characterise-a-synth.md).
 
 Some `noctum-hesper` integration tests build large `SynthEngine` values on the

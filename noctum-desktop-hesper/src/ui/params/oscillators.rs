@@ -2,7 +2,7 @@ use std::ops::RangeInclusive;
 
 use eframe::egui;
 
-use noctum_core::{KeyMode, MeasuredBankId, dsp::BandlimitingMethod};
+use noctum_core::{KeyMode, dsp::BandlimitingMethod};
 use noctum_desktop_core::{
     layout::{CONTROL_CELL_H, control_cell, fixed_panel_scroll, strong_label},
     widgets::units::{format_seconds_display, parse_seconds_text},
@@ -489,18 +489,17 @@ pub(crate) fn source_engine_combo(
     ui: &mut egui::Ui,
     selected: &mut SourceEngineKind,
     blep_method: &mut BandlimitingMethod,
-    measured_bank: &mut MeasuredBankId,
     engine: &SynthEngineControl,
 ) {
     egui::ComboBox::from_id_salt("source_engine")
-        .selected_text(selected.selection_name(*blep_method, *measured_bank))
+        .selected_text(selected.selection_name(*blep_method))
         .show_ui(ui, |ui| {
             for &(_, candidate) in SourceEngineKind::ALL {
                 for &method in candidate.blep_methods() {
                     if ui
                         .selectable_label(
                             *selected == candidate && *blep_method == method,
-                            candidate.selection_name(method, *measured_bank),
+                            candidate.selection_name(method),
                         )
                         .clicked()
                     {
@@ -511,23 +510,7 @@ pub(crate) fn source_engine_combo(
                         ui.close();
                     }
                 }
-                for &(_, bank) in candidate.measured_banks() {
-                    if ui
-                        .selectable_label(
-                            *selected == candidate && *measured_bank == bank,
-                            candidate.selection_name(*blep_method, bank),
-                        )
-                        .clicked()
-                    {
-                        *selected = candidate;
-                        *measured_bank = bank;
-                        engine.set_measured_bank(bank);
-                        engine.set_source_engine(candidate);
-                        ui.close();
-                    }
-                }
                 if candidate.blep_methods().is_empty()
-                    && candidate.measured_banks().is_empty()
                     && ui
                         .selectable_label(*selected == candidate, candidate.name())
                         .clicked()

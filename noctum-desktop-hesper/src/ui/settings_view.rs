@@ -4,7 +4,6 @@ use eframe::egui;
 use serde::{Deserialize, Serialize};
 
 use noctum_core::{
-    MeasuredBankId,
     dsp::{FilterOversampling, FilterType},
     midi::MidiChannel,
 };
@@ -45,8 +44,6 @@ pub struct Settings {
     pub reverb_algorithm: ReverbAlgorithm,
     #[serde(default = "default_source_engine_id")]
     pub source_engine_id: String,
-    #[serde(default = "default_measured_bank_id")]
-    pub measured_bank_id: String,
     #[serde(default)]
     pub blep_method_id: Option<String>,
 }
@@ -78,7 +75,6 @@ impl Default for Settings {
             control_divisor: default_control_divisor(),
             reverb_algorithm: ReverbAlgorithm::default(),
             source_engine_id: default_source_engine_id(),
-            measured_bank_id: default_measured_bank_id(),
             blep_method_id: None,
         }
     }
@@ -294,10 +290,6 @@ fn default_source_engine_id() -> String {
     SourceEngineKind::default_engine().id().to_owned()
 }
 
-fn default_measured_bank_id() -> String {
-    MeasuredBankId::ALL[0].0.to_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -307,7 +299,6 @@ mod tests {
         let mut value = serde_json::to_value(Settings::default()).unwrap();
         let object = value.as_object_mut().unwrap();
         object.remove("source_engine_id");
-        object.remove("measured_bank_id");
         object.remove("blep_method_id");
 
         let settings: Settings = serde_json::from_value(value).unwrap();
@@ -316,7 +307,6 @@ mod tests {
             settings.source_engine_id,
             SourceEngineKind::default_engine().id()
         );
-        assert_eq!(settings.measured_bank_id, MeasuredBankId::ALL[0].0);
         assert_eq!(settings.blep_method_id, None);
     }
 }
