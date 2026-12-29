@@ -1624,7 +1624,7 @@ mod tests {
     }
 }
 
-/// Probes from the effects review (`EFFECTS_REVIEW.md`). An ignored probe
+/// Probes from a review of the effects. An ignored probe
 /// documents a defect that is still open; fixing it removes the ignore, and
 /// the probe stays as a regression test.
 #[cfg(test)]

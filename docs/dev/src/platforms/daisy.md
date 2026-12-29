@@ -186,8 +186,20 @@ make my-reverb FEATURES_my-reverb=fast-math,wide-2,voice-block-2,voice-packs-2,l
 
 `reverb-convolution` is only for listening: its tail is cut to 0.3 s, it needs
 so much processor time that busy programs glitch, and it does not work at all on
-Micro 1. The costs of the reverbs are in
-[`EFFECTS_REVIEW.md`](https://github.com/chris-zen/noctum-synth/blob/main/EFFECTS_REVIEW.md#reverb-algorithms).
+Micro 1. Cycles per DSP sample of one layer's effect section, of 20,000 on Micro 4 and
+10,000 on Micro 1:
+
+| Reverb | Micro 4 (24 kHz) | Micro 1 (48 kHz) |
+| --- | --: | --: |
+| Effect disabled | 54 | 54 |
+| FDN 4 | 704 | 795 |
+| Spring | 1,059 | 1,094 |
+| Plate | 1,287 | 1,378 |
+| FDN 8 | 1,299 | 1,376 |
+| Schroeder | 1,373 | 1,375 |
+| Hall | 1,573 | 1,663 |
+| FDN 16 | 2,590 | 2,661 |
+| Convolution, 0.3 s response | 7,984 | 15,140 |
 
 ## Memory layout
 
