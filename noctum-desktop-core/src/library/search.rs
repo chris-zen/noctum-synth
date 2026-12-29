@@ -29,6 +29,7 @@ pub struct Snapshot {
     folders: Vec<LibraryPath>,
     patches: Vec<LibraryPath>,
     trash: Vec<TrashEntry>,
+    factory_editable: bool,
 }
 
 impl Snapshot {
@@ -39,12 +40,23 @@ impl Snapshot {
             folders,
             patches,
             trash: Vec::new(),
+            factory_editable: false,
         }
     }
 
     pub(crate) fn with_trash(mut self, trash: Vec<TrashEntry>) -> Self {
         self.trash = trash;
         self
+    }
+
+    pub(crate) fn with_factory_editable(mut self, editable: bool) -> Self {
+        self.factory_editable = editable;
+        self
+    }
+
+    /// Whether `path` is factory content that may not be changed now.
+    pub fn is_locked(&self, path: &LibraryPath) -> bool {
+        !self.factory_editable && path.is_factory()
     }
 
     /// What can be restored, the latest first.

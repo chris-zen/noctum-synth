@@ -25,6 +25,7 @@ const SEPARATOR_WIDTH: f32 = 8.0;
 pub fn general_panel(ui: &mut egui::Ui, width: f32, desktop: &mut DesktopSettings) {
     panel(ui, width, "General", |ui, _width| {
         ui.checkbox(&mut desktop.dark_theme, "Dark theme");
+        ui.checkbox(&mut desktop.edit_factory_patches, "Edit factory patches");
         ui.add_space(8.0);
     });
 }

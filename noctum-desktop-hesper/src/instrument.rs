@@ -147,6 +147,9 @@ impl Hesper {
     /// output of the app's settings, and plays the patch as it was left, on the output
     /// too.
     pub fn start(&mut self, host: &HostState) {
+        self.deck
+            .store
+            .set_factory_editable(host.desktop.edit_factory_patches);
         let (control, settings) = (&self.engine.control, &self.config.settings);
         if control.output_muted() && !host.synth_muted() {
             control.set_output_muted(false);
@@ -313,6 +316,9 @@ impl Hesper {
     /// then the MCP tools change it under their own names ([`Self::mcp`]), and
     /// [`Self::finish_tick`] does the rest.
     pub fn tick(&mut self, ctx: &egui::Context, host: &mut HostState) {
+        self.deck
+            .store
+            .set_factory_editable(host.desktop.edit_factory_patches);
         self.engine.view.drain_feedback();
         for RecordedKey { layer, key } in self.engine.view.take_recorded_keys() {
             let playback = self.sequencer_playback();

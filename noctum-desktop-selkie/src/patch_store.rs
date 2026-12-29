@@ -5,7 +5,7 @@ use std::path::Path;
 
 use noctum_desktop_core::{
     config::Entries,
-    library::{FACTORY_FOLDER, ItemKind, LibraryError, LibraryPath, LibraryStore},
+    library::{FACTORY_FOLDER, LibraryError, LibraryPath, LibraryStore},
     patches::PatchFormat as _,
 };
 use noctum_selkie::{FACTORY_PATCHES, PatchFile};
@@ -30,15 +30,13 @@ pub fn open(dir: &Path, older: &Entries) -> PatchStore {
     store
 }
 
-/// Puts each factory patch that is not there into the factory folder. A file that is
-/// there stays as it is, so that no patch is ever written over; removing one brings
-/// the current version back at the next start.
+/// Puts each factory patch that the library has not had yet into the factory folder.
+/// The files are the user's from then on: none is written again, so changing, renaming
+/// or removing one sticks.
 fn install_factory(library: &mut LibraryStore) -> Result<(), LibraryError> {
     for factory in &FACTORY_PATCHES {
         let path = LibraryPath::parse(&format!("{FACTORY_FOLDER}/{}", factory.path))?;
-        if !library.exists(ItemKind::Patch, &path) {
-            library.write_factory(&path, &to_json(&PatchFile::from(&factory.program()))?)?;
-        }
+        library.install_factory(&path, &to_json(&PatchFile::from(&factory.program()))?)?;
     }
     Ok(())
 }
@@ -131,18 +129,20 @@ mod tests {
             .save(&path("Bass/Round Bass"), &damped(0.9))
             .unwrap();
         // A factory file changed by hand, and one removed.
-        let changed = dir.path().join("patches/Factory/Bass/Round Bass.selkie");
+        let changed = dir
+            .path()
+            .join("patches/Factory/Bass/008-BASS-Round Bass.selkie");
         fs::write(&changed, "changed").unwrap();
         let removed = dir
             .path()
-            .join("patches/Factory/Mallet/Marimba Phase.selkie");
+            .join("patches/Factory/Mallet/024-MALLET-Marimba Phase.selkie");
         fs::remove_file(&removed).unwrap();
 
         let store = open_new(&dir);
 
         assert_eq!(store.load_patch("Bass/Round Bass"), Ok(damped(0.9)));
         assert_eq!(fs::read_to_string(&changed).unwrap(), "changed");
-        assert!(removed.is_file());
+        assert!(!removed.exists());
     }
 
     #[test]

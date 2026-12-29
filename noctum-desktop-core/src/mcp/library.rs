@@ -102,7 +102,7 @@ impl<F: PatchFormat> LibraryTools<'_, F> {
         }
         self.store.refresh();
         let path = named_path(self.store, trimmed)?;
-        if path.is_factory() {
+        if self.store.library.is_locked(&path) {
             return Err(format!(
                 "\"{path}\" is factory content, which is read-only; choose a name such as U01-Name"
             ));
@@ -167,7 +167,7 @@ impl<F: PatchFormat> LibraryTools<'_, F> {
         self.store.refresh();
         let snapshot = self.store.snapshot();
         let item = find_item(self.store, from)?;
-        if item.path.is_factory() {
+        if self.store.library.is_locked(&item.path) {
             return Err(format!(
                 "\"{}\" is factory content, which is read-only",
                 item.path

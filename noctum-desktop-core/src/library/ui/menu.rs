@@ -3,7 +3,7 @@
 use eframe::egui;
 
 use crate::library::{
-    LibraryPath,
+    LibraryPath, Snapshot,
     ui::command::{Command, Item},
 };
 
@@ -20,17 +20,21 @@ pub(crate) enum MenuChoice {
 }
 
 /// The menu of `patches`: the one clicked, or the selection it is part of.
-pub(crate) fn patch_menu(ui: &mut egui::Ui, patches: &[LibraryPath]) -> Option<MenuChoice> {
+pub(crate) fn patch_menu(
+    ui: &mut egui::Ui,
+    snapshot: &Snapshot,
+    patches: &[LibraryPath],
+) -> Option<MenuChoice> {
     let mut choice = None;
     let single = match patches {
         [patch] => Some(patch),
         _ => None,
     };
-    let factory = patches.iter().any(LibraryPath::is_factory);
+    let locked = patches.iter().any(|patch| snapshot.is_locked(patch));
     if single.is_some() && entry(ui, "Load", "") {
         choice = Some(MenuChoice::Load);
     }
-    if factory {
+    if locked {
         if entry(ui, "Duplicate to...", "") {
             choice = Some(MenuChoice::Ask(Command::ChooseCopy(patches.to_vec())));
         }
@@ -54,7 +58,7 @@ pub(crate) fn patch_menu(ui: &mut egui::Ui, patches: &[LibraryPath]) -> Option<M
         choice = Some(MenuChoice::Ask(Command::Reveal(Item::patch(patch.clone()))));
     }
     ui.separator();
-    if factory {
+    if locked {
         ui.weak("🔒 Factory: read-only");
     } else if entry(ui, "Move to trash", "Del") {
         let items = patches.iter().cloned().map(Item::patch).collect();
@@ -63,10 +67,14 @@ pub(crate) fn patch_menu(ui: &mut egui::Ui, patches: &[LibraryPath]) -> Option<M
     choice
 }
 
-pub(crate) fn folder_menu(ui: &mut egui::Ui, folder: &LibraryPath) -> Option<MenuChoice> {
+pub(crate) fn folder_menu(
+    ui: &mut egui::Ui,
+    snapshot: &Snapshot,
+    folder: &LibraryPath,
+) -> Option<MenuChoice> {
     let mut choice = None;
     let item = Item::folder(folder.clone());
-    if !folder.is_factory() {
+    if !snapshot.is_locked(folder) {
         if entry(ui, "Rename", "") {
             choice = Some(MenuChoice::Rename(item.clone()));
         }
@@ -82,7 +90,7 @@ pub(crate) fn folder_menu(ui: &mut egui::Ui, folder: &LibraryPath) -> Option<Men
         choice = Some(MenuChoice::Ask(Command::Reveal(item.clone())));
     }
     ui.separator();
-    if folder.is_factory() {
+    if snapshot.is_locked(folder) {
         ui.weak("🔒 Factory: read-only");
     } else if entry(ui, "Move to trash", "") {
         choice = Some(MenuChoice::Ask(Command::Trash(vec![item])));

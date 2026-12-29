@@ -29,7 +29,7 @@ set_layer_setup {"master_volume": 0.5}
 set_layer_setup {"mode": "stack"}
 set_layer_setup {"filter_model": "vintage"}
 set_layer_setup {"layers": 3}
-set_layer_setup {"layers": 2, "edit_layer": "2", "zones": [{"layer": "1", "high": "B2", "channel": 1}, {"layer": "2", "low": "C3", "level": 0.5, "pan": 0.5, "transpose": -12, "patch": "Factory/Bass/Round Bass"}]}
+set_layer_setup {"layers": 2, "edit_layer": "2", "zones": [{"layer": "1", "high": "B2", "channel": 1}, {"layer": "2", "low": "C3", "level": 0.5, "pan": 0.5, "transpose": -12, "patch": "Factory/Bass/008-BASS-Round Bass"}]}
 set_params {"layer": "2", "params": {"resonator_damping": 0.25, "bpm": 96}}
 get_patch {"layer": "1", "groups": ["clock"]}
 get_patch {"layer": "3"}
@@ -59,8 +59,8 @@ save_patch {}
 save_patch {"name": "Folder/Saved"}
 save_patch {"name": "Folder/Saved", "overwrite": true}
 save_patch {"name": "Users", "overwrite": true}
-save_patch {"name": "Factory/Bass/Round Bass", "overwrite": true}
-load_patch {"name": "Round Bass"}
+save_patch {"name": "Factory/Bass/008-BASS-Round Bass", "overwrite": true}
+load_patch {"name": "008-BASS-Round Bass"}
 load_patch {"name": "Nobody"}
 list_patches {}
 list_patches {"filter": "bass"}
@@ -70,7 +70,7 @@ delete_patch {"name": "Winds/Mine"}
 delete_patch {"name": "Users"}
 new_buffer {}
 new_buffer {"from": "init", "scope": "tone"}
-new_buffer {"from": "Factory/Arp/String Run", "scope": "tone"}
+new_buffer {"from": "Factory/Arp/004-ARP-String Run", "scope": "tone"}
 set_params {"params": {"env_attack": 0.4}, "buffer": "buf1"}
 set_modulation {"slot": 1, "source": "Envelope", "destination": "Level", "amount": 1, "buffer": "buf1"}
 get_modulation {"buffer": "buf1"}

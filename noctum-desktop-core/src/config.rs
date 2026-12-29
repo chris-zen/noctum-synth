@@ -342,6 +342,8 @@ pub struct DesktopSettings {
     pub midi: MidiSettings,
     pub mcp: McpSettings,
     pub dark_theme: bool,
+    /// Lets the factory patches be changed, moved and removed like the user's.
+    pub edit_factory_patches: bool,
     /// Entries of their own in the file, so that one from another build does not
     /// take the others with it.
     #[serde(flatten)]
@@ -361,6 +363,7 @@ impl Default for DesktopSettings {
             midi: MidiSettings::default(),
             mcp: McpSettings::default(),
             dark_theme: true,
+            edit_factory_patches: false,
             window: WindowSettings::default(),
         }
     }
@@ -1160,6 +1163,7 @@ mod tests {
                 ..McpSettings::default()
             },
             dark_theme: false,
+            edit_factory_patches: true,
             window: WindowSettings {
                 tab: Tab::Settings,
                 main_viewport: Some(place),

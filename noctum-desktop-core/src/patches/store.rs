@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     library::{
-        ItemKind, LibraryError, LibraryPath, LibraryStore, ResolveError, Snapshot,
+        FACTORY_FOLDER, ItemKind, LibraryError, LibraryPath, LibraryStore, ResolveError, Snapshot,
         ui::{Change, Item},
     },
     patches::PatchFormat,
@@ -58,6 +58,15 @@ impl<F: PatchFormat> PatchStore<F> {
             snapshot,
             browse_list: Vec::new(),
             config_dir: config_dir.to_path_buf(),
+        }
+    }
+
+    /// Lets the factory patches be changed like the user's own, or locks them.
+    pub fn set_factory_editable(&mut self, editable: bool) {
+        let top = LibraryPath::parse(FACTORY_FOLDER).expect("it is a name");
+        if self.snapshot.is_locked(&top) == editable {
+            self.library.set_factory_editable(editable);
+            self.refresh();
         }
     }
 
@@ -133,13 +142,14 @@ impl<F: PatchFormat> PatchStore<F> {
     /// the top of the library.
     pub fn save_folder(&self) -> LibraryPath {
         self.loaded_path()
-            .filter(|path| !path.is_factory())
+            .filter(|path| !self.library.is_locked(path))
             .map_or_else(LibraryPath::root, |path| path.parent())
     }
 
-    /// The loaded patch, if Save may write over it: not a factory one.
+    /// The loaded patch, if Save may write over it: not a locked factory one.
     pub fn save_in_place(&self) -> Option<LibraryPath> {
-        self.loaded_path().filter(|path| !path.is_factory())
+        self.loaded_path()
+            .filter(|path| !self.library.is_locked(path))
     }
 
     pub fn is_modified(&self, current: &F::Patch) -> bool {

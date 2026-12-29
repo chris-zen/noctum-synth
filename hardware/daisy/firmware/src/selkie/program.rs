@@ -296,10 +296,10 @@ mod tests {
         assert_eq!(programs.load_all(&mut store), (0, 0));
         assert!(!programs.contains(Program::User(9)));
 
-        let mut patch = FACTORY_PATCHES[1].patch;
+        let mut patch = FACTORY_PATCHES[8].patch;
         patch.resonator.damping = 0.123;
         assert!(programs.ask_for_save(|| true));
-        programs.save(9, &patch, Some(Program::Factory(1)));
+        programs.save(9, &patch, Some(Program::Factory(8)));
         assert_eq!(programs.unfinished_saves(), 1);
         assert_eq!(programs.finished_saves(), 0);
         assert_eq!(programs.store_next(Some(&mut store)), Some((9, Ok(()))));
@@ -312,7 +312,10 @@ mod tests {
         let mut store = PatchStore::open(flash).unwrap();
         assert_eq!(programs.load_all(&mut store), (1, 0));
         assert_eq!(programs.patch(Program::User(9)), Some(patch));
-        assert_eq!(programs.name(Program::User(9)).unwrap(), "Rubber Bass");
+        assert_eq!(
+            programs.name(Program::User(9)).unwrap(),
+            "009-BASS-Rubber Bass"
+        );
     }
 
     #[test]
@@ -325,16 +328,16 @@ mod tests {
             let patch = &FACTORY_PATCHES[usize::from(number)].patch;
             programs.save(0, patch, Some(Program::Factory(number)));
         };
-        save(1);
+        save(8);
         assert_eq!(programs.store_next(Some(&mut store)), Some((0, Ok(()))));
         flash.cut_after(0, 0);
-        save(2);
+        save(4);
         let (_, result) = programs.store_next(Some(&mut store)).unwrap();
         assert!(result.is_err());
         assert_eq!(programs.unfinished_saves(), 0);
         assert_eq!(
             programs.patch(Program::User(0)),
-            Some(FACTORY_PATCHES[1].patch)
+            Some(FACTORY_PATCHES[8].patch)
         );
     }
 
@@ -344,7 +347,7 @@ mod tests {
         let status = UiStatus::new();
         let save = || {
             assert!(programs.ask_for_save(|| true));
-            programs.save(5, &FACTORY_PATCHES[1].patch, None);
+            programs.save(5, &FACTORY_PATCHES[8].patch, None);
         };
         // As the audio task reports a save.
         status.set_program(1, 5);
@@ -364,7 +367,7 @@ mod tests {
 
         // And an empty slot is not one to come back to.
         assert!(programs.ask_for_save(|| true));
-        programs.save(6, &FACTORY_PATCHES[1].patch, None);
+        programs.save(6, &FACTORY_PATCHES[8].patch, None);
         assert!(programs.contains(Program::User(6)));
         programs.store_next_shown::<TestFlash>(None, &status);
         assert!(!programs.contains(Program::User(6)));
@@ -376,19 +379,19 @@ mod tests {
         let mut store = PatchStore::open(TestFlash::new()).unwrap();
         let programs = programs();
         let latest = Program::User(0);
-        for number in [1, 2] {
+        for number in [8, 4] {
             assert!(programs.ask_for_save(|| true));
             let patch = &FACTORY_PATCHES[usize::from(number)].patch;
             programs.save(0, patch, Some(Program::Factory(number)));
         }
         for _ in 0..3 {
             assert!(programs.contains(latest));
-            assert_eq!(programs.patch(latest), Some(FACTORY_PATCHES[2].patch));
-            assert_eq!(programs.name(latest).unwrap(), "Acid Line");
+            assert_eq!(programs.patch(latest), Some(FACTORY_PATCHES[4].patch));
+            assert_eq!(programs.name(latest).unwrap(), "005-BASS-Acid Line");
             programs.store_next(Some(&mut store));
         }
         assert_eq!(programs.unfinished_saves(), 0);
-        assert_eq!(store.load(0).unwrap().unwrap().name, "Acid Line");
+        assert_eq!(store.load(0).unwrap().unwrap().name, "005-BASS-Acid Line");
     }
 
     #[test]

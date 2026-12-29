@@ -137,7 +137,10 @@ as CC 120 does, cuts off what still sounds.
 
 Selkie's files are in a `selkie/` folder inside the
 [config folder](desktop.md#where-files-are-kept). The factory patches are in the
-read-only `Factory` folder of its library.
+`Factory` folder of its library, which is read-only unless **Edit factory patches** is ticked in
+**Settings** > **General**. Each is written once: one that you change, rename or remove is not
+written again. To get it back as it came, remove its file and its line in `installed` of
+`library.json`.
 
 Selkie was an app of its own for a while. Its last sound is copied from there at the
 first start. Its settings are not: inputs, clock, volume and the MCP server are those of

@@ -267,7 +267,7 @@ mod tests {
 
     #[test]
     fn a_change_is_listed_with_both_values() {
-        let before = snapshot("Bass/Round Bass");
+        let before = snapshot("Bass/008-BASS-Round Bass");
         let mut after = before.clone();
         after.program.layer_mut(0).program.resonator.damping = 0.5;
         after.program.layer_mut(0).program.play.legato = true;
@@ -284,7 +284,10 @@ mod tests {
 
     #[test]
     fn a_file_is_named_after_the_patch() {
-        assert_eq!(snapshot("Bass/Round Bass").file_name(), "Bass-Round-Bass");
+        assert_eq!(
+            snapshot("Bass/008-BASS-Round Bass").file_name(),
+            "Bass-008-BASS-Round-Bass"
+        );
         assert_eq!(snapshot("").file_name(), "Selkie");
     }
 

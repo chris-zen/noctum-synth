@@ -10,17 +10,17 @@ new_buffer takes the path of a patch. These show what the engines do together:
 
 | Sound | Patch | What makes it |
 | --- | --- | --- |
-| Bass | `Factory/Bass/Round Bass` | Saw into String, short, not too bright |
-| Bass | `Factory/Bass/Rubber Bass` | FM into Filter, the envelopes on the colour and the brightness |
-| Lead | `Factory/Lead/Glide Lead` | Saw that lasts into Filter, legato with glide, a light vibrato |
-| Wind | `Factory/Wind/Breath Flute` | Noise that lasts into Tube |
-| Organ | `Factory/Keys/Drift Organ` | Additive that lasts into Comb, two LFOs |
-| Keys | `Factory/Keys/Stiff Piano` | Additive into a String that is a little stiff |
-| Pluck | `Factory/Pluck/Nylon Run` | a short Noise into String |
-| Bar | `Factory/Mallet/Marimba Phase` | Mallet into Modal, `resonator_structure` at a third |
-| Bell | `Factory/Mallet/Temple Bell` | Mallet into Modal near a plate, hardly damped |
-| Pad | `Factory/Pad/Bowed Glass` | Wavetable that lasts into Modal, the envelope on the level |
-| Arpeggio | `Factory/Arp/String Run` | two octaves up in sixteenths, a dotted echo |
+| Bass | `Factory/Bass/008-BASS-Round Bass` | Saw into String, short, not too bright |
+| Bass | `Factory/Bass/009-BASS-Rubber Bass` | FM into Filter, the envelopes on the colour and the brightness |
+| Lead | `Factory/Lead/017-LEAD-Glide Lead` | Saw that lasts into Filter, legato with glide, a light vibrato |
+| Wind | `Factory/Wind/037-WIND-Breath Flute` | Noise that lasts into Tube |
+| Organ | `Factory/Keys/011-KEYS-Drift Organ` | Additive that lasts into Comb, two LFOs |
+| Keys | `Factory/Keys/015-KEYS-Stiff Piano` | Additive into a String that is a little stiff |
+| Pluck | `Factory/Pluck/035-PLUCK-Nylon Run` | a short Noise into String |
+| Bar | `Factory/Mallet/024-MALLET-Marimba Phase` | Mallet into Modal, `resonator_structure` at a third |
+| Bell | `Factory/Mallet/027-MALLET-Temple Bell` | Mallet into Modal near a plate, hardly damped |
+| Pad | `Factory/Pad/029-PAD-Bowed Glass` | Wavetable that lasts into Modal, the envelope on the level |
+| Arpeggio | `Factory/Arp/004-ARP-String Run` | two octaves up in sixteenths, a dotted echo |
 
 ## Which control does what one hears
 

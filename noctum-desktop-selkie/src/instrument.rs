@@ -121,6 +121,9 @@ impl Selkie {
     /// output of the app's settings, and plays the patch as it was left, on the output
     /// too, with nothing held.
     pub fn start(&mut self, host: &HostState) {
+        self.deck
+            .store
+            .set_factory_editable(host.desktop.edit_factory_patches);
         self.audio_started(host);
         self.control
             .follow(&self.deck.patch.layer(0).program, host.master_volume);
@@ -257,6 +260,9 @@ impl Selkie {
     /// Once a frame, before anything is drawn: takes what the engine and MIDI
     /// report, and then the history looks at the patch.
     pub fn tick(&mut self, ctx: &egui::Context, host: &mut HostState) {
+        self.deck
+            .store
+            .set_factory_editable(host.desktop.edit_factory_patches);
         for message in self.engine.take_feedback() {
             match message {
                 Feedback::Clock(clock) => self.clock = Some(clock),
@@ -1011,7 +1017,7 @@ mod tests {
             "cc_map": { "body_damping": 21, "exciter_shape": 71 },
             "patch": PatchFile::from(&patch),
             "master_volume": 0.25,
-            "loaded_patch": "Factory/Bass/Round Bass",
+            "loaded_patch": "Factory/Bass/008-BASS-Round Bass",
             "browser": { "height": 300.0, "a_later_entry": 1 },
             "mcp": { "enabled": true, "port": 7412, "token": "not one" },
             "main_viewport": { "position": [10.0, 20.0], "size": [768.0, 500.0] },
@@ -1024,7 +1030,7 @@ mod tests {
         let mut fixture = Fixture::open(dir);
         assert_eq!(fixture.selkie.deck.patch.layer(0).program.patch, patch);
         let loaded = fixture.selkie.deck.store.loaded_name();
-        assert_eq!(loaded, "Factory/Bass/Round Bass");
+        assert_eq!(loaded, "Factory/Bass/008-BASS-Round Bass");
         assert!(fixture.selkie.deck.store.is_modified(&patch.into()));
         // The app's own settings win: nothing of these gets into them.
         let host = &fixture.host;
@@ -1087,7 +1093,7 @@ mod tests {
             transpose: -12,
             ..Zone::DEFAULT
         };
-        let round = "Factory/Bass/Round Bass".to_owned();
+        let round = "Factory/Bass/008-BASS-Round Bass".to_owned();
         fixture.selkie.change_layers(
             &[layer_zone(low), layer_zone(high)],
             std::slice::from_ref(&round),

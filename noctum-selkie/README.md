@@ -556,7 +556,9 @@ cargo run --release -p noctum-tools --bin selkie_loudness -- --max-spread 25
 `FACTORY_PATCHES` are 33 patches in the folders Bass, Lead, Wind, Keys, Pluck,
 Mallet, Pad and Arp, with every exciter and every resonator in at least one. They are
 constants of the crate, so a host needs neither files nor `serde` to have them;
-the desktop app writes them into its library's read-only `Factory` folder.
+the desktop app writes them into its library's `Factory` folder.
+A name starts with a number and the folder, as in `008-BASS-Round Bass`, and the array
+is in that order. The numbers skip those of patches that were dropped.
 
 Each comes with a [`Sequence`](src/factory/sequence.rs): notes and rows that move
 parameters, in steps of their own length so that they drift against each other.

@@ -73,7 +73,7 @@ impl FolderColumn<'_> {
         if response.clicked() {
             *event = Some(FolderEvent::Open(folder.clone()));
         }
-        if !folder.is_factory() {
+        if !self.snapshot.is_locked(folder) {
             if response.drag_started() {
                 response.dnd_set_drag_payload(Dragged(vec![item]));
             }
@@ -84,7 +84,7 @@ impl FolderColumn<'_> {
                 }));
             }
         }
-        response.context_menu(|ui| match folder_menu(ui, folder) {
+        response.context_menu(|ui| match folder_menu(ui, self.snapshot, folder) {
             Some(MenuChoice::Rename(item)) => *event = Some(FolderEvent::Rename(item)),
             Some(MenuChoice::Ask(command)) => *event = Some(FolderEvent::Ask(command)),
             Some(MenuChoice::Load) | None => {}
@@ -93,7 +93,7 @@ impl FolderColumn<'_> {
 
     /// "New folder" where one can be made, and the trash at the top.
     fn extra_rows(&self, ui: &mut egui::Ui, event: &mut Option<FolderEvent>) {
-        if !self.in_trash && !self.current.is_factory() {
+        if !self.in_trash && !self.snapshot.is_locked(self.current) {
             let (rect, response) = row(ui, egui::Sense::click());
             paint_row(ui, rect, &response, false, "+ New folder", None);
             if response.clicked() {

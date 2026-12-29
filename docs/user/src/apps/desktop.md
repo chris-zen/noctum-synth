@@ -382,8 +382,10 @@ The first start after an update moves factory files that sit directly in
 `patches/` into `Factory/`, and logs each move in `library-migration.json`.
 Builds from before folders see only the files left at the top.
 
-Factory patches are never written over; **Save As** makes a copy in a folder of
-yours.
+Factory patches are read-only, and **Save As** makes a copy in a folder of yours.
+With **Edit factory patches** ticked in **Settings** > **General** they can be saved,
+renamed, moved and removed like your own. Receiving a program from the hardware into
+a factory slot replaces that file, whatever the setting.
 
 | OS | Config folder |
 |---|---|

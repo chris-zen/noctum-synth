@@ -38,13 +38,8 @@ pub struct SaveDialog {
 }
 
 impl SaveDialog {
-    /// Starts in `folder`, or at the top if that is factory content.
+    /// Starts in `folder`, or at the top if that is locked factory content.
     pub fn new(name: &str, folder: LibraryPath) -> Self {
-        let folder = if folder.is_factory() {
-            LibraryPath::root()
-        } else {
-            folder
-        };
         Self {
             name: name.to_owned(),
             folder,
@@ -64,6 +59,12 @@ impl SaveDialog {
         }
     }
 
+    fn leave_locked(&mut self, snapshot: &Snapshot) {
+        if snapshot.is_locked(&self.folder) {
+            self.folder = LibraryPath::root();
+        }
+    }
+
     pub fn folder_created(&mut self, folder: LibraryPath) {
         self.folder = folder;
         self.new_folder = None;
@@ -75,6 +76,7 @@ impl SaveDialog {
     }
 
     pub fn show(&mut self, ctx: &egui::Context, snapshot: &Snapshot) -> Option<SaveDialogAction> {
+        self.leave_locked(snapshot);
         let mut action = None;
         let modal = egui::Modal::new(egui::Id::new("library_save_dialog")).show(ctx, |ui| {
             ui.set_width(WIDTH);
@@ -98,8 +100,8 @@ impl SaveDialog {
             });
             ui.horizontal_wrapped(|ui| {
                 ui.label("Folder");
-                if let Some(folder) = breadcrumb(ui, &self.folder).clicked
-                    && !folder.is_factory()
+                if let Some(folder) = breadcrumb(ui, snapshot, &self.folder).clicked
+                    && !snapshot.is_locked(&folder)
                 {
                     self.folder = folder;
                 }
@@ -197,7 +199,11 @@ impl SaveDialog {
                 {
                     self.folder = LibraryPath::root();
                 }
-                for folder in snapshot.folders().iter().filter(|path| !path.is_factory()) {
+                for folder in snapshot
+                    .folders()
+                    .iter()
+                    .filter(|path| !snapshot.is_locked(path))
+                {
                     ui.horizontal(|ui| {
                         ui.add_space(INDENT * folder.segments().count() as f32);
                         if ui
@@ -265,7 +271,9 @@ mod tests {
 
     #[test]
     fn it_never_starts_in_factory_content() {
-        let dialog = SaveDialog::new("Pad", path("Factory/Rev2"));
+        let snapshot = Snapshot::new(Vec::new(), Vec::new());
+        let mut dialog = SaveDialog::new("Pad", path("Factory/Rev2"));
+        dialog.leave_locked(&snapshot);
         assert!(dialog.folder.is_root());
     }
 

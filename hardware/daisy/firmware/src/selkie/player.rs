@@ -183,17 +183,17 @@ mod tests {
     const SAMPLE_RATE: f32 = 48_000.0;
     const BLOCKS_PER_SECOND: usize = 1_500;
     /// "Arp/String Run".
-    const ARP_PROGRAM: u8 = 29;
+    const ARP_PROGRAM: u8 = 3;
 
     #[test]
     fn a_program_change_plays_that_factory_patch() {
         let mut player = player();
-        assert_eq!(player.engine().patch(), &FACTORY_PATCHES[0].patch);
-        send(&mut player, &[0xc0, 7]);
         assert_eq!(player.engine().patch(), &FACTORY_PATCHES[7].patch);
+        send(&mut player, &[0xc0, 17]);
+        assert_eq!(player.engine().patch(), &FACTORY_PATCHES[17].patch);
         // There is none of this number.
         send(&mut player, &[0xc0, 127]);
-        assert_eq!(player.engine().patch(), &FACTORY_PATCHES[7].patch);
+        assert_eq!(player.engine().patch(), &FACTORY_PATCHES[17].patch);
     }
 
     #[test]
@@ -208,8 +208,8 @@ mod tests {
         }
         player.apply(Event::Init);
         assert_eq!(sequence(&player), None);
-        send(&mut player, &[0xc0, 0]);
-        assert_eq!(sequence(&player), Some(&FACTORY_PATCHES[0].pattern()));
+        send(&mut player, &[0xc0, 7]);
+        assert_eq!(sequence(&player), Some(&FACTORY_PATCHES[7].pattern()));
     }
 
     #[test]
@@ -218,7 +218,7 @@ mod tests {
         assert!(!player.engine().sequencer_running());
         transport(&mut player, TransportCommand::Start);
         assert!(render(&mut player, 20) > 0.02);
-        // "Round Bass" starts on its root.
+        // "008-BASS-Round Bass" starts on its root.
         assert_eq!(player.engine().held_note(), Some(36));
 
         // An octave above middle C: the third step, 16ths at 108 beats per
@@ -243,7 +243,7 @@ mod tests {
         assert!(player.engine().sequencer_running());
         render(&mut player, 10 * BLOCKS_PER_SECOND);
         assert_eq!(render(&mut player, BLOCKS_PER_SECOND), 0.0);
-        send(&mut player, &[0xc0, 3]);
+        send(&mut player, &[0xc0, 5]);
         render(&mut player, 100);
         assert!(render(&mut player, BLOCKS_PER_SECOND) > 0.02);
     }
@@ -285,18 +285,18 @@ mod tests {
     #[test]
     fn a_save_takes_the_sound_as_the_events_before_it_made_it() {
         let mut player = player();
-        send(&mut player, &[0xc0, 7]);
+        send(&mut player, &[0xc0, 17]);
         send(&mut player, &[0xb0, 70, 127]);
         let edited = *player.engine().patch();
-        assert_ne!(edited, FACTORY_PATCHES[7].patch);
+        assert_ne!(edited, FACTORY_PATCHES[17].patch);
         assert!(player.programs.ask_for_save(|| true));
         player.apply(Event::Save(12));
         send(&mut player, &[0xb0, 70, 0]);
-        send(&mut player, &[0xc0, 0]);
+        send(&mut player, &[0xc0, 7]);
 
         let saved = Program::User(12);
         assert_eq!(player.programs.patch(saved), Some(edited));
-        let name = player.programs.name(Program::Factory(7));
+        let name = player.programs.name(Program::Factory(17));
         assert_eq!(player.programs.name(saved), name);
     }
 
@@ -305,12 +305,12 @@ mod tests {
     fn a_slot_plays_what_was_just_saved_to_it() {
         let mut player = player();
         for value in [127, 0] {
-            send(&mut player, &[0xc0, 7]);
+            send(&mut player, &[0xc0, 17]);
             send(&mut player, &[0xb0, 70, value]);
             let edited = *player.engine().patch();
             assert!(player.programs.ask_for_save(|| true));
             player.apply(Event::Save(5));
-            send(&mut player, &[0xc0, 0]);
+            send(&mut player, &[0xc0, 7]);
             player.apply(Event::Program(Program::User(5)));
             assert_eq!(player.engine().patch(), &edited);
             let chosen = player.programs.chosen.try_take();
@@ -326,15 +326,15 @@ mod tests {
         player.apply(Event::Program(Program::User(3)));
         send(&mut player, &[0xc0, FACTORY_PATCHES.len() as u8]);
         assert_eq!(player.programs.chosen.try_take(), None);
-        send(&mut player, &[0xc0, 3]);
+        send(&mut player, &[0xc0, 5]);
         let chosen = player.programs.chosen.try_take();
-        assert_eq!(chosen, Some(Program::Factory(3)));
+        assert_eq!(chosen, Some(Program::Factory(5)));
     }
 
     #[test]
     fn a_saved_slot_is_the_program_to_come_back_to() {
         let mut player = player();
-        send(&mut player, &[0xc0, 7]);
+        send(&mut player, &[0xc0, 17]);
         assert!(player.programs.ask_for_save(|| true));
         player.apply(Event::Save(51));
         assert_eq!(player.programs.chosen.try_take(), Some(Program::User(51)));
@@ -347,7 +347,7 @@ mod tests {
         let message = ControlMessage::ModWheel { value: 0.5 };
         for event in [
             Event::Program(Program::Factory(127)),
-            Event::Program(Program::Factory(7)),
+            Event::Program(Program::Factory(17)),
             Event::Control(message),
             Event::Save(3),
             Event::LetGo,
@@ -360,7 +360,7 @@ mod tests {
         assert_eq!(
             changes,
             [
-                Change::Patch(Some(Program::Factory(7))),
+                Change::Patch(Some(Program::Factory(17))),
                 Change::Control(message),
                 Change::Saved(3),
                 Change::Patch(None),
@@ -371,7 +371,7 @@ mod tests {
     #[test]
     fn init_replaces_the_sound_and_saves_as_init() {
         let mut player = player();
-        send(&mut player, &[0xc0, 7]);
+        send(&mut player, &[0xc0, 17]);
         player.apply(Event::Init);
         assert_eq!(player.engine().patch(), &Patch::DEFAULT);
         assert!(player.programs.ask_for_save(|| true));
@@ -386,7 +386,7 @@ mod tests {
             note: 60,
             velocity: 1.0,
         });
-        let program = Event::Program(Program::Factory(7));
+        let program = Event::Program(Program::Factory(17));
         let queue = EventQueue::new();
         for event in [note, note, program, note, program, program] {
             queue.send(event);
@@ -476,7 +476,7 @@ mod tests {
             let slot = Box::leak(Box::new_uninit());
             Some(sequences::build(slot, number))
         });
-        Player::new(engine, programs, banks, Program::Factory(0))
+        Player::new(engine, programs, banks, Program::Factory(7))
     }
 
     fn transport(player: &mut Player<Vec<f32>>, command: TransportCommand) {

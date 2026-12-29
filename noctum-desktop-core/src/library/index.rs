@@ -11,6 +11,8 @@ use crate::library::{ItemKind, LibraryPath};
 pub(crate) struct LibraryIndex {
     /// Patches an AI wrote.
     pub ai_made: BTreeSet<LibraryPath>,
+    /// Factory patches that were written once, and are not written again.
+    pub installed: BTreeSet<LibraryPath>,
 }
 
 impl LibraryIndex {
@@ -46,6 +48,7 @@ mod tests {
     fn a_folder_and_a_patch_of_one_name_keep_their_own_marks() {
         let mut index = LibraryIndex {
             ai_made: ["Bass", "Bass/Deep", "Bassline"].map(path).into(),
+            ..LibraryIndex::default()
         };
 
         index.relocate(ItemKind::Folder, &path("Bass"), &path("Low"));

@@ -72,11 +72,11 @@ highest-misc	32f9c0b062263c02
 matrix-empty	3b8f3332e763c7f2
 matrix-full	6175acc7a087ff96
 matrix-last	1ee81ef1b73ab806
-patches-factory-loaded	0a79b2fbf1e85a20
-patches-sequence-running	9b4a0d4905c3e526
-patches-across-banks	579fddf95e1f8c0c
+patches-factory-loaded	ee9a302d9ff1b61a
+patches-sequence-running	5c873197bbe1769c
+patches-across-banks	0dd502276649993a
 patches-user-edited	0fe2f64bde46db5e
 patches-save-question	50599e703876e49f
-patches-factory-only	b237a76bcbc63148
-patches-factory-end	752e8d229a299430
+patches-factory-only	e15e307f6356bfc2
+patches-factory-end	b69d85c2bf8b6922
 patches-user-end	325d6dcb63baee68

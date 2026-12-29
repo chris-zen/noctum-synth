@@ -51,6 +51,7 @@ pub struct LibraryStore {
     /// Extension of a patch file, without the dot.
     extension: &'static str,
     index: SettingsFile<LibraryIndex>,
+    factory_editable: bool,
 }
 
 impl LibraryStore {
@@ -66,7 +67,18 @@ impl LibraryStore {
             trash_dir: instrument_dir.join(TRASH_DIR),
             extension,
             index: open_index(instrument_dir.join(INDEX_FILE)),
+            factory_editable: false,
         }
+    }
+
+    /// Lets the factory content be changed like the user's own, or locks it.
+    pub fn set_factory_editable(&mut self, editable: bool) {
+        self.factory_editable = editable;
+    }
+
+    /// Whether `path` is factory content that may not be changed now.
+    pub fn is_locked(&self, path: &LibraryPath) -> bool {
+        !self.factory_editable && path.is_factory()
     }
 
     pub fn scan(&self) -> Snapshot {
@@ -88,7 +100,9 @@ impl LibraryStore {
                 }
             }
         }
-        Snapshot::new(folders, patches).with_trash(self.trash_entries())
+        Snapshot::new(folders, patches)
+            .with_trash(self.trash_entries())
+            .with_factory_editable(self.factory_editable)
     }
 
     /// The file or directory of an item.
@@ -145,7 +159,7 @@ impl LibraryStore {
         patch: &LibraryPath,
         contents: &str,
     ) -> Result<LibraryPath, LibraryError> {
-        writable(patch)?;
+        self.writable(patch)?;
         self.put(patch, contents)
     }
 
@@ -161,8 +175,26 @@ impl LibraryStore {
         self.put(patch, contents)
     }
 
+    /// Writes a factory patch the first time the library sees it. From then on
+    /// the file is left alone, also after it was changed, moved or removed.
+    pub fn install_factory(
+        &mut self,
+        patch: &LibraryPath,
+        contents: &str,
+    ) -> Result<(), LibraryError> {
+        if self.index.installed.contains(patch) {
+            return Ok(());
+        }
+        if !self.exists(ItemKind::Patch, patch) {
+            self.write_factory(patch, contents)?;
+        }
+        self.index.installed.insert(patch.clone());
+        self.index.save();
+        Ok(())
+    }
+
     pub fn create_folder(&mut self, folder: &LibraryPath) -> Result<LibraryPath, LibraryError> {
-        writable(folder)?;
+        self.writable(folder)?;
         let created = self.vacant(ItemKind::Folder, folder, None)?;
         std::fs::create_dir_all(self.file_path(ItemKind::Folder, &created))?;
         Ok(created)
@@ -176,7 +208,7 @@ impl LibraryStore {
         to: &LibraryPath,
     ) -> Result<LibraryPath, LibraryError> {
         let from = self.changeable(kind, from)?;
-        writable(to)?;
+        self.writable(to)?;
         let parent = self.locate(ItemKind::Folder, &to.parent()).0;
         let to = parent.join(to.name())?;
         if to == from {
@@ -200,7 +232,7 @@ impl LibraryStore {
         to: &LibraryPath,
     ) -> Result<LibraryPath, LibraryError> {
         let contents = self.read(from)?;
-        writable(to)?;
+        self.writable(to)?;
         let to = self.vacant(ItemKind::Patch, to, None)?;
         self.put(&to, &contents)
     }
@@ -263,7 +295,7 @@ impl LibraryStore {
             .find(|entry| entry.id == id)
             .ok_or_else(missing)?;
         let origin = self.origin(id).ok_or_else(missing)?;
-        writable(&entry.path)?;
+        self.writable(&entry.path)?;
         let (to, taken) = self.locate(entry.kind, &entry.path);
         if taken {
             return Err(LibraryError::AlreadyExists(to));
@@ -326,13 +358,21 @@ impl LibraryStore {
         Ok(target)
     }
 
+    fn writable(&self, path: &LibraryPath) -> Result<(), LibraryError> {
+        if self.is_locked(path) {
+            Err(LibraryError::ReadOnly(path.clone()))
+        } else {
+            Ok(())
+        }
+    }
+
     /// An existing item the user may change, as the disk spells it.
     fn changeable(&self, kind: ItemKind, path: &LibraryPath) -> Result<LibraryPath, LibraryError> {
         let (found, exists) = self.locate(kind, path);
         if found.is_root() || !exists {
             return Err(LibraryError::NotFound(path.clone()));
         }
-        writable(&found)?;
+        self.writable(&found)?;
         Ok(found)
     }
 
@@ -485,14 +525,6 @@ fn open_index(path: PathBuf) -> SettingsFile<LibraryIndex> {
     })
 }
 
-fn writable(path: &LibraryPath) -> Result<(), LibraryError> {
-    if path.is_factory() {
-        Err(LibraryError::ReadOnly(path.clone()))
-    } else {
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use tempfile::TempDir;
@@ -549,6 +581,22 @@ mod tests {
             .unwrap();
         assert_eq!(library.scan().resolve("deep"), Ok(&renamed));
         assert_eq!(library.read(&renamed).unwrap(), "two");
+    }
+
+    #[test]
+    fn unlocked_factory_content_changes_like_the_users_own() {
+        let (_root, mut library) = empty();
+        let factory = path("Factory/Rev2/Pad");
+        library.install_factory(&factory, "pad").unwrap();
+        library.set_factory_editable(true);
+
+        library.write(&factory, "tuned").unwrap();
+        library.install_factory(&factory, "pad").unwrap();
+        assert_eq!(library.read(&factory).unwrap(), "tuned");
+
+        library.trash(ItemKind::Patch, &factory).unwrap();
+        library.install_factory(&factory, "pad").unwrap();
+        assert!(!library.exists(ItemKind::Patch, &factory));
     }
 
     #[test]

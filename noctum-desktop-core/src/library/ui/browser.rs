@@ -234,7 +234,7 @@ impl Browser {
         );
         ui.add_space(DIVIDER_GAP);
         divider(ui, edges);
-        self.header(ui, &mut actions);
+        self.header(ui, snapshot, &mut actions);
         let header_line = divider(ui, edges);
         // Searching leaves the trash, which has no search.
         self.in_trash &= self.query.is_empty();
@@ -255,14 +255,14 @@ impl Browser {
                 BrowserKey::Rename => {
                     let targets = self.targets(&listed, current);
                     if let [patch] = targets.as_slice()
-                        && !patch.is_factory()
+                        && !snapshot.is_locked(patch)
                     {
                         self.start_rename(Item::patch(patch.clone()));
                     }
                 }
                 BrowserKey::Trash => {
                     let targets = self.targets(&listed, current);
-                    if !targets.is_empty() && !targets.iter().any(LibraryPath::is_factory) {
+                    if !targets.is_empty() && !targets.iter().any(|path| snapshot.is_locked(path)) {
                         let items = targets.into_iter().map(Item::patch).collect();
                         actions.push(BrowserAction::Manage(Command::Trash(items)));
                     }
@@ -305,7 +305,7 @@ impl Browser {
                 if self.in_trash {
                     actions.extend(trash_list(ui, snapshot.trash(), height));
                 } else {
-                    self.patch_list(ui, &listed, current, height, &mut actions);
+                    self.patch_list(ui, snapshot, &listed, current, height, &mut actions);
                 }
                 (line, chosen)
             },
@@ -339,7 +339,7 @@ impl Browser {
 
     /// The breadcrumb on the left; search and filters hold to the right, where
     /// they stay put however long the breadcrumb gets.
-    fn header(&mut self, ui: &mut egui::Ui, actions: &mut Vec<BrowserAction>) {
+    fn header(&mut self, ui: &mut egui::Ui, snapshot: &Snapshot, actions: &mut Vec<BrowserAction>) {
         let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
         ui.allocate_ui_with_layout(
             size,
@@ -381,7 +381,7 @@ impl Browser {
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.shrink_clip_rect(ui.max_rect());
-                    let crumbs = breadcrumb(ui, &self.settings.folder);
+                    let crumbs = breadcrumb(ui, snapshot, &self.settings.folder);
                     if let Some(folder) = crumbs.clicked {
                         self.open_folder(folder);
                     }
@@ -491,6 +491,7 @@ impl Browser {
     fn patch_list(
         &mut self,
         ui: &mut egui::Ui,
+        snapshot: &Snapshot,
         listed: &[&LibraryPath],
         current: Option<usize>,
         height: f32,
@@ -561,7 +562,7 @@ impl Browser {
                     if !ui.is_rect_visible(rect) {
                         continue;
                     }
-                    self.patch_cell(ui, rect, listed, index, path, current, actions);
+                    self.patch_cell(ui, snapshot, rect, listed, index, path, current, actions);
                 }
                 if reveal && let Some(index) = current {
                     // Whole columns, so none is left cut at the start.
@@ -581,6 +582,7 @@ impl Browser {
     fn patch_cell(
         &mut self,
         ui: &mut egui::Ui,
+        snapshot: &Snapshot,
         rect: egui::Rect,
         listed: &[&LibraryPath],
         index: usize,
@@ -617,13 +619,13 @@ impl Browser {
         };
         if response.drag_started() {
             let patches: Vec<LibraryPath> = group();
-            if !patches.iter().any(LibraryPath::is_factory) {
+            if !patches.iter().any(|patch| snapshot.is_locked(patch)) {
                 let items = patches.into_iter().map(Item::patch).collect();
                 response.dnd_set_drag_payload(Dragged(items));
             }
         }
         let mut choice = None;
-        response.context_menu(|ui| choice = patch_menu(ui, &group()));
+        response.context_menu(|ui| choice = patch_menu(ui, snapshot, &group()));
         match choice {
             Some(MenuChoice::Load) => actions.push(load(listed, index)),
             Some(MenuChoice::Rename(item)) => self.start_rename(item),

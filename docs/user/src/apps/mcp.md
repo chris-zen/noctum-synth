@@ -196,7 +196,7 @@ A buffer is lost after 30 minutes unused or when the app closes.
 
 Patches are kept in folders, and a `name` to save under may be `Folder/Name`.
 Missing folders are made. A name may hold spaces; one that cannot be a file
-name, such as one with `:` or `?`, is refused. `Factory/` is read-only. Replacing any other existing
+name, such as one with `:` or `?`, is refused. `Factory/` is read-only unless **Edit factory patches** is ticked in the app. Replacing any other existing
 patch needs both `overwrite: true` and the overwrite setting, except for patches
 saved over MCP since the app started. Moving or renaming a patch the AI did not
 create, or a folder holding one, needs the overwrite setting too. No move

@@ -6,7 +6,8 @@
 //! holds is the instrument's business.
 //!
 //! The top folder [`FACTORY_FOLDER`] is read-only, except through
-//! [`LibraryStore::write_factory`].
+//! [`LibraryStore::write_factory`] and after
+//! [`LibraryStore::set_factory_editable`].
 
 mod index;
 mod path;

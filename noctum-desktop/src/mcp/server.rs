@@ -775,7 +775,7 @@ impl NoctumTools {
     }
 
     #[tool(
-        description = "Stored patches, as paths of folders and a name, and the folders with their patch counts. Factory patches are under Factory/ (Prophet-Rev2 and Prophet-08); they can be loaded but never overwritten."
+        description = "Stored patches, as paths of folders and a name, and the folders with their patch counts. Factory patches are under Factory/ (Prophet-Rev2 and Prophet-08); they can be loaded, and overwritten only if the app setting that lets factory patches be edited is on."
     )]
     async fn list_patches(
         &self,
@@ -833,7 +833,7 @@ impl NoctumTools {
     }
 
     #[tool(
-        description = "Saves the current sound. Without a name it saves under the loaded patch's name; a name may be \"Folder/Name\". Factory patches are read-only. Replacing an existing patch needs overwrite: true and the app setting that allows the AI to overwrite patches; a patch created over MCP in this session can be updated without either."
+        description = "Saves the current sound. Without a name it saves under the loaded patch's name; a name may be \"Folder/Name\". Factory patches are read-only unless the app setting that lets them be edited is on. Replacing an existing patch needs overwrite: true and the app setting that allows the AI to overwrite patches; a patch created over MCP in this session can be updated without either."
     )]
     async fn save_patch(
         &self,

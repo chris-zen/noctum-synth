@@ -5,7 +5,7 @@ use std::sync::Arc;
 use eframe::egui;
 
 use crate::library::{
-    LibraryPath,
+    LibraryPath, Snapshot,
     ui::{command::Dragged, folders::drop_target},
 };
 
@@ -19,7 +19,7 @@ pub struct Breadcrumb {
     pub dropped: Option<(LibraryPath, Arc<Dragged>)>,
 }
 
-pub fn breadcrumb(ui: &mut egui::Ui, folder: &LibraryPath) -> Breadcrumb {
+pub fn breadcrumb(ui: &mut egui::Ui, snapshot: &Snapshot, folder: &LibraryPath) -> Breadcrumb {
     let mut done = Breadcrumb::default();
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.x = 1.0;
@@ -34,7 +34,7 @@ pub fn breadcrumb(ui: &mut egui::Ui, folder: &LibraryPath) -> Breadcrumb {
             if step.is_root() {
                 response = response.on_hover_text("Library");
             }
-            if !step.is_factory()
+            if !snapshot.is_locked(&step)
                 && let Some(dropped) = drop_target(ui, response.rect, &response)
             {
                 done.dropped = Some((step.clone(), dropped));
