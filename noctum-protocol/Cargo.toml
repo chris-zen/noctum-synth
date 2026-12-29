@@ -1,0 +1,27 @@
+[package]
+name = "noctum-protocol"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "The preset format of the Noctum synths: records of Protocol Buffers messages, without allocation"
+
+[features]
+default = ["large-patterns"]
+# noctum-core needs a lane width and a filter to build. An instrument chooses
+# them; this is for building and testing the crate alone.
+standalone = ["noctum-core/wide-4", "noctum-core/filter-ota-lite"]
+# Room for the larger patterns of hosts with a heap.
+large-patterns = ["noctum-core/large-patterns"]
+# Writing into a `Vec`.
+alloc = []
+
+[dependencies]
+noctum-core = { path = "../noctum-core", default-features = false }
+micropb = { version = "0.8", default-features = false, features = ["encode", "decode", "container-heapless-0-9"] }
+heapless = "0.9"
+libm = "0.2"
+
+[[test]]
+name = "records"
+required-features = ["standalone", "alloc"]

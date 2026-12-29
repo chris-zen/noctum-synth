@@ -25,6 +25,7 @@ cargo run --release -p noctum-tools --bin <name> [-- args...]
 | [`factory_corpus_acceptance`](src/bin/factory_corpus_acceptance.rs) | Full 512-program, two-layer topology/filter acceptance with per-program CSV |
 | [`sequencer_perf`](src/bin/sequencer_perf.rs) | Callback timing with patterns running |
 | [`export_rev2_patches`](src/bin/export_rev2_patches.rs) | Decode Rev2 Program Data SysEx into schema v1 two-layer patch JSON |
+| [`noctum_protogen`](src/bin/noctum_protogen.rs) | Regenerate the messages of `noctum-protocol` from its schema (needs `protoc`) |
 | [`retrieve_rev2_program`](src/bin/retrieve_rev2_program.rs) | Request Rev2 program(s) over MIDI (single or bulk banks) into `.syx`; optional byte compare |
 | [`reverb_lab`](src/bin/reverb_lab.rs) | WAV listening samples and impulse-response measurements of every reverb algorithm |
 | [`parallel_torture`](src/bin/parallel_torture.rs) | Worst-case patch timing, serial against a `noctum-parallel` pool of each thread count, with a bit-identity check per row |

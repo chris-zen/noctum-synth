@@ -37,7 +37,7 @@
 #![no_std]
 
 // Setups of several timbres come from files, so only hosts with files have them.
-#[cfg(feature = "serde")]
+#[cfg(any(feature = "serde", feature = "preset"))]
 extern crate alloc;
 
 mod effects;
@@ -47,11 +47,13 @@ mod global_param;
 mod macros;
 pub mod midi;
 mod models;
-#[cfg(feature = "serde")]
+#[cfg(any(feature = "serde", feature = "preset"))]
 mod multi;
 mod param;
 mod patch;
 mod pattern_target;
+#[cfg(feature = "preset")]
+pub mod preset;
 mod program;
 mod record;
 mod voice;
@@ -72,7 +74,7 @@ pub use models::{
     MalletModel, NoiseModel, PositionModel, ResonatorModels, SawModel, TubeModel, WavetableBank,
     WavetableModel,
 };
-#[cfg(feature = "serde")]
+#[cfg(any(feature = "serde", feature = "preset"))]
 pub use multi::{Layer, MAX_TIMBRES, Multi, timbre_count_of};
 pub use noctum_core::{
     arp::ArpMode,

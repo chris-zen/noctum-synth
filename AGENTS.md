@@ -8,6 +8,7 @@ Noctum — a platform of synthesisers in Rust: the instruments Hesper (based on 
 | [`noctum-placement/`](noctum-placement) | `#[audio_rate]` / `#[control_rate]`: which code goes in fast memory |
 | [`noctum-hesper/`](noctum-hesper) | `#![no_std]` Hesper on `noctum-core`: [`instrument`](noctum-hesper/src/instrument), [`prophet_08`](noctum-hesper/src/prophet_08), [`program`](noctum-hesper/src/program.rs) |
 | [`noctum-selkie/`](noctum-selkie) | `#![no_std]` Selkie instrument on `noctum-core`: an exciter drives a swappable resonator |
+| [`noctum-protocol/`](noctum-protocol) | `#![no_std]` preset format: records of Protocol Buffers messages; names no instrument's parameters |
 | [`noctum-parallel/`](noctum-parallel) | Host-only (`std`) worker pool that runs an engine's render jobs on several threads, with core pinning and `SCHED_FIFO`; names no instrument |
 | [`noctum-panel/`](noctum-panel) | `#![no_std]` front panel UI on `noctum-core` for any instrument: navigation, patch browser, parameter and settings pages, drawing, status bar, EC11 decoding from pin levels; no hardware, names no instrument |
 | [`noctum-hesper-panel/`](noctum-hesper-panel) | `#![no_std]` Hesper front panel UI on `noctum-panel`: its pages, special knobs and own views; no hardware |

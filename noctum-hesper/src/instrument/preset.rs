@@ -1,0 +1,294 @@
+//! Hesper's programs in the Noctum preset format.
+//!
+//! The two layers become two layers of the format, with key ranges in place of
+//! the keyboard mode: Normal plays only the first, Stack both over all keys and
+//! Split each its side of the split point. The program's name is that of the
+//! first layer.
+
+// A message has private fields, so it cannot be written as a literal.
+#![allow(clippy::field_reassign_with_default)]
+
+use noctum_core::sequencer::PatternBank;
+use noctum_protocol::format::{
+    Common, Decoder, Error, Header, Hesper, Layer, Mod, Omissions, Sink, Sound, Target, Writer,
+    instrument,
+};
+
+use crate::instrument::{
+    ChordMemory, LayerId, LayerMode, LayerPatch, ModDestination, ModSource, PARAM_POSITIONS, Patch,
+    ProgramPatterns, patch::PatchName, program::DEFAULT_SPLIT_POINT,
+};
+
+/// The version of [`PARAM_POSITIONS`] and what its values mean.
+pub const REVISION: u32 = 1;
+
+const LAYERS: [LayerId; 2] = [LayerId::A, LayerId::B];
+const ALL_KEYS: (u32, u32) = (0, 127);
+/// A range without keys, for a split at the lowest one.
+const NO_KEYS: (u32, u32) = (1, 0);
+
+/// Writes `patch` and `patterns` to `sink`.
+pub fn write(patch: &Patch, patterns: &ProgramPatterns, sink: &mut impl Sink) -> Result<(), Error> {
+    let mut header = Header::default();
+    header.r#instrument = instrument::HESPER;
+    header.r#revision = REVISION;
+    header
+        .r#name
+        .push_str(&patch.layer_a.name)
+        .map_err(|_| Error::Full)?;
+    let mut writer = Writer::new(sink, &header)?;
+    for id in LAYERS {
+        writer.layer(&mut layer_message(patch, id)?, patterns.layer(id))?;
+    }
+    writer.finish()
+}
+
+/// Reads a program into `patch` and `patterns`, which hold no program after an
+/// error.
+pub fn read(
+    bytes: &[u8],
+    patch: &mut Patch,
+    patterns: &mut ProgramPatterns,
+) -> Result<Omissions, Error> {
+    *patch = Patch::default();
+    patterns.layer_a.clear();
+    patterns.layer_b.clear();
+    let mut program = Program {
+        patch,
+        patterns,
+        keys: [None; 2],
+        split_point: None,
+    };
+    let mut decoder = Decoder::new();
+    decoder.push(bytes, &mut program)?;
+    let mut omissions = decoder.finish()?;
+    program.set_mode(&mut omissions)?;
+    Ok(omissions)
+}
+
+fn layer_message(patch: &Patch, id: LayerId) -> Result<Layer, Error> {
+    let layer = patch.layer(id);
+    let second = id == LayerId::B;
+    let split = u32::from(patch.split_point);
+    let (enabled, (low, high)) = match patch.mode {
+        LayerMode::Normal => (!second, ALL_KEYS),
+        LayerMode::Stack => (true, ALL_KEYS),
+        LayerMode::Split if second => (true, (split, 127)),
+        LayerMode::Split if split == 0 => (true, NO_KEYS),
+        LayerMode::Split => (true, (0, split - 1)),
+    };
+
+    let mut common = Common::default();
+    common
+        .r#name
+        .push_str(&layer.name)
+        .map_err(|_| Error::Full)?;
+    common.r#enabled = enabled;
+    common.r#key_low = low;
+    common.r#key_high = high;
+    common.r#volume = layer.program_volume;
+
+    let mut sound = Hesper::default();
+    for param in PARAM_POSITIONS {
+        sound.r#values.push(0.0).map_err(|_| Error::Full)?;
+        let value = sound.r#values.last_mut().ok_or(Error::Full)?;
+        layer.for_each_param(|id, now| {
+            if id == param {
+                *value = now;
+            }
+        });
+    }
+    write_routes(layer, &mut sound)?;
+    for &interval in layer.unison_chord.intervals() {
+        sound
+            .r#chord
+            .push(interval.into())
+            .map_err(|_| Error::Full)?;
+    }
+    if !second && patch.mode != LayerMode::Split && patch.split_point != DEFAULT_SPLIT_POINT {
+        sound.set_split_point(split);
+    }
+
+    let mut message = Layer::default();
+    message.set_common(common);
+    message.r#sound = Some(Sound::Hesper(sound));
+    Ok(message)
+}
+
+/// The routes of the matrix that are not as in the init patch: the free ones,
+/// then those of the dedicated sources.
+fn write_routes(layer: &LayerPatch, sound: &mut Hesper) -> Result<(), Error> {
+    let init = LayerPatch::default().mod_matrix;
+    let matrix = &layer.mod_matrix;
+    let free = matrix
+        .free_slots
+        .iter()
+        .zip(&init.free_slots)
+        .map(|(now, init)| {
+            let changed = (now.enabled, now.source, now.destination, now.amount)
+                != (init.enabled, init.source, init.destination, init.amount);
+            changed.then(|| route(now.enabled, now.source, now.destination, now.amount))
+        });
+    let dedicated = matrix
+        .dedicated
+        .iter()
+        .zip(&init.dedicated)
+        .map(|(now, init)| {
+            let changed = (now.enabled, now.destination, now.amount)
+                != (init.enabled, init.destination, init.amount);
+            changed.then(|| route(now.enabled, ModSource::Off, now.destination, now.amount))
+        });
+    for (slot, route) in free.chain(dedicated).enumerate() {
+        if let Some(mut route) = route {
+            route.r#slot = slot as u32;
+            sound.r#mods.push(route).map_err(|_| Error::Full)?;
+        }
+    }
+    Ok(())
+}
+
+fn route(enabled: bool, source: ModSource, destination: ModDestination, amount: f32) -> Mod {
+    let mut route = Mod::default();
+    route.r#enabled = enabled;
+    route.r#source = source.index() as u32;
+    route.r#destination = destination.index() as u32;
+    route.r#amount = amount;
+    route
+}
+
+fn read_route(route: &Mod, layer: &mut LayerPatch, omissions: &mut Omissions) -> Result<(), Error> {
+    let source = *ModSource::ALL
+        .get(route.r#source as usize)
+        .ok_or(Error::Unsupported)?;
+    let destination = *ModDestination::ALL
+        .get(route.r#destination as usize)
+        .ok_or(Error::Unsupported)?;
+    let amount = if route.r#amount.is_finite() {
+        route.r#amount.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    let matrix = &mut layer.mod_matrix;
+    let slot = route.r#slot as usize;
+    let free = matrix.free_slots.len();
+    if let Some(into) = matrix.free_slots.get_mut(slot) {
+        into.enabled = route.r#enabled;
+        into.source = source;
+        into.destination = destination;
+        into.amount = amount;
+    } else if let Some(into) = matrix.dedicated.get_mut(slot - free) {
+        into.enabled = route.r#enabled;
+        into.destination = destination;
+        into.amount = amount;
+    } else {
+        omissions.settings = true;
+    }
+    Ok(())
+}
+
+struct Program<'a> {
+    patch: &'a mut Patch,
+    patterns: &'a mut ProgramPatterns,
+    /// Whether each layer is on, and its keys.
+    keys: [Option<(bool, u32, u32)>; 2],
+    split_point: Option<u32>,
+}
+
+impl Target for Program<'_> {
+    fn header(&mut self, header: &Header) -> Result<(), Error> {
+        if header.r#instrument != instrument::HESPER {
+            return Err(Error::Instrument);
+        }
+        if header.r#revision > REVISION {
+            return Err(Error::Unsupported);
+        }
+        Ok(())
+    }
+
+    fn layer(
+        &mut self,
+        index: usize,
+        message: &Layer,
+        omissions: &mut Omissions,
+    ) -> Result<bool, Error> {
+        let Some(&id) = LAYERS.get(index) else {
+            return Ok(false);
+        };
+        let Some(Sound::Hesper(sound)) = &message.r#sound else {
+            return Err(Error::Instrument);
+        };
+        let common = message.common().ok_or(Error::Damaged)?;
+        let layer = self.patch.layer_mut(id);
+        let mut values = PARAM_POSITIONS.iter().zip(&sound.r#values);
+        for (&param, &value) in &mut values {
+            layer.set_param(param, value);
+        }
+        let volume =
+            crate::instrument::ParamId::Layer(crate::instrument::LayerParam::ProgramVolume);
+        layer.set_param(volume, common.r#volume);
+        for route in &sound.r#mods {
+            read_route(route, layer, omissions)?;
+        }
+        let mut chord = [0; 16];
+        let count = sound.r#chord.len().min(chord.len());
+        for (to, &from) in chord.iter_mut().zip(&sound.r#chord) {
+            *to = u8::try_from(from).map_err(|_| Error::Damaged)?;
+        }
+        layer.unison_chord = ChordMemory::from_intervals(&chord[..count]);
+        layer.name = PatchName::new();
+        for char in common.r#name.chars() {
+            omissions.settings |= layer.name.push(char).is_err();
+        }
+        // What the engine cannot do yet.
+        omissions.settings |= sound.r#values.len() > PARAM_POSITIONS.len()
+            || common.r#pan != 0.0
+            || common.r#transpose != 0
+            || common.r#channel != 0
+            || common.r#voices != 0
+            || message.mpe().is_some()
+            || !message.r#assets.is_empty();
+        self.keys[index] = Some((common.r#enabled, common.r#key_low, common.r#key_high));
+        if index == 0 {
+            self.split_point = sound.split_point().copied();
+        }
+        Ok(true)
+    }
+
+    fn patterns(&mut self, index: usize) -> Option<&mut PatternBank> {
+        let &id = LAYERS.get(index)?;
+        Some(self.patterns.layer_mut(id))
+    }
+}
+
+impl Program<'_> {
+    /// The keyboard mode that the key ranges of the layers come nearest to.
+    fn set_mode(&mut self, omissions: &mut Omissions) -> Result<(), Error> {
+        if let Some(split) = self.split_point {
+            self.patch
+                .set_split_point(u8::try_from(split).map_err(|_| Error::Damaged)?);
+        }
+        let [first, second] = self.keys;
+        let (enabled, low, high) = first.ok_or(Error::Damaged)?;
+        omissions.settings |= !enabled;
+        let Some((true, second_low, second_high)) = second else {
+            self.patch.mode = LayerMode::Normal;
+            omissions.settings |= (low, high) != ALL_KEYS;
+            return Ok(());
+        };
+        if (low, high) == ALL_KEYS && (second_low, second_high) == ALL_KEYS {
+            self.patch.mode = LayerMode::Stack;
+            return Ok(());
+        }
+        self.patch.mode = LayerMode::Split;
+        self.patch
+            .set_split_point(u8::try_from(second_low).map_err(|_| Error::Damaged)?);
+        let below = match second_low {
+            0 => NO_KEYS,
+            split => (0, split - 1),
+        };
+        omissions.settings |= (low, high) != below
+            || second_high != 127
+            || u32::from(self.patch.split_point) != second_low;
+        Ok(())
+    }
+}

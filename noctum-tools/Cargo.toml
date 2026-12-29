@@ -7,6 +7,7 @@ publish = false
 description = "Host-side perf, and measurement tooling for noctum-core and the instruments"
 
 [dependencies]
+micropb-gen = "0.8"
 noctum-analysis = { path = "../noctum-analysis", version = "0.1.0" }
 noctum-selkie = { path = "../noctum-selkie" }
 noctum-core = { path = "../noctum-core", version = "0.1.0" }

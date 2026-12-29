@@ -7,7 +7,9 @@ publish = false
 description = "Selkie, a mono synth whose exciter engine drives a swappable resonator, built on noctum-core"
 
 [features]
-default = ["wide-4", "filter-all", "serde", "large-patterns"]
+default = ["preset", "wide-4", "filter-all", "serde", "large-patterns"]
+# Reading and writing programs in the Noctum preset format.
+preset = ["dep:noctum-protocol"]
 serde = ["dep:serde", "noctum-core/serde"]
 profiling = ["noctum-core/profiling"]
 
@@ -21,7 +23,7 @@ voice-block-4 = ["noctum-core/voice-block-4"]
 voice-block-3 = ["noctum-core/voice-block-3"]
 voice-block-2 = ["noctum-core/voice-block-2"]
 voice-block-1 = ["noctum-core/voice-block-1"]
-large-patterns = ["noctum-core/large-patterns"]
+large-patterns = ["noctum-core/large-patterns", "noctum-protocol?/large-patterns"]
 fast-math = ["noctum-core/fast-math"]
 oscillator-polyblep = ["noctum-core/oscillator-polyblep"]
 # The filter resonator needs the first of these in any case.
@@ -29,6 +31,7 @@ filter-ota-lite = ["noctum-core/filter-ota-lite"]
 filter-all = ["noctum-core/filter-all"]
 
 [dependencies]
+noctum-protocol = { path = "../noctum-protocol", default-features = false, optional = true }
 noctum-placement = { path = "../noctum-placement" }
 noctum-core = { path = "../noctum-core", version = "0.1.0", default-features = false, features = ["filter-ota-lite"] }
 heapless = "0.9"
@@ -36,5 +39,11 @@ libm = "0.2"
 serde = { version = "1", features = ["derive"], optional = true, default-features = false }
 
 [dev-dependencies]
+heapless = "0.9"
+noctum-protocol = { path = "../noctum-protocol", default-features = false }
 serde_json = "1"
 noctum-parallel = { path = "../noctum-parallel", default-features = false }
+
+[[test]]
+name = "preset"
+required-features = ["preset"]

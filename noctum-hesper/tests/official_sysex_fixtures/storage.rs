@@ -1,9 +1,10 @@
 //! Official Rev2 factory programs round-tripped through patch storage.
 
 use noctum_hesper::instrument::{
-    LayerPatch,
+    LayerPatch, Patch, ProgramPatterns,
     midi::{PROGRAM_DATA_SYSEX_LEN, decode},
     patch_storage::{PATCH_RECORD_SIZE, PatchRecord},
+    preset,
 };
 
 const FACTORY_BANK: &[u8] =
@@ -45,6 +46,21 @@ fn factory_rev2_program_round_trips_through_record() {
     let decoded = PatchRecord::decode(&record).unwrap();
     assert_patch_close(&imported.layer_a, &decoded.layer_a);
     assert_patch_close(&imported.layer_b, &decoded.layer_b);
+}
+
+#[test]
+fn all_factory_rev2_programs_come_back_from_the_preset_format() {
+    for message in FACTORY_BANK.chunks_exact(PROGRAM_DATA_SYSEX_LEN) {
+        let program = decode::program_data(message).unwrap().stored.into_program();
+        let mut bytes = heapless::Vec::<u8, 65536>::new();
+        preset::write(&program.patch, &program.patterns, &mut bytes).unwrap();
+        let mut patch = Patch::default();
+        let mut patterns = ProgramPatterns::default();
+        let omissions = preset::read(&bytes, &mut patch, &mut patterns).unwrap();
+        assert!(!omissions.any(), "{omissions:?}");
+        assert_eq!(format!("{patch:?}"), format!("{:?}", program.patch));
+        assert_eq!(patterns, program.patterns);
+    }
 }
 
 fn assert_patch_close(expected: &LayerPatch, actual: &LayerPatch) {

@@ -44,6 +44,10 @@ flowchart TD
     FW --> SelkiePanel
     FW --> Selkie
     FW --> Prophet
+    Protocol["noctum-protocol<br/>preset format"]
+    Protocol --> Core
+    Prophet --> Protocol
+    Selkie --> Protocol
     Parallel["noctum-parallel<br/>worker pool (host)"]
     Parallel --> Core
     FW -.-> Parallel
@@ -55,6 +59,9 @@ flowchart TD
 `noctum-desktop-selkie` each join it to one. `noctum-desktop` is the only crate
 that knows every instrument of the desktop app. The instruments know neither it
 nor each other.
+
+[`noctum-protocol`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-protocol) is the `no_std` preset format.
+It depends only on `noctum-core`; each instrument uses it for its own programs.
 
 [`noctum-analysis`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-analysis) is a host-only library beside the
 layers: it depends on no other crate here, and the desktop host and the tools
@@ -100,6 +107,7 @@ own host helpers in
 | The window, its top bar and status bar, selecting an instrument, which one the MIDI inputs play, the order of a frame, an MCP tool with its arguments and description, the command line | `noctum-desktop` |
 | How audio is analysed (spectra, pitch, separation) | `noctum-analysis` |
 | How render jobs are spread over threads, pinned or prioritised | `noctum-parallel` |
+| The records of the preset format | `noctum-protocol`; an instrument's own messages are filled in its crate |
 | Timing or measurement tools | `noctum-tools` |
 | Firmware for Daisy, Orange Pi or Raspberry Pi | `hardware/` |
 

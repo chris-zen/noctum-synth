@@ -7,7 +7,9 @@ publish = false
 description = "Noctum Hesper, based on the Prophet Rev2 architecture: voice, patch format, MIDI mapping and sequencers, and Prophet '08 program import, built on noctum-core"
 
 [features]
-default = ["wide-4", "filter-all", "reverb-all", "serde", "engine-analog", "render-phases", "large-patterns"]
+default = ["preset", "wide-4", "filter-all", "reverb-all", "serde", "engine-analog", "render-phases", "large-patterns"]
+# Reading and writing programs in the Noctum preset format.
+preset = ["dep:noctum-protocol"]
 serde = ["dep:serde", "serde/alloc", "noctum-core/serde"]
 profiling = ["noctum-core/profiling"]
 # Renders a period in phases (sequencer plan, per-block segments, layer
@@ -39,7 +41,7 @@ voice-packs-3 = ["noctum-core/voice-packs-3"]
 voice-packs-4 = ["noctum-core/voice-packs-4"]
 voice-packs-6 = ["noctum-core/voice-packs-6"]
 voice-packs-8 = ["noctum-core/voice-packs-8"]
-large-patterns = ["noctum-core/large-patterns"]
+large-patterns = ["noctum-core/large-patterns", "noctum-protocol?/large-patterns"]
 fast-math = ["noctum-core/fast-math"]
 downsampling = ["noctum-core/downsampling"]
 downsampling-3-2 = ["noctum-core/downsampling-3-2"]
@@ -64,6 +66,7 @@ filter-oversampling = ["noctum-core/filter-oversampling"]
 filter-all = ["noctum-core/filter-all"]
 
 [dependencies]
+noctum-protocol = { path = "../noctum-protocol", default-features = false, optional = true }
 noctum-placement = { path = "../noctum-placement" }
 noctum-core = { path = "../noctum-core", version = "0.1.0", default-features = false }
 libm = "0.2"
@@ -71,12 +74,17 @@ heapless = { version = "0.9", features = ["serde"] }
 serde = { version = "1", features = ["derive"], optional = true, default-features = false }
 
 [dev-dependencies]
+noctum-protocol = { path = "../noctum-protocol", default-features = false }
 rand_core = { version = "0.10", default-features = false }
 rand_pcg = { version = "0.10", default-features = false }
 rustfft = "6"
 serde_json = "1"
 # The parallel executor, for the bit-identity gate of the golden renders.
 noctum-parallel = { path = "../noctum-parallel", default-features = false }
+
+[[test]]
+name = "preset"
+required-features = ["preset"]
 
 [[test]]
 name = "official_sysex_fixtures"

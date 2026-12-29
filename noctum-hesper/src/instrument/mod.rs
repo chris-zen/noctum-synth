@@ -16,6 +16,7 @@
 //!   [`Patch`], modulation sources, destinations and matrix
 //! - [`patch_storage`] — compact patch records for non-volatile storage
 //! - [`positions`] — the place of each parameter in a stored program
+//! - `preset` — programs in the Noctum preset format
 //! - [`units`] — conversions between Prophet panel values and engine units,
 //!   and SysEx packing; also used by [`crate::prophet_08`]
 //! - [`midi`] — CC and NRPN codec, program SysEx to and from [`Patch`], bank
@@ -56,6 +57,8 @@ pub mod patch;
 pub mod patch_storage;
 mod patterns;
 pub mod positions;
+#[cfg(feature = "preset")]
+pub mod preset;
 pub mod program;
 pub mod sequencer;
 pub mod stress;
