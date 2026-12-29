@@ -68,7 +68,7 @@ installed firmware and your programs are back after the next power-up. It plays
 from USB MIDI and has pages of its own on the front panel's screen and encoders.
 `make selkie SELKIE_STORAGE=write` lets it
 store patches in a part of the flash that nothing else uses. More in the
-[firmware README](../../../../hardware/daisy/firmware/README.md#selkie).
+[firmware README](https://github.com/chris-zen/noctum-synth/blob/main/hardware/daisy/firmware/README.md#selkie).
 
 ### Upload over USB, without a probe
 
@@ -187,7 +187,7 @@ make my-reverb FEATURES_my-reverb=fast-math,wide-2,voice-block-2,voice-packs-2,l
 `reverb-convolution` is only for listening: its tail is cut to 0.3 s, it needs
 so much processor time that busy programs glitch, and it does not work at all on
 Micro 1. The costs of the reverbs are in
-[`EFFECTS_REVIEW.md`](../../../../EFFECTS_REVIEW.md#reverb-algorithms).
+[`EFFECTS_REVIEW.md`](https://github.com/chris-zen/noctum-synth/blob/main/EFFECTS_REVIEW.md#reverb-algorithms).
 
 ## Memory layout
 
@@ -322,7 +322,7 @@ Selkie with its screen, which the probe loads into RAM, measured on 2026-12-27:
 | `0x6DA000` | The factory bank for benchmarks, to the end |
 
 The list that the build checks is in
-[`firmware/src/flash.rs`](../../../../hardware/daisy/firmware/src/flash.rs).
+[`firmware/src/flash.rs`](https://github.com/chris-zen/noctum-synth/blob/main/hardware/daisy/firmware/src/flash.rs).
 `make flash-dump` copies the whole chip to a new file in `flash-dumps/` with a debug
 probe, without writing to it.
 
@@ -350,7 +350,7 @@ The audio then fades out, restarts by itself and fades back in.
 
 ## Measuring performance
 
-Read the [performance measurement guide](../../../../hardware/daisy/firmware/PERFORMANCE.md)
+Read the [performance measurement guide](https://github.com/chris-zen/noctum-synth/blob/main/hardware/daisy/firmware/PERFORMANCE.md)
 first. It says exactly what is timed and how to compare two builds.
 
 The audio code has 320,000 processor cycles to compute each block of sound.

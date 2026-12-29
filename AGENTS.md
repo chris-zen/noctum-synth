@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Noctum Synth — Prophet Rev2–inspired VA synth (Rust + Daisy).
+Noctum — a platform of synthesisers in Rust: the instruments Hesper (based on the Prophet Rev2's architecture) and Selkie, on the desktop, Micro and Mini.
 
 | Path | Role |
 | --- | --- |
@@ -48,4 +48,4 @@ Dependency direction and "which crate do I change": [`docs/dev/src/sdk/workspace
 - Front panel tests, and the golden screens that pin the Hesper panel: [`noctum-panel/README.md` § Tests](noctum-panel/README.md#tests)
 - Tool catalog & per-bin CLI: [`noctum-tools/README.md`](noctum-tools/README.md)
 - Analog-osc research Python: [`plans/analog-osc/research/scripts/`](plans/analog-osc/research/scripts)
-- mdBook: [`README.md` § Documentation](README.md#documentation) → [`docs/`](docs)
+- Docs site: [`README.md` § Documentation](README.md#documentation) → [`docs/`](docs). After changing Markdown, run `docs/build.sh` and `python3 -I docs/check-links.py`. User guide: instrument pages say what, panel and desktop pages say how.

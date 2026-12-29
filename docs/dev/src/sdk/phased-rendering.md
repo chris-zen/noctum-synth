@@ -51,7 +51,7 @@ engine.process_interleaved(&mut buffer, 2);
 - Rendering allocates nothing and takes no lock.
 
 The Mini's choice of cores and priorities is in
-[`hardware/rpi/firmware/src/audio_threads.rs`](../../../../hardware/rpi/firmware/src/audio_threads.rs).
+[`hardware/rpi/firmware/src/audio_threads.rs`](https://github.com/chris-zen/noctum-synth/blob/main/hardware/rpi/firmware/src/audio_threads.rs).
 
 ## The guarantee
 

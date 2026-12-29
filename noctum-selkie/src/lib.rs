@@ -6,7 +6,7 @@
 //! [ Exciter ] -> [ Resonator ] -> [ Amp ] -> [ Delay ] -> [ Reverb ]
 //! ```
 //!
-//! "Selkie" is a working name. Each of the two modules has an engine selector,
+//! Each of the two modules has an engine selector,
 //! three macros from 0 to 1 and a level; each engine has one or two settings of
 //! its own besides ([`ExciterModels`], [`ResonatorModels`]). An LFO, an
 //! envelope, velocity, the mod wheel and aftertouch move the macros, the pitch

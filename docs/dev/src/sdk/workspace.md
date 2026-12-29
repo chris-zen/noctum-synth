@@ -6,12 +6,12 @@ cannot name what it cannot depend on.
 
 | Layer | Crates | Runs on |
 | --- | --- | --- |
-| Sound parts | [`noctum-core`](../../../../noctum-core) | everywhere (`#![no_std]`) |
-| Instruments | [`noctum-hesper`](../../../../noctum-hesper) (modules `instrument`, `prophet_08`, `program`), [`noctum-selkie`](../../../../noctum-selkie) | everywhere (`#![no_std]`) |
-| Front panel | [`noctum-panel`](../../../../noctum-panel) (for any instrument; names none), [`noctum-hesper-panel`](../../../../noctum-hesper-panel), [`noctum-selkie-panel`](../../../../noctum-selkie-panel) | hardware instruments (`#![no_std]`) |
-| Desktop host | [`noctum-desktop-core`](../../../../noctum-desktop-core) | desktop only |
-| Desktop instruments | [`noctum-desktop-hesper`](../../../../noctum-desktop-hesper), [`noctum-desktop-selkie`](../../../../noctum-desktop-selkie) | desktop only |
-| Desktop app | [`noctum-desktop`](../../../../noctum-desktop) | desktop only |
+| Sound parts | [`noctum-core`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-core) | everywhere (`#![no_std]`) |
+| Instruments | [`noctum-hesper`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-hesper) (modules `instrument`, `prophet_08`, `program`), [`noctum-selkie`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-selkie) | everywhere (`#![no_std]`) |
+| Front panel | [`noctum-panel`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-panel) (for any instrument; names none), [`noctum-hesper-panel`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-hesper-panel), [`noctum-selkie-panel`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-selkie-panel) | hardware instruments (`#![no_std]`) |
+| Desktop host | [`noctum-desktop-core`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-desktop-core) | desktop only |
+| Desktop instruments | [`noctum-desktop-hesper`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-desktop-hesper), [`noctum-desktop-selkie`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-desktop-selkie) | desktop only |
+| Desktop app | [`noctum-desktop`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-desktop) | desktop only |
 
 ```mermaid
 flowchart TD
@@ -56,11 +56,11 @@ flowchart TD
 that knows every instrument of the desktop app. The instruments know neither it
 nor each other.
 
-[`noctum-analysis`](../../../../noctum-analysis) is a host-only library beside the
+[`noctum-analysis`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-analysis) is a host-only library beside the
 layers: it depends on no other crate here, and the desktop host and the tools
 use it to measure audio.
 
-[`noctum-parallel`](../../../../noctum-parallel) is a host-only (`std`) library
+[`noctum-parallel`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-parallel) is a host-only (`std`) library
 beside the layers too: a worker pool that runs the render chains of any engine
 that implements `noctum_core::jobs::PhasedEngine` on several threads, with core
 pinning and `SCHED_FIFO` for the workers. It depends only on `noctum-core` and
@@ -72,14 +72,14 @@ instruments, and nothing depends on them:
 
 | Crate | Purpose |
 | --- | --- |
-| [`noctum-tools`](../../../../noctum-tools) | Performance and measurement binaries |
-| [`noctum-capture`](../../../../noctum-capture) | Drives an external synth over MIDI, records it, and extracts oscillator cycles. See [`characterise-a-synth.md`](../../../../noctum-capture/docs/characterise-a-synth.md) |
-| [`noctum-research`](../../../../noctum-research) | Oscillator experiments and reference models |
+| [`noctum-tools`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-tools) | Performance and measurement binaries |
+| [`noctum-capture`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-capture) | Drives an external synth over MIDI, records it, and extracts oscillator cycles. See [`characterise-a-synth.md`](https://github.com/chris-zen/noctum-synth/blob/main/noctum-capture/docs/characterise-a-synth.md) |
+| [`noctum-research`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-research) | Oscillator experiments and reference models |
 
 Firmware for the hardware platforms is under
-[`hardware/`](../../../../hardware), outside the workspace. The Daisy one has its
+[`hardware/`](https://github.com/chris-zen/noctum-synth/tree/main/hardware), outside the workspace. The Daisy one has its
 own host helpers in
-[`tools-host`](../../../../hardware/daisy/firmware/tools-host).
+[`tools-host`](https://github.com/chris-zen/noctum-synth/tree/main/hardware/daisy/firmware/tools-host).
 
 ## Which crate do I change?
 
@@ -93,7 +93,7 @@ own host helpers in
 | How any front panel works, looks and reads: moving between views and pages, patch browser, canvas, widgets, status bar, what a detent is worth, units | `noctum-panel` |
 | A board's own settings pages (choices, text, buttons, a QR code) on that screen | the board's firmware describes them as data; `noctum-panel` draws them with the `settings` feature |
 | Quadrature, debouncing, acceleration, long press | `noctum-panel` (`encoders`) |
-| The Micro's screen bus, pins, and each instrument's screen task | [`hardware/daisy/firmware/src/ui`](../../../../hardware/daisy/firmware/src/ui) |
+| The Micro's screen bus, pins, and each instrument's screen task | [`hardware/daisy/firmware/src/ui`](https://github.com/chris-zen/noctum-synth/tree/main/hardware/daisy/firmware/src/ui) |
 | Audio devices, MIDI ports and their settings, patches and history, knobs and MIDI learn, the pattern editor and transport bar, the config folder, the MCP transport, what a tool can ask of an instrument (`McpOp`) | `noctum-desktop-core` |
 | A Hesper panel in the app, what the sequencer views ask of Hesper, its own settings, or what an MCP tool does to it | `noctum-desktop-hesper` |
 | Selkie's panel, its controllers, or its patches in the app | `noctum-desktop-selkie` |
@@ -104,7 +104,7 @@ own host helpers in
 | Firmware for Daisy, Orange Pi or Raspberry Pi | `hardware/` |
 
 `noctum-core` and the instruments also use
-[`noctum-placement`](../../../../noctum-placement), two attributes that mark the code
+[`noctum-placement`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-placement), two attributes that mark the code
 with an audio deadline. Mark a new per-sample function with `#[audio_rate]`, and
 a new control-rate one with `#[control_rate]`, so that firmware can put it in
 fast memory.
@@ -125,5 +125,5 @@ how Hesper cuts a period in
 - The config folder layout is described once, in the
   [desktop application](../../guide/apps/desktop.html#where-files-are-kept).
 - Tests and the stack size they need are in
-  [`noctum-hesper`'s README](../../../../noctum-hesper/README.md#tests-and-benchmarks);
+  [`noctum-hesper`'s README](https://github.com/chris-zen/noctum-synth/blob/main/noctum-hesper/README.md#tests-and-benchmarks);
   commands are in [Development Workflow](development.md).

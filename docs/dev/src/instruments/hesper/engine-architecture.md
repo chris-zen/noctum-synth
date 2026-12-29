@@ -149,7 +149,7 @@ runs the chains. `process_interleaved` uses `SerialExecutor`, which takes a
 step of each chain in turn on the calling thread. `process_interleaved_with`
 takes any runner: only who runs the steps changes, not the output. The engine is
 a `noctum_core::jobs::PhasedEngine`, so a host crate can run it without naming the
-instrument. [`noctum-parallel`](../../../../../noctum-parallel) is that crate: a
+instrument. [`noctum-parallel`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-parallel) is that crate: a
 worker pool and a `ParallelEngine` that derefs to the engine for control calls
 and renders with the pool. Its output is checked against the same golden
 checksums, on 1 to 4 threads and with slice caps of 16 to 512 frames (the

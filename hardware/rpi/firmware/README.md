@@ -116,7 +116,7 @@ bus, with no hardware.
 ### Worst-case patch and option sweep
 
 `bench-torture` times the worst-case patch (`noctum_hesper::instrument::stress`, see
-[`plans/noctum-mini-multicore/plan.md`](../../../plans/noctum-mini-multicore/plan.md) §5) and ranks
+`plans/noctum-mini-multicore/plan.md` §5) and ranks
 the engine's options by cost:
 
 ```bash

@@ -4,7 +4,7 @@
 # mdbook-mermaid.
 #
 # The guide's pictures of the front panel are the screens that the panel tests
-# draw, so they are those of the code.
+# draw, so they are those of the code. docs/check-links.py checks the result.
 set -eu
 cd "$(dirname "$0")"
 rm -rf site

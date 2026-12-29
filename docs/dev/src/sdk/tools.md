@@ -1,6 +1,6 @@
 # Tools
 
-Host-only binaries are in [`noctum-tools`](../../../../noctum-tools/README.md), whose
+Host-only binaries are in [`noctum-tools`](https://github.com/chris-zen/noctum-synth/blob/main/noctum-tools/README.md), whose
 README has the options of each:
 
 ```bash
@@ -17,4 +17,4 @@ cargo run --release -p noctum-tools --bin <name> -- [args]
 | Audio analysis | `separate` |
 
 Tools that need the Daisy workspace are in
-[`hardware/daisy/firmware/tools-host`](../../../../hardware/daisy/firmware/tools-host).
+[`hardware/daisy/firmware/tools-host`](https://github.com/chris-zen/noctum-synth/tree/main/hardware/daisy/firmware/tools-host).

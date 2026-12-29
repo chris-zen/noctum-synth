@@ -112,7 +112,7 @@ Rev2.
 | Release | ≈ 3 ms | ≈ 40 s |
 
 Intermediate values interpolate between measured anchors. Delay stays 0–5 s in
-Rev2 MIDI mapping. Development harness knobs use the same attack/decay/release
+Rev2 MIDI mapping. The desktop app's knobs use the same attack/decay/release
 maxima.
 
 ## Note Number as a mod source

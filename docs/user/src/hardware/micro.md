@@ -3,7 +3,7 @@
 The Micro is a [Daisy Seed 1.1](../../developers/platforms/daisy.html) with a
 3.2" screen and five encoders. It plays [Hesper](../instruments/hesper/overview.md);
 [how to build it](../../developers/platforms/daisy.html#build-and-run) is in the
-developer guide, and [the wiring](../../../../hardware/daisy/firmware/README.md#wiring)
+developer guide, and [the wiring](https://github.com/chris-zen/noctum-synth/blob/main/hardware/daisy/firmware/README.md#wiring)
 beside the firmware. It also runs without a screen.
 
 ## Builds

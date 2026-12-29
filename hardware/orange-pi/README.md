@@ -201,7 +201,7 @@ test.
 ## Front-panel screen
 
 The images turn on SPI1 for the Noctum Mini's ILI9341 screen
-([wiring](kicad/docs/prototype-wiring.md#screen-lcdwiki-msp3218-ili9341-spi)).
+(an LCDWiki MSP3218).
 The board's device tree patch
 ([`0002`](external/board/zero2w/patches/0002-arm64-dts-orangepi-zero2w-spi1-panel.patch))
 muxes only SCK (PH6, pin 23), MOSI (PH7, pin 19) and CS0 (PH5, pin 24) and adds

@@ -1,34 +1,33 @@
-# Noctum Synth
+# Noctum
 
-A hobby project to build a virtual-analog synthesizer inspired by the
-**Sequential Prophet Rev2** — the 8/16-voice, modulation-rich polysynth that
-defined a generation of pad, lead, and bass sounds. It is not a clone, but the
-voice architecture and modulation philosophy follow the Rev2 closely enough that
-familiar patches should translate in spirit.
+A platform of synthesisers, written in Rust: instruments that play on your
+computer and on hardware of their own.
+
+**[Website](https://chris-zen.github.io/noctum-synth/)** ·
+**[User guide](https://chris-zen.github.io/noctum-synth/guide/)** ·
+**[Developer guide](https://chris-zen.github.io/noctum-synth/developers/)**
+
+| Instrument | |
+| --- | --- |
+| [Hesper](docs/user/src/instruments/hesper/overview.md) | A virtual analog polysynth with two layers. Its architecture is based on that of the Sequential Prophet Rev2, and it speaks the Rev2 MIDI protocol |
+| [Selkie](docs/user/src/instruments/selkie/overview.md) | A synth of exciters and resonators |
+
+| Runs on | Status |
+| --- | --- |
+| [Desktop](docs/user/src/apps/desktop.md) (macOS, Linux) | Ready |
+| [Micro](docs/user/src/hardware/micro.md) (Daisy Seed) | Hesper ready, Selkie experimental |
+| [Mini](docs/user/src/hardware/mini.md) (Orange Pi Zero 2W) | In development |
 
 The DSP algorithms draw on *Designing Software Synthesizer Plugins in C++* by
 Will C. Pirkle, rewritten in Rust with SIMD so multiple voices are rendered in
-parallel.
-
-## Models
-
-The same instrument ships across multiple hardware models — different voice
-counts and form factors, one shared engine.
-
-| Model | Platform | Voices | Status |
-| --- | --- | --- | --- |
-| [Micro 6](docs/user/src/hardware/micro.md) (default) | Daisy Seed 1.1 | 6 | Supported |
-| [Micro 4](docs/user/src/hardware/micro.md) | Daisy Seed 1.1 | 4 | Supported |
-| [Micro 1](docs/user/src/hardware/micro.md) | Daisy Seed 1.1 | 1 | Supported |
-| [Mini](docs/user/src/hardware/mini.md) | Orange Pi Zero 2W | 16 | In development |
+parallel. Noctum is not affiliated with or endorsed by any synthesiser maker;
+Prophet and Rev2 are trademarks of their owners.
 
 ## How it fits together
 
-Noctum is a platform with three independent parts: **sound parts** (`noctum-core`:
-oscillators, filters, effects, arpeggiator), **instruments** built from them
-(`noctum-hesper`: Hesper; `noctum-selkie`: Selkie), and **platforms** that run an
-instrument (the desktop app, Daisy Seed, Raspberry Pi). A model is one
-instrument on one platform with a voice count.
+**Sound parts** (`noctum-core`: oscillators, filters, effects, arpeggiator),
+**instruments** built from them (`noctum-hesper`, `noctum-selkie`), and
+**platforms** that run an instrument (the desktop app, Daisy Seed, Orange Pi).
 
 | Path | Role |
 | --- | --- |
@@ -37,7 +36,7 @@ instrument on one platform with a voice count.
 | `noctum-panel` | A hardware front panel's UI for any instrument (navigation, patch browser, pages, drawing, encoder decoding), `#![no_std]`; names no instrument |
 | `noctum-hesper-panel` | Hesper hardware front panel's UI, `#![no_std]`, built on `noctum-panel` |
 | `noctum-selkie-panel` | Selkie's hardware front panel UI, `#![no_std]`, built on `noctum-panel` |
-| `noctum-selkie` | Selkie, a mono exciter and resonator synth (working name), `#![no_std]` |
+| `noctum-selkie` | The Selkie instrument, `#![no_std]`, built on `noctum-core` |
 | `noctum-desktop-core` | What every instrument in the desktop app shares |
 | `noctum-desktop-hesper` | Hesper in the desktop app: panels, MIDI, patches, a library |
 | `noctum-desktop-selkie` | Selkie in the desktop app: panel, MIDI, patches, a library |
@@ -48,7 +47,7 @@ instrument on one platform with a voice count.
 The [workspace map](docs/dev/src/sdk/workspace.md) has the dependency diagram and
 says which crate to change for what.
 
-## Running the development harness
+## Running the desktop app
 
 ```bash
 cargo build --release
@@ -86,6 +85,9 @@ push to `main`. To read it locally:
 cargo install mdbook mdbook-mermaid
 docs/build.sh   # then open docs/site/index.html
 ```
+
+The build draws the guide's panel pictures from the panel tests, so it needs
+cargo too. `docs/make-audio.sh` renders the sounds of the landing page.
 
 ## Requirements
 

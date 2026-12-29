@@ -191,7 +191,7 @@ from before patterns refuse; other programs keep version 2.
 
 Patterns are not part of a `Patch`. The host keeps them in memory of its own and
 hands them to the engine with the program: see
-[Programs with patterns](../../../developers/instruments/hesper/host-control-and-rendering.html#programs-with-patterns).
+[Programs with patterns](../../developers/instruments/hesper/host-control-and-rendering.html#programs-with-patterns).
 
 Patch files (JSON) store them under `patterns` in each layer: which one is
 `selected`, and their `list`, with only the steps and settings that were changed.

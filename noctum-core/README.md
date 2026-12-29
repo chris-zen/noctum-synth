@@ -8,7 +8,7 @@ Portable, `no_std` building blocks for virtual-analog synthesizers in Rust.
 `noctum-core` holds the parts any synthesizer could use: maths, DSP (oscillators,
 filters, envelopes, LFOs), effects, an arpeggiator, a step clock and the voice
 layout. It names no instrument. Instruments are crates of their own that depend
-on it: [`noctum-hesper`](../noctum-hesper) holds Hesper (based on the Prophet Rev2) and the Prophet '08 program importer, [`noctum-selkie`](../noctum-selkie) a mono exciter/resonator synth. Because Cargo does not allow a
+on it: [`noctum-hesper`](../noctum-hesper) holds Hesper (based on the Prophet Rev2) and the Prophet '08 program importer, [`noctum-selkie`](../noctum-selkie) an exciter/resonator synth. Because Cargo does not allow a
 dependency cycle, `noctum-core` cannot name an instrument: the compiler enforces
 the rule.
 

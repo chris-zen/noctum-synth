@@ -61,7 +61,7 @@ mdbook serve docs/user # or docs/dev, while writing
 
 ## Writing this book
 
-There are two books, [`docs/user`](../../../user) and [`docs/dev`](../..), each with
+There are two books, [`docs/user`](https://github.com/chris-zen/noctum-synth/tree/main/docs/user) and [`docs/dev`](https://github.com/chris-zen/noctum-synth/tree/main/docs/dev), each with
 its own `src/SUMMARY.md` for navigation. The landing page is in `docs/landing`,
 and what the books share in `docs/theme`.
 Keep user guide pages in player and sound-designer language. Keep Rust types,

@@ -8,7 +8,7 @@ the desktop app, involves. The crate map is in the
 [Shared Parts](shared-parts.md).
 
 Two instrument crates exist: `noctum-hesper`, with Hesper and a
-Prophet '08 program importer, and [`noctum-selkie`](../../../../noctum-selkie), a
+Prophet '08 program importer, and [`noctum-selkie`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-selkie), a
 synth of exciters and resonators with its own desktop app, front panel and Daisy firmware. The shared set was shaped by the
 first and is only starting to be used by the second, so expect it to change.
 
@@ -52,7 +52,7 @@ program dump from a Prophet '08 one for hosts that import either.
 ## How an instrument crate is organised
 
 `noctum_hesper::instrument`, described here, is the model for a large instrument; for
-a small one see [`noctum-selkie`](../../../../noctum-selkie/README.md). Its
+a small one see [`noctum-selkie`](https://github.com/chris-zen/noctum-synth/blob/main/noctum-selkie/README.md). Its
 names are re-exported flat, so a host writes
 `noctum_hesper::instrument::{Synth, ControlMessage, ParamId, Patch}`.
 
@@ -87,7 +87,7 @@ The build-shape features are listed in [Shared Parts](shared-parts.md#build-feat
 ## A front panel
 
 A hardware front panel is a third crate, `noctum-<name>-panel`, on
-[`noctum-panel`](../../../../noctum-panel/README.md) and the instrument. The shared
+[`noctum-panel`](https://github.com/chris-zen/noctum-synth/blob/main/noctum-panel/README.md) and the instrument. The shared
 crate has the menu, patch browser, parameter pages, drawing and encoder decoding.
 The instrument's crate implements `nav::InstrumentUi`:
 
@@ -96,11 +96,11 @@ The instrument's crate implements `nav::InstrumentUi`:
 - the copy of the playing patch that the audio task hands over (`Mirror<T>`);
 - its pictures and views of its own.
 
-[`noctum-selkie-panel`](../../../../noctum-selkie-panel) is the smaller of the two
+[`noctum-selkie-panel`](https://github.com/chris-zen/noctum-synth/tree/main/noctum-selkie-panel) is the smaller of the two
 examples. Tests draw every screen on a computer and compare hashes.
 
 A firmware then needs, as
-[`src/ui/display/selkie.rs`](../../../../hardware/daisy/firmware/src/ui/display/selkie.rs)
+[`src/ui/display/selkie.rs`](https://github.com/chris-zen/noctum-synth/blob/main/hardware/daisy/firmware/src/ui/display/selkie.rs)
 shows on the Daisy: a screen task of its own that implements `Host`, the `Feed`
 and `UiStatus` reports in the audio task, and on the Daisy the linker rules that
 put the new crate in D2 SRAM.

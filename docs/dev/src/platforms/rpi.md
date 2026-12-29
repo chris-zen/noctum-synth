@@ -5,7 +5,7 @@ userspace crate is `noctum` under `hardware/rpi/firmware/`.
 
 Images are built with Buildroot inside Docker (required on macOS). Full
 commands, defconfigs, deploy/bench workflows, and USB-gadget SSH notes live in
-[`hardware/rpi/README.md`](../../../../hardware/rpi/README.md).
+[`hardware/rpi/README.md`](https://github.com/chris-zen/noctum-synth/blob/main/hardware/rpi/README.md).
 
 ## Prerequisites
 
@@ -47,5 +47,5 @@ make -C hardware/rpi deploy PLATFORM=zero2-dev HOST=192.168.42.1
 make -C hardware/rpi bench-dsp PLATFORM=zero2-dev HOST=192.168.42.1
 ```
 
-See [`hardware/rpi/firmware/README.md`](../../../../hardware/rpi/firmware/README.md)
+See [`hardware/rpi/firmware/README.md`](https://github.com/chris-zen/noctum-synth/blob/main/hardware/rpi/firmware/README.md)
 for local `cargo` builds when a Buildroot SDK is extracted.

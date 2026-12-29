@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - "docs/**"
+      - "**/*.md"
       - "noctum-core/**"
       - "noctum-panel/**"
       - "noctum-hesper/**"
@@ -19,6 +20,7 @@ on:
     branches: [main]
     paths:
       - "docs/**"
+      - "**/*.md"
       - "noctum-core/**"
       - "noctum-panel/**"
       - "noctum-hesper/**"
@@ -68,6 +70,9 @@ jobs:
         run: |
           docs/build.sh
           touch docs/site/.nojekyll
+
+      - name: Check the links
+        run: python3 -I docs/check-links.py
 
       - name: Configure Pages
         if: github.event_name != 'pull_request'

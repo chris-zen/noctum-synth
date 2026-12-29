@@ -1,4 +1,4 @@
-//! The Prophet Rev2: a sixteen-voice, two-layer subtractive synthesizer.
+//! Hesper: a sixteen-voice, two-layer subtractive synthesizer.
 //!
 //! Everything specific to this instrument lives here. It is built from the
 //! generic parts in `noctum-core` ([`noctum_core::dsp`], including its effect blocks,

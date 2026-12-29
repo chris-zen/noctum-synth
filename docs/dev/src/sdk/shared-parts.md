@@ -31,7 +31,7 @@ public so that instrument crates can use them. Their settings types
 (`ArpMode`, `ArpParams`, `KeyMode`) are also exported from the crate root.
 
 A hardware front panel is shared too, outside `noctum-core`:
-[`noctum-panel`](../../../../noctum-panel/README.md) has navigation, the patch
+[`noctum-panel`](https://github.com/chris-zen/noctum-synth/blob/main/noctum-panel/README.md) has navigation, the patch
 browser, pages, drawing, the status bar and encoder decoding for the panel crate
 of any instrument.
 

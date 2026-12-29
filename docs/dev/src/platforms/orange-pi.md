@@ -130,4 +130,4 @@ The CPU stayed at 1.512 GHz. The benches reached 66 °C, well under the 85 °C a
 which the kernel starts to throttle. The USB output was not part of this run.
 
 To repeat the measurements, see
-[On-device DSP benches](../../../../hardware/rpi/firmware/README.md#on-device-dsp-benches).
+[On-device DSP benches](https://github.com/chris-zen/noctum-synth/blob/main/hardware/rpi/firmware/README.md#on-device-dsp-benches).

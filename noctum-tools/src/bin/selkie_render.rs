@@ -13,7 +13,7 @@ use noctum_core::{
     ControlMessage,
     control::{LayerTarget, TransportCommand},
     param::ParamKind,
-    sequencer::{PatternBank, RunMode},
+    sequencer::{PatternBank, RowKind, RunMode},
 };
 use noctum_selkie::{
     ArpMode, ArpPatch, CONTROL_PERIOD, ClockDivision, DelayPatch, DelaySync, ExciterEngine,
@@ -48,6 +48,15 @@ struct Args {
     /// Render four bars of each factory sequence into `sequences/` under `--out`.
     #[arg(long, conflicts_with_all = ["exciter", "resonator", "route", "set", "sweep", "factory"])]
     sequences: bool,
+    /// Semitones by which the notes of the sequences move.
+    #[arg(
+        long,
+        requires = "sequences",
+        default_value_t = 0,
+        allow_negative_numbers = true,
+        value_parser = clap::value_parser!(i8).range(-48..=48)
+    )]
+    transpose: i8,
     #[arg(long)]
     exciter: Option<Exciter>,
     #[arg(long)]
@@ -1038,7 +1047,13 @@ fn render_sequences(args: &Args) -> Result<(), Box<dyn Error>> {
             Synth::<Vec<f32>, Box<PatternBank>>::with_patterns(SAMPLE_RATE as f32, memory)
                 .map_err(|error| format!("delay memory: {error:?}"))?;
         engine.apply_patch(&factory.patch);
-        engine.set_patterns(Some(Box::new(factory.program().patterns)));
+        let mut patterns = factory.program().patterns;
+        for row in &mut patterns.selected_mut().rows {
+            if let RowKind::Note { note, .. } = &mut row.settings.kind {
+                *note = note.saturating_add_signed(args.transpose);
+            }
+        }
+        engine.set_patterns(Some(Box::new(patterns)));
         let free = factory.sequence.run == RunMode::Free;
         if free {
             run(&mut engine, TransportCommand::Start);
