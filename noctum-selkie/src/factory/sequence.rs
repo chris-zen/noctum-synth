@@ -147,7 +147,6 @@ impl Sequence {
             pattern.keys.transpose = Transpose::On;
             pattern.scale = ScaleSettings {
                 scale: self.scale.map(|kind| Scale { root: 0, kind }),
-                fit: self.scale.is_some(),
             };
         }
         for notes in self.note_rows() {

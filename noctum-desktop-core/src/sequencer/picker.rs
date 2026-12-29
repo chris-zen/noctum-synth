@@ -10,7 +10,7 @@ use crate::{
         SequencerHost,
         list::{BankEditor, PatternMarks, pattern_help, pattern_name},
     },
-    widgets::framed_selectable,
+    widgets::segmented::{segment, segmented},
 };
 
 /// Numbers of patterns that can be segments.
@@ -57,18 +57,21 @@ fn segments(
     let selected = patterns.bank().selected_index();
     let mut chosen = None;
     ui.label("Pattern");
-    let spacing = ui.spacing().item_spacing.x;
-    ui.spacing_mut().item_spacing.x = 1.0;
-    for pattern in 0..patterns.bank().patterns().len() as u8 {
-        let marks = PatternMarks::new(patterns, pattern, playing);
-        if framed_selectable(ui, pattern == selected, marks.text)
-            .on_hover_text(pattern_help(marks.waits))
-            .clicked()
-        {
-            chosen = Some((pattern, marks.waits));
+    let count = patterns.bank().patterns().len();
+    segmented(ui, |ui| {
+        for pattern in 0..count as u8 {
+            let marks = PatternMarks::new(patterns, pattern, playing);
+            let button = egui::Button::selectable(pattern == selected, marks.text);
+            let button = segment(ui, button, pattern.into(), count);
+            if ui
+                .add(button)
+                .on_hover_text(pattern_help(marks.waits))
+                .clicked()
+            {
+                chosen = Some((pattern, marks.waits));
+            }
         }
-    }
-    ui.spacing_mut().item_spacing.x = spacing;
+    });
     chosen
 }
 

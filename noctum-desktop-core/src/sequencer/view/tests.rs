@@ -98,6 +98,25 @@ fn the_playback_is_followed_along_a_row_that_runs_past_the_loop() {
 }
 
 #[test]
+fn dragging_the_end_of_the_loop_on_the_ruler_changes_its_length() {
+    let mut view = View::with_rows(1);
+    view.frame(Vec::new());
+    let at = |view: &View, sixteenth: f32| {
+        pos2(
+            view.view.grid_left + HEADER_WIDTH + sixteenth * view.view.zoom,
+            view.view.grid_top + RULER_HEIGHT / 2.0,
+        )
+    };
+    let path = [at(&view, 16.0), at(&view, 14.0), at(&view, 12.0)];
+    view.drag(&path, Modifiers::NONE);
+    assert_eq!(view.pattern().repeat.length, 12);
+    assert_eq!(view.played().selected(), view.pattern());
+    // Away from the end a drag does nothing.
+    view.drag(&[at(&view, 4.0), at(&view, 8.0)], Modifiers::NONE);
+    assert_eq!(view.pattern().repeat.length, 12);
+}
+
+#[test]
 fn another_row_keeps_the_time_of_the_cursor() {
     let mut view = View::with_rows(2);
     view.pattern_mut().rows[1].settings.rate = Rate::new(NoteValue::Eighth, RateFeel::Straight);
@@ -608,7 +627,11 @@ impl View {
         host.played = host.banks.clone();
         Self {
             ctx: egui::Context::default(),
-            view: PatternView::default(),
+            // So that the places of the steps are known before the first frame.
+            view: PatternView {
+                fit: false,
+                ..PatternView::default()
+            },
             host,
             time: 0.0,
             screen: SCREEN,

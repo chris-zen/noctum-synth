@@ -2,7 +2,7 @@
 
 use eframe::egui;
 
-use crate::widgets::framed_selectable_sized;
+use crate::widgets::segmented::{segmented, stacked_segment};
 
 const BUTTON_SIZE: egui::Vec2 = egui::vec2(78.0, 22.0);
 
@@ -17,11 +17,15 @@ pub fn shape_selector(
     ui.label(egui::RichText::new("Shape").strong());
     ui.add_space(4.0);
     let buttons = ui.vertical(|ui| {
-        for (index, name) in names.iter().enumerate() {
-            if framed_selectable_sized(ui, BUTTON_SIZE, selected == index, *name).clicked() {
-                clicked = Some(index);
+        segmented(ui, |ui| {
+            for (index, name) in names.iter().enumerate() {
+                let button = egui::Button::selectable(selected == index, *name);
+                let button = stacked_segment(ui, button, index, names.len());
+                if ui.add_sized(BUTTON_SIZE, button).clicked() {
+                    clicked = Some(index);
+                }
             }
-        }
+        });
     });
     egui::InnerResponse::new(clicked, buttons.response)
 }

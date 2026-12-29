@@ -10,6 +10,7 @@ pub mod log_hz;
 pub mod master;
 pub mod modulation;
 pub mod note;
+pub mod segmented;
 pub mod shape;
 pub mod toggle;
 pub mod units;

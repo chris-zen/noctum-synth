@@ -393,22 +393,21 @@ pub enum RunMode {
 pub enum Transpose {
     #[default]
     Off,
-    /// By semitones, or by notes of the scale if the pattern fits its notes to one.
+    /// By semitones, or by notes of the pattern's scale if it has one.
     On,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ScaleSettings {
+    /// Notes play as the nearest one of it, and keys transpose by its notes. The
+    /// steps stay as they are. None leaves all twelve.
     pub scale: Option<Scale>,
-    /// Plays the nearest note of the scale, and keys transpose by its notes. The
-    /// steps stay as they are.
-    pub fit: bool,
 }
 
 impl ScaleSettings {
     /// The note that plays for `note` after `key` was pressed.
     pub fn played_note(&self, note: u8, transpose: Transpose, key: u8) -> u8 {
-        let scale = self.scale.filter(|_| self.fit);
+        let scale = self.scale;
         let moved = match (transpose, scale) {
             (Transpose::Off, _) => note,
             (Transpose::On, Some(scale)) => scale.transpose(note, key),
@@ -423,7 +422,6 @@ impl ScaleSettings {
     fn bounded(self) -> Self {
         Self {
             scale: self.scale.map(Scale::bounded),
-            ..self
         }
     }
 }
@@ -1036,19 +1034,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keys_transpose_by_notes_of_the_scale_only_if_the_notes_fit_it() {
+    fn keys_transpose_by_notes_of_the_scale_if_there_is_one() {
         let scale = Some(Scale {
             root: 0,
             kind: ScaleKind::Major,
         });
-        let played = |scale: Option<Scale>, fit, transpose, key| {
-            let settings = ScaleSettings { scale, fit };
+        let played = |scale: Option<Scale>, transpose, key| {
+            let settings = ScaleSettings { scale };
             [60, 64, 67].map(|note| settings.played_note(note, transpose, key))
         };
-        assert_eq!(played(scale, false, Transpose::On, 62), [62, 66, 69]);
-        assert_eq!(played(None, true, Transpose::On, 62), [62, 66, 69]);
-        assert_eq!(played(scale, true, Transpose::On, 62), [62, 65, 69]);
-        assert_eq!(played(scale, true, Transpose::Off, 62), [60, 64, 67]);
+        assert_eq!(played(None, Transpose::On, 62), [62, 66, 69]);
+        assert_eq!(played(scale, Transpose::On, 62), [62, 65, 69]);
+        assert_eq!(played(scale, Transpose::Off, 62), [60, 64, 67]);
     }
 
     #[test]

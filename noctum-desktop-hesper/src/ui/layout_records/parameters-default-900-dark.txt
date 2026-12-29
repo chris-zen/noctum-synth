@@ -26,22 +26,25 @@ rect [8.0 55.0 888.0 36.0] fill #00000000 stroke 1.0 #3c3c3cff Inside round [2, 
 text [19.0 64.0 36.8 18.0] #ffffffff@13.0 "Layers"
 line [66.8 64.0 0.0 18.0] n 2 from 66.8 64.0 to 66.8 82.0 mean 66.8 73.0 stroke 1.0 #3c3c3cff
 text [19.0 64.0 92.3 18.0] #8c8c8cff@13.0 "Mode"
-rect [119.3 64.0 50.8 18.0] fill #005c80ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+rect [119.3 64.0 50.8 18.0] fill #005c80ff stroke 0.0 #00000000 Inside round [2, 0, 2, 0]
 text [123.3 65.5 42.8 15.0] #c0deffff@13.0 "Normal"
-text [182.1 65.5 30.8 15.0] #b4b4b4ff@13.0 "Stack"
-text [228.9 65.5 25.7 15.0] #b4b4b4ff@13.0 "Split"
-line [269.6 64.0 0.0 18.0] n 2 from 269.6 64.0 to 269.6 82.0 mean 269.6 73.0 stroke 1.0 #3c3c3cff
-text [19.0 64.0 284.5 18.0] #8c8c8cff@13.0 "Edit"
-rect [311.5 64.0 50.6 18.0] fill #005c80ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [315.5 65.5 42.6 15.0] #c0deffff@13.0 "Layer A"
-text [374.1 65.5 42.4 15.0] #b4b4b4ff@13.0 "Layer B"
-line [431.6 64.0 0.0 18.0] n 2 from 431.6 64.0 to 431.6 82.0 mean 431.6 73.0 stroke 1.0 #3c3c3cff
-text [19.0 64.0 449.3 18.0] #8c8c8cff@13.0 "Split"
-rect [476.3 69.0 100.0 8.0] fill #1e1e1e80 stroke 0.0 #00000000 Outside round [2, 2, 2, 2]
-rect [520.9 65.8 10.8 14.4] fill #1e1e1e80 stroke 1.0 #5a5a5a80 Inside round [2, 2, 2, 2]
-text [19.0 64.0 620.1 18.0] #8c8c8cff@13.0mono "C3 (60)"
-line [650.1 64.0 0.0 18.0] n 2 from 650.1 64.0 to 650.1 82.0 mean 650.1 73.0 stroke 1.0 #3c3c3cff
-text [19.0 64.0 695.1 18.0] #8c8c8cff@13.0 "Playing A"
+rect [171.1 64.0 38.8 18.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [0, 0, 0, 0]
+text [175.1 65.5 30.8 15.0] #b4b4b4ff@13.0 "Stack"
+rect [210.9 64.0 33.7 18.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [0, 2, 0, 2]
+text [214.9 65.5 25.7 15.0] #b4b4b4ff@13.0 "Split"
+line [255.6 64.0 0.0 18.0] n 2 from 255.6 64.0 to 255.6 82.0 mean 255.6 73.0 stroke 1.0 #3c3c3cff
+text [19.0 64.0 270.5 18.0] #8c8c8cff@13.0 "Edit"
+rect [297.5 64.0 50.6 18.0] fill #005c80ff stroke 0.0 #00000000 Inside round [2, 0, 2, 0]
+text [301.5 65.5 42.6 15.0] #c0deffff@13.0 "Layer A"
+rect [349.1 64.0 50.4 18.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [0, 2, 0, 2]
+text [353.1 65.5 42.4 15.0] #b4b4b4ff@13.0 "Layer B"
+line [410.6 64.0 0.0 18.0] n 2 from 410.6 64.0 to 410.6 82.0 mean 410.6 73.0 stroke 1.0 #3c3c3cff
+text [19.0 64.0 428.3 18.0] #8c8c8cff@13.0 "Split"
+rect [455.3 69.0 100.0 8.0] fill #1e1e1e80 stroke 0.0 #00000000 Outside round [2, 2, 2, 2]
+rect [499.9 65.8 10.8 14.4] fill #1e1e1e80 stroke 1.0 #5a5a5a80 Inside round [2, 2, 2, 2]
+text [19.0 64.0 599.1 18.0] #8c8c8cff@13.0mono "C3 (60)"
+line [629.1 64.0 0.0 18.0] n 2 from 629.1 64.0 to 629.1 82.0 mean 629.1 73.0 stroke 1.0 #3c3c3cff
+text [19.0 64.0 674.1 18.0] #8c8c8cff@13.0 "Playing A"
 rect [8.0 102.0 888.0 36.0] fill #00000000 stroke 1.0 #3c3c3cff Inside round [2, 2, 2, 2]
 text [19.0 112.5 61.3 15.0] #ffffffff@13.0 "Sequencer"
 line [91.3 111.0 0.0 18.0] n 2 from 91.3 111.0 to 91.3 129.0 mean 91.3 120.0 stroke 1.0 #3c3c3cff
@@ -364,16 +367,16 @@ text [32.3 765.5 7.3 15.0] #b4b4b4ff@13.0 "3"
 rect [19.0 796.0 34.0 28.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
 text [32.3 802.5 7.3 15.0] #b4b4b4ff@13.0 "4"
 text [77.0 681.0 35.4 15.0] #ffffffff@13.0 "Shape"
-rect [77.0 703.0 78.0 22.0] fill #005c80ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+rect [77.0 703.0 78.0 22.0] fill #005c80ff stroke 0.0 #00000000 Inside round [2, 2, 0, 0]
 text [92.5 706.5 47.0 15.0] #c0deffff@13.0 "Triangle"
-rect [77.0 728.0 78.0 22.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [88.0 731.5 56.0 15.0] #b4b4b4ff@13.0 "Sawtooth"
-rect [77.0 753.0 78.0 22.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [92.1 756.5 47.8 15.0] #b4b4b4ff@13.0 "Rev Saw"
-rect [77.0 778.0 78.0 22.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [95.8 781.5 40.3 15.0] #b4b4b4ff@13.0 "Square"
-rect [77.0 803.0 78.0 22.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [91.8 806.5 48.4 15.0] #b4b4b4ff@13.0 "Random"
+rect [77.0 726.0 78.0 22.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [0, 0, 0, 0]
+text [88.0 729.5 56.0 15.0] #b4b4b4ff@13.0 "Sawtooth"
+rect [77.0 749.0 78.0 22.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [0, 0, 0, 0]
+text [92.1 752.5 47.8 15.0] #b4b4b4ff@13.0 "Rev Saw"
+rect [77.0 772.0 78.0 22.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [0, 0, 0, 0]
+text [95.8 775.5 40.3 15.0] #b4b4b4ff@13.0 "Square"
+rect [77.0 795.0 78.0 22.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [0, 0, 2, 2]
+text [91.8 798.5 48.4 15.0] #b4b4b4ff@13.0 "Random"
 circle 202.0 697.0 r 15.0 fill #1b1b1b26 stroke 0.0 #00000000
 circle 202.0 697.0 r 16.0 fill #00000000 stroke 2.0 #b4b4b4ff
 path [188.4 683.4 27.2 25.4] n 129 from 195.2 708.8 to 208.8 708.8 mean 202.0 694.5 closed false fill #00000000 stroke 2.0 #3f3f3f59

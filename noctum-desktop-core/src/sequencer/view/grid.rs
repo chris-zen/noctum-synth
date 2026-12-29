@@ -7,15 +7,15 @@ use eframe::egui::{
 };
 
 use noctum_core::sequencer::{
-    Direction, NoteStep, ParamStep, Pattern, PatternPosition, PatternRow, RowKind, RowSettings,
-    RowSteps, RunMode,
+    Direction, NoteStep, ParamStep, Pattern, PatternEdit, PatternPosition, PatternRow, RowKind,
+    RowSettings, RowSteps, RunMode, pattern::MAX_LOOP_LENGTH,
 };
 
 use crate::{
     sequencer::{
         SequencerHost,
         view::{
-            ADD_ROW_HEIGHT, CURSOR_HOLD_SECONDS, Cursor, HEADER_WIDTH, NOTE_ROW_HEIGHT,
+            ADD_ROW_HEIGHT, CURSOR_HOLD_SECONDS, Cursor, HEADER_WIDTH, LOOP_GRIP, NOTE_ROW_HEIGHT,
             PANEL_HEIGHT, PatternEditor, PatternView, ROW_GAP, RULER_HEIGHT, ZOOM,
             values::{bar_height, full_semitones, is_on, note_steps},
         },
@@ -45,10 +45,11 @@ impl PatternView {
         let rows_height = row_top(editor.pattern(), editor.pattern().rows.len());
         let room = self.bottom - ui.cursor().top() - RULER_HEIGHT - SCROLL_BAR_HEIGHT - BELOW_GRID;
         let height = rows_height.min(room.max(MIN_ROWS_HEIGHT));
-        let size = vec2(
-            ui.available_width(),
-            RULER_HEIGHT + height + SCROLL_BAR_HEIGHT,
-        );
+        let steps_width = ui.available_width() - HEADER_WIDTH;
+        let scrolls =
+            !self.fit && pattern_sixteenths(editor.pattern()) * self.zoom > steps_width + 0.5;
+        let scroll_bar = if scrolls { SCROLL_BAR_HEIGHT } else { 0.0 };
+        let size = vec2(ui.available_width(), RULER_HEIGHT + height + scroll_bar);
         let (area, _) = ui.allocate_exact_size(size, Sense::hover());
         #[cfg(test)]
         {
@@ -88,7 +89,7 @@ impl PatternView {
             });
         // Drawn after the cells, to stay level with them while they scroll.
         let mut state = output.state;
-        self.ruler(ui, editor.pattern(), area, state.offset.x, position);
+        self.ruler(ui, editor, area, state.offset.x, position);
         let scrolled = self.headers(ui, editor, area, cells.height(), state.offset.y);
         if scrolled != 0.0 {
             let lowest = (rows_height - output.inner_rect.height()).max(0.0);
@@ -415,10 +416,47 @@ impl PatternView {
         note_steps(steps, step) as f32 * row.settings.rate.sixteenths() * self.zoom - CELL_GAP
     }
 
-    fn ruler(
-        &self,
+    /// Dragging the end of the loop changes its length.
+    fn drag_loop(
+        &mut self,
         ui: &egui::Ui,
-        pattern: &Pattern,
+        editor: &mut PatternEditor<'_, impl SequencerHost>,
+        ruler: Rect,
+        offset: f32,
+    ) {
+        let response = ui.interact(ruler, ui.id().with("loop_end"), Sense::drag());
+        if editor.pattern().keys.run == RunMode::KeyStep {
+            self.dragging_loop = false;
+            return;
+        }
+        let length = editor.pattern().repeat.length;
+        let end = ruler.left() + f32::from(length) * self.zoom - offset;
+        let near = |at: Option<egui::Pos2>| at.is_some_and(|at| (at.x - end).abs() <= LOOP_GRIP);
+        if response.drag_started_by(egui::PointerButton::Primary) {
+            self.dragging_loop = near(ui.input(|input| input.pointer.press_origin()));
+        }
+        if self.dragging_loop || near(response.hover_pos()) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+        if self.dragging_loop
+            && let Some(pointer) = response.interact_pointer_pos()
+        {
+            let sixteenth = ((pointer.x - ruler.left() + offset) / self.zoom).round();
+            let mut repeat = editor.pattern().repeat;
+            repeat.length = sixteenth.clamp(1.0, f32::from(MAX_LOOP_LENGTH)) as u16;
+            if repeat.length != length {
+                editor.apply(PatternEdit::SetLoop(repeat));
+            }
+        }
+        if !response.dragged() {
+            self.dragging_loop = false;
+        }
+    }
+
+    fn ruler(
+        &mut self,
+        ui: &egui::Ui,
+        editor: &mut PatternEditor<'_, impl SequencerHost>,
         area: Rect,
         offset: f32,
         position: Option<PatternPosition>,
@@ -427,6 +465,8 @@ impl PatternView {
             pos2(area.left() + HEADER_WIDTH, area.top()),
             pos2(area.right(), area.top() + RULER_HEIGHT),
         );
+        self.drag_loop(ui, editor, rect, offset);
+        let pattern = editor.pattern();
         let painter = ui.painter_at(rect);
         let visuals = ui.visuals();
         let x_of = |sixteenth: f32| rect.left() + sixteenth * self.zoom - offset;
@@ -454,17 +494,31 @@ impl PatternView {
             }
             let (bar, beat) = (sixteenth / 16 + 1, sixteenth % 16 / 4 + 1);
             painter.text(
-                pos2(x_of(sixteenth as f32) + 5.0, rect.center().y),
+                pos2(x_of(sixteenth as f32) + 10.0, rect.center().y),
                 Align2::LEFT_CENTER,
                 format!("{bar}.{beat}"),
                 FontId::proportional(12.0),
                 theme::grid_faint_text(visuals),
             );
         }
+        if pattern.keys.run != RunMode::KeyStep {
+            // Triangles that point into the loop, from its start and from the line
+            // at its end.
+            for (x, inward) in [(x_of(0.0), 1.0), (end - 2.0, -1.0)] {
+                let y = rect.center().y;
+                let points = vec![
+                    pos2(x, y - 6.0),
+                    pos2(x + 8.0 * inward, y),
+                    pos2(x, y + 6.0),
+                ];
+                let color = theme::grid_text(visuals);
+                painter.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
+            }
+        }
         if let Some(position) = position
             && pattern.keys.run != RunMode::KeyStep
         {
-            let x = x_of(followed_sixteenth(pattern, position));
+            let x = x_of(f32::from(position.sixteenth));
             painter.vline(
                 x + 1.5,
                 rect.y_range(),
@@ -539,8 +593,8 @@ fn pattern_sixteenths(pattern: &Pattern) -> f32 {
     rows.fold(f32::from(pattern.repeat.length), f32::max)
 }
 
-/// Where the playback is in the grid, in sixteenth notes. That is the place in the
-/// loop, unless rows run on past its end: then it is the step of the longest one.
+/// What to keep in view while the pattern plays, in sixteenth notes: the place in the
+/// loop, or the step of the longest row if that one runs on past the loop.
 pub(super) fn followed_sixteenth(pattern: &Pattern, position: PatternPosition) -> f32 {
     let width =
         |row: &PatternRow| f32::from(row.settings.step_count) * row.settings.rate.sixteenths();

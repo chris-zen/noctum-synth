@@ -131,6 +131,10 @@ impl SequencerHost for HesperSequencer<'_> {
         }
     }
 
+    fn arp_takes_keys(&self, layer: usize) -> bool {
+        self.patch.layer(LAYERS[layer]).arp.enabled
+    }
+
     fn set_bpm(&mut self, layer: usize, bpm: f32) {
         let param = ParamId::Layer(LayerParam::Bpm);
         self.patch.layer_mut(LAYERS[layer]).set_param(param, bpm);

@@ -13,8 +13,9 @@ use noctum_desktop_core::{
         choice::choice_combo,
         dial::dial_label,
         discrete::discrete_knob,
-        framed_selectable, framed_selectable_sized, knob, knob_custom,
+        framed_selectable_sized, knob, knob_custom,
         modulation::{amount_drag, slot_button},
+        segmented::segment,
         shape::shape_selector,
         units::{format_hz_with_unit, format_seconds_display, parse_hz_text, parse_seconds_text},
     },
@@ -126,7 +127,8 @@ impl<'a> Controls<'a> {
             ui.spacing_mut().item_spacing.x = 1.0;
             let mut buttons: Option<egui::Response> = None;
             for (index, name) in names.iter().enumerate() {
-                let button = framed_selectable(ui, current == index, *name);
+                let button = egui::Button::selectable(current == index, *name);
+                let button = ui.add(segment(ui, button, index, names.len()));
                 if button.clicked() {
                     chosen = Some(index);
                 }
@@ -152,7 +154,8 @@ impl<'a> Controls<'a> {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 1.0;
             for (index, name) in names.iter().enumerate() {
-                let button = framed_selectable_sized(ui, size, current == index, *name);
+                let button = egui::Button::selectable(current == index, *name);
+                let button = ui.add_sized(size, segment(ui, button, index, names.len()));
                 if button.clicked() {
                     self.send(id, index as f32);
                 }

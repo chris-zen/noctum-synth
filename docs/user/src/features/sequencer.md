@@ -35,7 +35,7 @@ rows, [parameter rows](#parameter-rows) and at most one [gate row](#gate-row).
     the layer's glide on, the pitch glides there, otherwise it jumps. The same
     pitch makes a tie. Only the first repeat slides.
 - **The loop** has a length in sixteenth notes, whatever the rates of the rows.
-  When it ends every row goes back to its start, unless **Restart rows** is off.
+  When it ends every row goes back to its start, unless **Restart** is off.
   A note that sounds keeps its length across the end of the loop.
 - **Transport.** Play starts the pattern from its first step. Stop ends its notes
   and keeps the position, and MIDI Continue goes on from there. The layer's BPM
@@ -72,17 +72,17 @@ the patch remembers which it is.
 
 | Starts with | What happens |
 |---|---|
-| Play button | Play and Stop, or MIDI Start and Stop |
-| Held keys | It starts with the first key and stops with the last, whatever the transport does and without waiting for a MIDI clock. A new key starts it again, or goes on with the next step if **New keys restart it** is off. When it stops, the parameter rows hold their values. The sustain pedal does not keep it going |
-| Each key a step | Every key plays the next step of all rows; a chord plays one per key. Rates, offsets and the loop do not count, so each row goes round after its own number of steps. Keys that are still held go on with a gate row. Only the start of the transport goes back to the first step. Note lengths, repeats and glides still follow the tempo |
+| Sequence | Play and Stop, or MIDI Start and Stop |
+| Key | It starts with the first key and stops with the last, whatever the transport does and without waiting for a MIDI clock. A new key starts it again, or goes on with the next step if **Retrigger** is off. When it stops, the parameter rows hold their values. The sustain pedal does not keep it going |
+| Step | Every key plays the next step of all rows; a chord plays one per key. Rates, offsets and the loop do not count, so each row goes round after its own number of steps. Keys that are still held go on with a gate row. Only the start of the transport goes back to the first step. Note lengths, repeats and glides still follow the tempo |
 
-**The scale** has a root and one of 15 types, from major to blues. **Fit to scale**
-plays the nearest note of it, the lower of two. The steps keep the notes they had.
-Without it the scale only guides editing.
+**The scale** has a root and one of 15 types, from major to blues. Each note plays
+as the nearest one of the scale, the lower of two, while the steps keep the notes
+they had. **None** leaves all twelve.
 
-**Keys transpose** makes the keys move the notes of the pattern. Off, they sound
+**Transpose** makes the keys move the notes of the pattern. Off, they sound
 beside it. Middle C (MIDI 60) is no change, and a key above or below moves the notes
-by as many semitones. With **Fit to scale** on, it moves them by as many notes of the
+by as many semitones. With a scale, it moves them by as many notes of the
 scale instead, so that a melody keeps its shape.
 
 Keys that transpose do not sound. The last one pressed counts, from the next note
@@ -91,9 +91,11 @@ without a change.
 
 **With the arpeggiator on**, it depends on what starts the pattern:
 
-- Play button: the pattern plays and the arpeggiator waits.
-- Held keys: the arpeggiator plays and the pattern waits.
-- Each key a step: both play. Each arpeggiator note plays the next step, and a
+- Sequence: the pattern plays and the arpeggiator waits.
+- Key: the arpeggiator plays and the pattern waits, so the editor does not offer
+  **Key** while the arpeggiator is on. On Selkie, a pattern with only parameter rows
+  runs while the arpeggiator plays, and can use it.
+- Step: both play. Each arpeggiator note plays the next step, and a
   gate row plays that note.
 
 ### Gate row
@@ -230,10 +232,10 @@ sequences.
 | Rest | A step that is off: the parameter holds its value |
 | Reset | The number of steps of the row |
 | Slew on track 2 or 4 | A row that sets the glide time of the row above |
-| Normal | Held keys, new keys restart it |
-| No Reset | Held keys, new keys do not restart it |
+| Normal | Key, with Retrigger |
+| No Reset | Key, without Retrigger |
 | No Gate, No Gate / No Reset | The same two, without a gate row |
-| Key Step | Each key a step |
+| Key Step | Step |
 
 Clock Divide becomes the rate and the swing of every row. A step of a gated track
 to an oscillator's pitch is still exactly half a semitone.
@@ -315,8 +317,10 @@ The **Pattern** section has these parts:
   after its rows if it has no name. The Micro does not keep names. A click selects one, and dragging moves it to another place. An
   arrowhead marks the one that plays, and dots the one that waits; a click on that one
   starts it at once. **+** adds an empty one at the end.
-- **Playback**: the settings of the selected pattern. What starts it, its
-  loop, its scale, and whether keys transpose it.
+- **Playback**: the settings of the selected pattern. What starts it, whether keys
+  transpose it, the length of its loop, whether the rows restart with it, and its scale.
+- **The time bar** above the rows: the triangles mark the start and the end of the
+  loop. Drag the end to change the length.
 - **Recording**: how the next notes are recorded.
 - Next to the **+** below the rows, how they are shown: what the steps say, **Zoom**, **Fit** and
   **Follow**. It changes nothing in the pattern.
