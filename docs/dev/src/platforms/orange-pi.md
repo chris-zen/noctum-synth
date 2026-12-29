@@ -1,7 +1,7 @@
 # Orange Pi Zero 2W
 
 The 1 GB Orange Pi Zero 2W runs the Noctum Mini evaluation image. The
-[Mini guide](../../guide/products/mini.html) covers USB MIDI, audio, and Wi-Fi setup.
+[Mini guide](../../guide/hardware/mini.html) covers USB MIDI, audio, and Wi-Fi setup.
 The repository's `hardware/orange-pi/README.md` records the build
 configuration, test results, and Wi-Fi recovery commands.
 
@@ -40,7 +40,7 @@ Ethernet at `192.168.42.1` and assigns the host an address by DHCP.
 ssh root@192.168.42.1  # dev password: noctum
 ```
 
-The [Wi-Fi setup section](../../guide/products/mini.html#set-up-wi-fi) shows how to
+The [Wi-Fi setup section](../../guide/hardware/mini.html#set-up-wi-fi) shows how to
 retrieve the unit's hotspot QR code or password over this connection.
 
 ## Serial and HDMI
@@ -65,7 +65,7 @@ keyboard on **USB1**. The HDMI display path still needs a hardware test.
 
 Measured on the 1 GB board on 2026-12-22 with the default three audio threads,
 Analog OTA Cascade and 512-frame periods at 48 kHz (a budget of 10.67 ms per
-period). Filter oversampling is a choice in Settings > Prophet Rev2; the default is
+period). Filter oversampling is a choice in Settings > Audio; the default is
 `Off`. Every setting fits the budget.
 
 ### Torture

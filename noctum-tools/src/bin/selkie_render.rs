@@ -19,7 +19,7 @@ use noctum_selkie::{
     ArpMode, ArpPatch, CONTROL_PERIOD, ClockDivision, DelayPatch, DelaySync, ExciterEngine,
     ExciterPatch, FACTORY_PATCHES, LfoPatch, LfoSyncDivision, LfoWaveform, MOD_SLOTS,
     ModDestination, ModEnvelopePatch, ModSlot, ModSource, PARAMS, ParamId, Patch, ResonatorEngine,
-    ResonatorPatch, ReverbPatch, SynthEngine, delay_memory_len,
+    ResonatorPatch, ReverbPatch, Synth, delay_memory_len,
 };
 
 const SAMPLE_RATE: u32 = 48_000;
@@ -1035,7 +1035,7 @@ fn render_sequences(args: &Args) -> Result<(), Box<dyn Error>> {
             .join(format!("{}.wav", factory.path));
         let memory = vec![0.0; delay_memory_len(SAMPLE_RATE as f32)];
         let mut engine =
-            SynthEngine::<Vec<f32>, Box<PatternBank>>::with_patterns(SAMPLE_RATE as f32, memory)
+            Synth::<Vec<f32>, Box<PatternBank>>::with_patterns(SAMPLE_RATE as f32, memory)
                 .map_err(|error| format!("delay memory: {error:?}"))?;
         engine.apply_patch(&factory.patch);
         engine.set_patterns(Some(Box::new(factory.program().patterns)));
@@ -1068,7 +1068,7 @@ fn render_sequences(args: &Args) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn run(engine: &mut SynthEngine<Vec<f32>, Box<PatternBank>>, command: TransportCommand) {
+fn run(engine: &mut Synth<Vec<f32>, Box<PatternBank>>, command: TransportCommand) {
     engine.handle_control(ControlMessage::RunSequencer {
         target: LayerTarget::Edit,
         command,
@@ -1086,7 +1086,7 @@ fn render(args: &Args, samples: &mut Vec<f32>, patch: Patch, sweep: Option<Sweep
     engine.mod_wheel(args.mod_wheel);
     engine.pressure(args.aftertouch);
     let mut elapsed = 0;
-    let mut play = |engine: &mut SynthEngine<Vec<f32>>, mut frames: usize| {
+    let mut play = |engine: &mut Synth<Vec<f32>>, mut frames: usize| {
         while frames > 0 {
             let position = elapsed as f32 / total as f32;
             match sweep {
@@ -1156,10 +1156,10 @@ fn report_cost() {
     }
 }
 
-fn engine(patch: &Patch) -> SynthEngine<Vec<f32>> {
+fn engine(patch: &Patch) -> Synth<Vec<f32>> {
     let sample_rate = SAMPLE_RATE as f32;
     let memory = vec![0.0; delay_memory_len(sample_rate)];
-    let mut engine = SynthEngine::new(sample_rate, memory).expect("the memory is long enough");
+    let mut engine = Synth::new(sample_rate, memory).expect("the memory is long enough");
     engine.apply_patch(patch);
     engine
 }

@@ -10,12 +10,12 @@ use noctum_hesper::{
 };
 
 use crate::{
-    engine::{AudioCommand, MidiProgram, MidiUiUpdate, SynthEngineAudio, SynthEngineBridge},
+    engine::{AudioCommand, MidiProgram, MidiUiUpdate, SynthAudio, SynthBridge},
     mcp::RenderSnapshot,
     render_threads::RenderThreads,
 };
 
-impl SynthEngineAudio {
+impl SynthAudio {
     /// Takes what was sent to the engine since the last call.
     pub fn take_commands(&mut self) -> Vec<String> {
         let mut commands = Vec::new();
@@ -25,7 +25,7 @@ impl SynthEngineAudio {
     }
 }
 
-impl SynthEngineBridge {
+impl SynthBridge {
     /// Takes what waits for the UI thread since its last frame: changes and
     /// programs for the library.
     pub fn take_midi_updates(&self) -> Vec<String> {

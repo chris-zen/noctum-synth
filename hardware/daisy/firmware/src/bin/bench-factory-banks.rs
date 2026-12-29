@@ -10,7 +10,7 @@ use embassy_daisy::{Board, audio::BLOCK_LENGTH, qspi::QspiFlash};
 use noctum_core::profiling::RenderStage;
 use noctum_hesper::instrument::{
     ControlMessage, EffectParam, FilterParam, GlobalParam, LayerId, LayerMode, ModDestination,
-    OscParam, OscSlot, ParamId, Patch, ProgramPatterns, StoredProgram, SynthEngineWithMemory,
+    OscParam, OscSlot, ParamId, Patch, ProgramPatterns, StoredProgram, SynthWithMemory,
     midi::{PROGRAM_DATA_SYSEX_LEN, ProgramData, decode},
 };
 use noctum_micro::{
@@ -41,7 +41,7 @@ const PROFILE_TRIGGER_CYCLES: u32 = PROFILE_THRESHOLD_CYCLES;
 
 use noctum_micro::model::LAYERS;
 
-type HardwareSynth<'a> = SynthEngineWithMemory<
+type HardwareSynth<'a> = SynthWithMemory<
     &'a mut [f32],
     { noctum_micro::model::VOICE_PACKS },
     { noctum_micro::model::LAYERS },

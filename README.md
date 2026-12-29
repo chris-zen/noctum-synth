@@ -17,10 +17,10 @@ counts and form factors, one shared engine.
 
 | Model | Platform | Voices | Status |
 | --- | --- | --- | --- |
-| [Micro 6](docs/user/src/products/micro-6.md) (default) | Daisy Seed 1.1 | 6 | Supported |
-| [Micro 4](docs/user/src/products/micro-4.md) | Daisy Seed 1.1 | 4 | Supported |
-| [Micro 1](docs/user/src/products/micro-1.md) | Daisy Seed 1.1 | 1 | Supported |
-| [Mini](docs/user/src/products/mini.md) | Orange Pi Zero 2W | 16 | In development |
+| [Micro 6](docs/user/src/hardware/micro.md) (default) | Daisy Seed 1.1 | 6 | Supported |
+| [Micro 4](docs/user/src/hardware/micro.md) | Daisy Seed 1.1 | 4 | Supported |
+| [Micro 1](docs/user/src/hardware/micro.md) | Daisy Seed 1.1 | 1 | Supported |
+| [Mini](docs/user/src/hardware/mini.md) | Orange Pi Zero 2W | 16 | In development |
 
 ## How it fits together
 
@@ -109,7 +109,7 @@ External synth reference capture (`noctum-capture`) docs and CLI:
 End-to-end oscillator characterisation (capture → extract):
 [`noctum-capture/docs/characterise-a-synth.md`](noctum-capture/docs/characterise-a-synth.md).
 
-Some `noctum-hesper` integration tests build large `SynthEngine` values on the
+Some `noctum-hesper` integration tests build large `Synth` values on the
 stack. Set `RUST_MIN_STACK` to at least **16 MiB** (`16777216`):
 
 ```bash

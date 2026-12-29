@@ -2,9 +2,9 @@
 
 Hardware firmware for Daisy Seed 1.1. Package name: `noctum-micro`.
 
-- Instrument specs: [Micro 6](../../../docs/user/src/products/micro-6.md),
-  [Micro 4](../../../docs/user/src/products/micro-4.md),
-  [Micro 1](../../../docs/user/src/products/micro-1.md)
+- Instrument specs: [Micro 6](../../../docs/user/src/hardware/micro.md),
+  [Micro 4](../../../docs/user/src/hardware/micro.md),
+  [Micro 1](../../../docs/user/src/hardware/micro.md)
 - Build, flash, feature flags, diagnostics, and profiling: see the
   [Daisy Seed](../../../docs/dev/src/platforms/daisy.md) hardware guide
 

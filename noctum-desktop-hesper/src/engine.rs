@@ -95,12 +95,12 @@ pub enum FeedbackMessage {
     UsedChanges(Box<[ControlMessage]>),
 }
 
-pub struct SynthEngineFeedback {
+pub struct SynthFeedback {
     active_voices: Arc<AtomicUsize>,
     sender: rtrb::Producer<FeedbackMessage>,
 }
 
-impl SynthEngineFeedback {
+impl SynthFeedback {
     pub fn set_active_voices(&self, count: usize) {
         self.active_voices.store(count, Ordering::Relaxed);
     }
@@ -149,7 +149,7 @@ impl SynthEngineFeedback {
 
 /// Read-only view of engine state for the UI (active voices, playback).
 #[derive(Clone)]
-pub struct SynthEngineView {
+pub struct SynthView {
     active_voices: Arc<AtomicUsize>,
     midi_clock: Arc<RwLock<Option<MidiClockStatus>>>,
     layer_playback: Arc<RwLock<LayerPlaybackStatus>>,
@@ -161,7 +161,7 @@ pub struct SynthEngineView {
     total_voices: usize,
 }
 
-impl SynthEngineView {
+impl SynthView {
     pub fn active_voices(&self) -> usize {
         self.active_voices.load(Ordering::Relaxed)
     }
@@ -246,13 +246,13 @@ pub enum AudioCommand {
     /// A message that came in on a MIDI channel.
     OnChannel(MidiChannel, ControlMessage),
     /// The audio thread sends the patterns back with
-    /// [`SynthEngineFeedback::return_patterns`], as it must not free them.
+    /// [`SynthFeedback::return_patterns`], as it must not free them.
     Program(Patch, Box<ProgramPatterns>),
     /// Layer A of a program, for one layer. Its patterns are layer A's, and all
     /// of them come back as with [`Self::Program`].
     LayerProgram(LayerId, LayerPatch, Box<ProgramPatterns>),
     /// Changes to the program that plays, all for one callback. The audio thread
-    /// sends them back with [`SynthEngineFeedback::return_changes`].
+    /// sends them back with [`SynthFeedback::return_changes`].
     Changes(Box<[ControlMessage]>),
 }
 
@@ -261,7 +261,7 @@ type ControlConsumer = rtrb::Consumer<AudioCommand>;
 
 /// Thread-safe handle for sending [`ControlMessage`] values to the audio thread.
 #[derive(Clone)]
-pub struct SynthEngineControl {
+pub struct SynthControl {
     sender: Arc<Mutex<ControlProducer>>,
     midi_ui_sender: Arc<Mutex<rtrb::Producer<MidiUiUpdate>>>,
     midi_program_sender: Arc<Mutex<rtrb::Producer<Box<ProgramData>>>>,
@@ -273,7 +273,7 @@ pub struct SynthEngineControl {
     multi_mode: Arc<Mutex<Option<MultiMode>>>,
 }
 
-impl SynthEngineControl {
+impl SynthControl {
     /// Plays each layer from a MIDI channel of its own, or none with `None`.
     pub fn set_multi_mode(&self, multi_mode: Option<MultiMode>) {
         let previous = std::mem::replace(&mut *self.multi_mode.lock(), multi_mode);
@@ -497,7 +497,7 @@ impl SynthEngineControl {
     }
 
     /// Has the keys of a layer recorded into its pattern. They come back from
-    /// [`SynthEngineView::take_recorded_keys`]. MIDI has no message for it.
+    /// [`SynthView::take_recorded_keys`]. MIDI has no message for it.
     pub fn record_pattern(&self, layer: LayerId, recording: bool) {
         self.send(ControlMessage::RecordPattern {
             target: LayerTarget::Explicit(layer.into()),
@@ -936,9 +936,9 @@ impl SynthEngineControl {
     }
 }
 
-pub struct SynthEngineControlReceiver(pub ControlConsumer);
+pub struct SynthControlReceiver(pub ControlConsumer);
 
-impl SynthEngineControlReceiver {
+impl SynthControlReceiver {
     pub fn drain<F: FnMut(AudioCommand)>(&mut self, mut handler: F) {
         while let Ok(command) = self.0.pop() {
             handler(command);
@@ -949,12 +949,12 @@ impl SynthEngineControlReceiver {
 /// UI/MIDI-facing half of the engine bridge (control sender + state view).
 /// Clones share it. It outlives the audio sessions.
 #[derive(Clone)]
-pub struct SynthEngineBridge {
-    pub(crate) control: SynthEngineControl,
-    pub(crate) view: SynthEngineView,
+pub struct SynthBridge {
+    pub(crate) control: SynthControl,
+    pub(crate) view: SynthView,
 }
 
-impl SynthEngineBridge {
+impl SynthBridge {
     /// A bridge that no engine reads yet: [`Self::rebind`] gives the end for one.
     pub fn new() -> Self {
         create_synth_engine_bridge(VOICE_COUNT).1
@@ -962,25 +962,25 @@ impl SynthEngineBridge {
 
     /// Makes new queues for a new audio session and returns the engine's end of
     /// them. What was sent before is lost.
-    pub fn rebind(&self) -> SynthEngineAudio {
+    pub fn rebind(&self) -> SynthAudio {
         rebind_audio_channels(self)
     }
 }
 
-impl Default for SynthEngineBridge {
+impl Default for SynthBridge {
     fn default() -> Self {
         Self::new()
     }
 }
 
 /// Audio-thread half of the engine bridge (control receiver + feedback sender).
-pub struct SynthEngineAudio {
-    pub(crate) control: SynthEngineControlReceiver,
-    pub(crate) feedback: SynthEngineFeedback,
+pub struct SynthAudio {
+    pub(crate) control: SynthControlReceiver,
+    pub(crate) feedback: SynthFeedback,
 }
 
 /// Creates the control ring buffer and UI-facing engine bridge.
-pub fn create_synth_engine_bridge(total_voices: usize) -> (SynthEngineAudio, SynthEngineBridge) {
+pub fn create_synth_engine_bridge(total_voices: usize) -> (SynthAudio, SynthBridge) {
     let (feedback_sender, feedback_receiver) = RingBuffer::new(FEEDBACK_QUEUE_CAPACITY);
     let (control_sender, control_receiver) = RingBuffer::new(CONTROL_QUEUE_CAPACITY);
     let (midi_ui_sender, midi_ui_receiver) = RingBuffer::new(MIDI_UI_QUEUE_CAPACITY);
@@ -994,8 +994,8 @@ pub fn create_synth_engine_bridge(total_voices: usize) -> (SynthEngineAudio, Syn
     let edit_layer = Arc::new(AtomicU8::new(0));
     let feedback_receiver = Arc::new(Mutex::new(feedback_receiver));
 
-    let bridge = SynthEngineBridge {
-        control: SynthEngineControl {
+    let bridge = SynthBridge {
+        control: SynthControl {
             sender: Arc::new(Mutex::new(control_sender)),
             midi_ui_sender: Arc::new(Mutex::new(midi_ui_sender)),
             midi_program_sender: Arc::new(Mutex::new(midi_program_sender)),
@@ -1006,7 +1006,7 @@ pub fn create_synth_engine_bridge(total_voices: usize) -> (SynthEngineAudio, Syn
             edit_layer,
             multi_mode: Arc::default(),
         },
-        view: SynthEngineView {
+        view: SynthView {
             active_voices: active_voices.clone(),
             midi_clock,
             layer_playback,
@@ -1018,9 +1018,9 @@ pub fn create_synth_engine_bridge(total_voices: usize) -> (SynthEngineAudio, Syn
             total_voices,
         },
     };
-    let audio = SynthEngineAudio {
-        control: SynthEngineControlReceiver(control_receiver),
-        feedback: SynthEngineFeedback {
+    let audio = SynthAudio {
+        control: SynthControlReceiver(control_receiver),
+        feedback: SynthFeedback {
             active_voices,
             sender: feedback_sender,
         },
@@ -1030,14 +1030,14 @@ pub fn create_synth_engine_bridge(total_voices: usize) -> (SynthEngineAudio, Syn
 
 /// Allocates fresh control and feedback ring buffers and rebinds the UI/view
 /// ends. Returns the audio-thread ends for a new CPAL session.
-pub fn rebind_audio_channels(bridge: &SynthEngineBridge) -> SynthEngineAudio {
+pub fn rebind_audio_channels(bridge: &SynthBridge) -> SynthAudio {
     let (control_sender, control_receiver) = RingBuffer::new(CONTROL_QUEUE_CAPACITY);
     let (feedback_sender, feedback_receiver) = RingBuffer::new(FEEDBACK_QUEUE_CAPACITY);
     *bridge.control.sender.lock() = control_sender;
     *bridge.view.feedback_receiver.lock() = feedback_receiver;
-    SynthEngineAudio {
-        control: SynthEngineControlReceiver(control_receiver),
-        feedback: SynthEngineFeedback {
+    SynthAudio {
+        control: SynthControlReceiver(control_receiver),
+        feedback: SynthFeedback {
             active_voices: bridge.view.active_voices.clone(),
             sender: feedback_sender,
         },
@@ -1137,7 +1137,7 @@ mod tests {
         }
         // What is left of the bridge after a failed start, with the window gone.
         drop(audio);
-        let SynthEngineBridge { control, view } = bridge;
+        let SynthBridge { control, view } = bridge;
         drop(view);
 
         let (done, returned) = mpsc::channel();
@@ -1387,7 +1387,7 @@ mod tests {
         assert!(saw_mode && saw_split && saw_edit && saw_running);
     }
 
-    fn fill_control_queue(bridge: &SynthEngineBridge) {
+    fn fill_control_queue(bridge: &SynthBridge) {
         for value in 0..CONTROL_QUEUE_CAPACITY {
             bridge
                 .control
@@ -1396,9 +1396,7 @@ mod tests {
     }
 
     /// Loads a program from another thread, which reports once that returned.
-    fn send_program_aside(
-        bridge: &SynthEngineBridge,
-    ) -> (thread::JoinHandle<()>, mpsc::Receiver<()>) {
+    fn send_program_aside(bridge: &SynthBridge) -> (thread::JoinHandle<()>, mpsc::Receiver<()>) {
         let control = bridge.control.clone();
         let (done, returned) = mpsc::channel();
         let sender = thread::spawn(move || {
@@ -1408,7 +1406,7 @@ mod tests {
         (sender, returned)
     }
 
-    fn received_program(audio: &mut SynthEngineAudio) -> bool {
+    fn received_program(audio: &mut SynthAudio) -> bool {
         let mut received = false;
         audio
             .control

@@ -9,9 +9,7 @@ use noctum_core::{
     ControlMessage,
     midi::clock::{MidiClockMode, MidiRealtimeEvent},
 };
-use noctum_selkie::{
-    ExciterEngine, GlobalParam, Patch, ResonatorEngine, SynthEngine, delay_memory_len,
-};
+use noctum_selkie::{ExciterEngine, GlobalParam, Patch, ResonatorEngine, Synth, delay_memory_len};
 
 pub fn combinations() -> impl Iterator<Item = (ExciterEngine, ResonatorEngine)> {
     ExciterEngine::ALL.into_iter().flat_map(|exciter| {
@@ -30,7 +28,7 @@ pub fn patch(exciter: ExciterEngine, resonator: ResonatorEngine) -> Patch {
 
 pub fn engine(sample_rate: f32, patch: &Patch) -> TestEngine {
     let memory = vec![0.0; delay_memory_len(sample_rate)];
-    let mut engine = SynthEngine::new(sample_rate, memory).unwrap();
+    let mut engine = Synth::new(sample_rate, memory).unwrap();
     engine.apply_patch(patch);
     TestEngine {
         engine,
@@ -40,12 +38,12 @@ pub fn engine(sample_rate: f32, patch: &Patch) -> TestEngine {
 
 /// An engine that knows its sample rate, to render seconds.
 pub struct TestEngine {
-    engine: SynthEngine<Vec<f32>>,
+    engine: Synth<Vec<f32>>,
     sample_rate: f32,
 }
 
 impl Deref for TestEngine {
-    type Target = SynthEngine<Vec<f32>>;
+    type Target = Synth<Vec<f32>>;
 
     fn deref(&self) -> &Self::Target {
         &self.engine

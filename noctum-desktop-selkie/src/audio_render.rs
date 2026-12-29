@@ -17,11 +17,11 @@ use noctum_desktop_core::{
     sequencer::SequencerPlaybackStatus,
 };
 use noctum_parallel::ParallelEngine;
-use noctum_selkie::{GlobalParam, MAX_TIMBRES, SynthEngine, delay_memory_len};
+use noctum_selkie::{GlobalParam, MAX_TIMBRES, Synth, delay_memory_len};
 
 use crate::engine::{EngineAudio, EngineCommand, Feedback, Playback, apply_command};
 
-type Engine = SynthEngine<Box<[f32]>, Box<PatternBank>>;
+type Engine = Synth<Box<[f32]>, Box<PatternBank>>;
 
 /// Renders the synth on the audio thread.
 ///

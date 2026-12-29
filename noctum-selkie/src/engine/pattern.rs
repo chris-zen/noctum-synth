@@ -17,7 +17,7 @@ use noctum_core::{
 };
 
 use crate::{
-    SynthEngine,
+    Synth,
     engine::timbre::{Pool, Timbre},
     param::ParamId,
     patch::Patch,
@@ -75,7 +75,7 @@ fn moved(patch: &Patch, routes: &[PatternRoute], values: &RowValues) -> Patch {
 }
 
 /// What a host does with patterns.
-impl<Memory, Patterns> SynthEngine<Memory, Patterns>
+impl<Memory, Patterns> Synth<Memory, Patterns>
 where
     Memory: AsMut<[f32]>,
     Patterns: BorrowMut<PatternBank>,

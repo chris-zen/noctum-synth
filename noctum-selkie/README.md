@@ -22,7 +22,7 @@ the Daisy.
 
 | File | Contents |
 | --- | --- |
-| [`engine.rs`](src/engine.rs) | `SynthEngine`: `ControlMessage`s and notes in, audio out, around the shared `NotePlayer` (the last key plays; it strikes, or with Legato moves the pitch) |
+| [`engine.rs`](src/engine.rs) | `Synth`: `ControlMessage`s and notes in, audio out, around the shared `NotePlayer` (the last key plays; it strikes, or with Legato moves the pitch) |
 | [`engine/pattern.rs`](src/engine/pattern.rs), [`pattern_target.rs`](src/pattern_target.rs) | The [sequencer](#sequencer) on that voice, and the parameters that its patterns can move |
 | [`param.rs`](src/param.rs), [`global_param.rs`](src/global_param.rs) | `ParamId` and `PARAMS`, the parameters of a patch; `GlobalParam` and `GLOBAL_PARAMS`, those of the instrument |
 | [`midi.rs`](src/midi.rs) | What MIDI messages mean to it, for every host: [the table](../noctum-desktop-selkie/README.md#midi) |
@@ -275,13 +275,13 @@ where the four settings below do nothing and its panel does not show them.
 | `voice_spread` | How far the voices are apart, left and right. In Poly they take turns; in Mono those of a stack do, and a single voice stays in the middle |
 
 A change of `play_mode` or `unison_voices` releases what sounds and plays the held keys
-again. The voices are summed 6 dB softer in Poly, and by one over the root of the stack's
-size, so that a stack is about as loud as one voice. A sum near full scale is rounded off.
+again. A key is as loud in Poly as in Mono. The voices are summed by one over the root of
+the stack's size, so that a stack is about as loud as one voice. A sum near full scale is rounded off.
 The spread is added after the effects, which take the middle of the voices.
 
 ## Timbres
 
-The engine plays 1, 2 or 4 sounds at once ([`SynthEngine::set_timbre_count`]), each on an
+The engine plays 1, 2 or 4 sounds at once ([`Synth::set_timbre_count`]), each on an
 equal share of the 16 voices, which are whole blocks of four. A timbre has its own patch,
 patterns, arpeggiator, delay and reverb, and a [`Zone`]: a key range, a MIDI channel or all
 of them, a level, a pan and a transpose. Stack, split and a channel each are zones. Tempo,
@@ -302,14 +302,14 @@ The patterns are `noctum_core::sequencer`'s, the Rev2's: rows of notes, a gate r
 the held keys, and rows that move a parameter. In Poly each row of notes has voices of
 its own. In Mono the last note that starts sounds, and after it a held key sounds again.
 
-- **Patterns are apart from the patch.** `SynthEngine::set_patterns` hands over a
+- **Patterns are apart from the patch.** `Synth::set_patterns` hands over a
   `PatternBank`, `apply_patch` leaves it alone, and `take_used_patterns` gives the old
   ones back, so the audio thread frees nothing.
 - **What a row can move**: the ten knobs, the rates of the two LFOs, the amounts of the eight
   routes and the mixes of the delay and the reverb (`PATTERN_TARGETS`), besides the
   pattern's own glide. A row holds its target by the number of the parameter. A step at
   100% with the row at 100% moves it by its whole range; rows on the same one add up.
-- **It lies over the patch**: `SynthEngine::patch` does not change, and when the
+- **It lies over the patch**: `Synth::patch` does not change, and when the
   pattern stops the sound is the patch's again.
 - **With the arpeggiator on**, a pattern that runs free makes it wait and has the keys
   sound as they are. With a pattern that keys run, the arpeggiator keeps the keys, and

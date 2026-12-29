@@ -112,10 +112,10 @@ not edit an instrument that it does not know. `describe_synth`, `get_status` and
 `select_instrument` are not refused, since their answers tell it. While the audio starts
 with the other engine, calls wait.
 
-The tables below describe the tools for the Prophet Rev2, and so do the names and depths in the
-descriptions that clients get. On [Selkie](selkie.md):
+The tables below describe the tools for Hesper, and so do the names and depths in the
+descriptions that clients get. On [Selkie](../instruments/selkie/overview.md):
 
-- There are [1, 2 or 4 layers](selkie.md#layers), named `"1"` to `"4"` in `layer`.
+- There are [1, 2 or 4 layers](../instruments/selkie/desktop.md#layers), named `"1"` to `"4"` in `layer`.
   `set_layer_setup` takes `layers`, `zones` (keys, channel, level, pan, transpose and a saved
   `patch` for a layer), `edit_layer` and `master_volume`; a layer mode, a split point or a
   filter model is refused.
@@ -206,7 +206,7 @@ the app's [trash](desktop.md#managing-patches).
 ### Arpeggiator and sequences
 
 These tools write the two kinds of sequence that a Rev2 has. Each goes into a
-[pattern](../instruments/hesper/sequencers.md#rev2-sequences) of its own. They
+[pattern](../features/sequencer.md#rev2-sequences) of its own. They
 neither change nor replace a pattern that a Rev2 cannot play; `get_sequence` lists
 those under `not_shown`. Steps take the clock divide at the time they are written.
 
@@ -277,7 +277,7 @@ Edits go through the same code paths as the knobs. If a MIDI output is
 selected, they are also sent to it (NRPN for single edits, a Program Edit Buffer
 SysEx when a whole program is loaded or many parameters change at once), so
 connected Rev2 hardware follows along. Selkie's hardware gets a controller for each
-parameter that [has one](selkie.md#hardware-on-the-midi-output), and nothing for the rest.
+parameter that [has one](../instruments/selkie/midi.md#driving-a-selkie-micro-from-the-app), and nothing for the rest.
 
 ## Semantics
 

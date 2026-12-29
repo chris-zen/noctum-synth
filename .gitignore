@@ -38,3 +38,4 @@ wpa_supplicant.conf
 noctum-setup-passphrase
 .noctum-setup-passphrase.*
 docs/site/
+docs/user/src/screens/

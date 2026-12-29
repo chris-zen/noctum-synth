@@ -7,7 +7,7 @@ use noctum_core::{
     control::{LayerTarget, TransportCommand},
     sequencer::{PatternBank, RunMode},
 };
-use noctum_selkie::{FACTORY_PATCHES, FactoryPatch, SynthEngine, delay_memory_len};
+use noctum_selkie::{FACTORY_PATCHES, FactoryPatch, Synth, delay_memory_len};
 
 use crate::common::peak;
 
@@ -15,7 +15,7 @@ const RATE: f32 = 48_000.0;
 /// Long enough for the slowest of them to have gone round.
 const SECONDS: usize = 16;
 
-type Engine = SynthEngine<Vec<f32>, Box<PatternBank>>;
+type Engine = Synth<Vec<f32>, Box<PatternBank>>;
 
 /// Plays the sequence of `factory` as a player would, Play or a key, and gives
 /// the loudest sample while it ran.

@@ -1,7 +1,7 @@
 //! An engine at the other end of the queue, for the tests.
 
 use noctum_core::sequencer::{NoteStep, PatternBank, PatternEdit, RowSettings};
-use noctum_selkie::{Program, SynthEngine, delay_memory_len};
+use noctum_selkie::{Program, Synth, delay_memory_len};
 
 use crate::{
     engine::{EngineAudio, EngineBridge, apply_command},
@@ -10,7 +10,7 @@ use crate::{
 
 pub const SAMPLE_RATE: f32 = 48_000.0;
 
-pub type TestEngine = SynthEngine<Vec<f32>, Box<PatternBank>>;
+pub type TestEngine = Synth<Vec<f32>, Box<PatternBank>>;
 
 pub struct Played {
     pub bridge: EngineBridge,
@@ -51,7 +51,7 @@ impl Played {
 
 pub fn test_engine() -> TestEngine {
     let memory = vec![0.0; delay_memory_len(SAMPLE_RATE)];
-    SynthEngine::with_patterns(SAMPLE_RATE, memory).unwrap()
+    Synth::with_patterns(SAMPLE_RATE, memory).unwrap()
 }
 
 pub fn take_commands(audio: &mut EngineAudio, engine: &mut TestEngine) {

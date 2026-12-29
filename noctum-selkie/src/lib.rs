@@ -14,7 +14,7 @@
 //! keys. It runs at one tempo with the LFO and the delay where these are synced:
 //! the patch's or MIDI clock's. A pattern sequencer plays notes and moves parameters
 //! ([`PATTERN_TARGETS`]); its patterns are not part of a [`Patch`]
-//! ([`SynthEngine::set_patterns`]). The delay and a reverb are off until a patch
+//! ([`Synth::set_patterns`]). The delay and a reverb are off until a patch
 //! turns them up.
 //! [`PARAMS`] lists it all. What a macro does in hertz and seconds is decided
 //! here (`macros`); the engines themselves are in
@@ -23,11 +23,11 @@
 //! # Quick start
 //!
 //! ```
-//! use noctum_selkie::{SynthEngine, delay_memory_len};
+//! use noctum_selkie::{Synth, delay_memory_len};
 //!
 //! let sample_rate = 48_000.0;
 //! let memory = vec![0.0; delay_memory_len(sample_rate)];
-//! let mut engine = SynthEngine::new(sample_rate, memory).unwrap();
+//! let mut engine = Synth::new(sample_rate, memory).unwrap();
 //! engine.note_on(48, 0.9);
 //!
 //! let mut stereo = [0.0; 512];
@@ -58,8 +58,7 @@ mod voice;
 mod zone;
 
 pub use engine::{
-    CONTROL_PERIOD, EngineInitError, MIN_SAMPLE_RATE, SynthEngine, TIMBRES, VOICES,
-    delay_memory_len,
+    CONTROL_PERIOD, EngineInitError, MIN_SAMPLE_RATE, Synth, TIMBRES, VOICES, delay_memory_len,
 };
 pub use factory::{FACTORY_PATCHES, FactoryPatch, sequence};
 pub use global_param::{GLOBAL_PARAMS, GlobalParam};

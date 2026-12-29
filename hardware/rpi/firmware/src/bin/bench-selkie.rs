@@ -14,7 +14,7 @@ use std::{env, time::Instant};
 use noctum::audio_threads;
 use noctum_core::{jobs::PhasedEngine, sequencer::PatternBank};
 use noctum_parallel::WorkerPool;
-use noctum_selkie::{FACTORY_PATCHES, ParamId, SynthEngine, VOICES, delay_memory_len};
+use noctum_selkie::{FACTORY_PATCHES, ParamId, Synth, VOICES, delay_memory_len};
 
 const SAMPLE_RATE: f32 = 48_000.0;
 const FRAMES: usize = 512;
@@ -41,7 +41,7 @@ fn main() {
     let mut buffer = vec![0.0; 2 * FRAMES];
     for factory in &FACTORY_PATCHES {
         let mut engine =
-            SynthEngine::<_, Box<PatternBank>>::with_patterns(SAMPLE_RATE, memory.as_mut_slice())
+            Synth::<_, Box<PatternBank>>::with_patterns(SAMPLE_RATE, memory.as_mut_slice())
                 .expect("Selkie engine");
         let mut patch = factory.patch;
         patch.set_param(ParamId::PlayMode, 1.0);

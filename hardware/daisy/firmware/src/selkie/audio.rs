@@ -11,7 +11,7 @@ use embassy_stm32::interrupt;
 use embassy_time::Timer;
 
 use noctum_panel::UiStatus;
-use noctum_selkie::{SynthEngine, delay_memory_len};
+use noctum_selkie::{Synth, delay_memory_len};
 use noctum_selkie_panel::{Feed, PatchMirror};
 
 use crate::{
@@ -70,7 +70,7 @@ pub fn init_player(
     banks: FactoryBanks,
     program: Program,
 ) -> &'static mut HardwarePlayer {
-    match SynthEngine::new(SAMPLE_RATE_HZ, delay_memory) {
+    match Synth::new(SAMPLE_RATE_HZ, delay_memory) {
         Ok(engine) => slot.write(Player::new(engine, programs, banks, program)),
         Err(_) => fatal("Selkie's delay memory is too short"),
     }

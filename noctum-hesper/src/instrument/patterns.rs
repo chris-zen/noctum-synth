@@ -6,8 +6,8 @@
 //! [`take_used_patterns`] once nothing plays it any more.
 //!
 //! [`Patch`]: crate::instrument::Patch
-//! [`change_program_with_patterns`]: crate::instrument::SynthEngineWithMemory::change_program_with_patterns
-//! [`take_used_patterns`]: crate::instrument::SynthEngineWithMemory::take_used_patterns
+//! [`change_program_with_patterns`]: crate::instrument::SynthWithMemory::change_program_with_patterns
+//! [`take_used_patterns`]: crate::instrument::SynthWithMemory::take_used_patterns
 
 use core::{mem::MaybeUninit, ptr::addr_of_mut};
 

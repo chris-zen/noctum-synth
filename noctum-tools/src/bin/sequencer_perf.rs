@@ -7,7 +7,7 @@ use noctum_core::{ClockDivision, VOICE_PACKS, dsp::FilterOversampling};
 use noctum_hesper::instrument::{
     ControlMessage, GatedDestination, GatedSequencerMode, GatedStep, LayerId, LayerMode,
     LayerSequence, LayerTarget, ModDestination, PolyLaneStep, PolyNote, PolyVelocity,
-    ProgramPatterns, SequencerType, StoredProgram, SynthEngineWithMemory, TransportCommand,
+    ProgramPatterns, SequencerType, StoredProgram, SynthWithMemory, TransportCommand,
 };
 
 const SAMPLE_RATE: f32 = 48_000.0;
@@ -16,7 +16,7 @@ const WARMUP_BLOCKS: usize = 2_000;
 const MEASURE_BLOCKS: usize = 20_000;
 const EFFECT_SAMPLES_PER_LAYER: usize = 48_000 * 2;
 
-type Engine = SynthEngineWithMemory<Vec<f32>, { VOICE_PACKS }, 2, Box<ProgramPatterns>>;
+type Engine = SynthWithMemory<Vec<f32>, { VOICE_PACKS }, 2, Box<ProgramPatterns>>;
 
 #[derive(Clone, Copy)]
 enum Case {

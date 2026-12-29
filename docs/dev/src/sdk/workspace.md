@@ -7,7 +7,7 @@ cannot name what it cannot depend on.
 | Layer | Crates | Runs on |
 | --- | --- | --- |
 | Sound parts | [`noctum-core`](../../../../noctum-core) | everywhere (`#![no_std]`) |
-| Instruments | [`noctum-hesper`](../../../../noctum-hesper) (modules `rev2`, `prophet_08`, `program`), [`noctum-selkie`](../../../../noctum-selkie) | everywhere (`#![no_std]`) |
+| Instruments | [`noctum-hesper`](../../../../noctum-hesper) (modules `instrument`, `prophet_08`, `program`), [`noctum-selkie`](../../../../noctum-selkie) | everywhere (`#![no_std]`) |
 | Front panel | [`noctum-panel`](../../../../noctum-panel) (for any instrument; names none), [`noctum-hesper-panel`](../../../../noctum-hesper-panel), [`noctum-selkie-panel`](../../../../noctum-selkie-panel) | hardware instruments (`#![no_std]`) |
 | Desktop host | [`noctum-desktop-core`](../../../../noctum-desktop-core) | desktop only |
 | Desktop instruments | [`noctum-desktop-hesper`](../../../../noctum-desktop-hesper), [`noctum-desktop-selkie`](../../../../noctum-desktop-selkie) | desktop only |
@@ -16,14 +16,14 @@ cannot name what it cannot depend on.
 ```mermaid
 flowchart TD
     Core["noctum-core<br/>sound parts"]
-    Prophet["noctum-hesper<br/>instruments"]
+    Prophet["noctum-hesper<br/>instrument"]
     Selkie["noctum-selkie<br/>instrument"]
     DCore["noctum-desktop-core<br/>desktop host"]
-    DRev2["noctum-desktop-hesper<br/>the Rev2 in the app"]
+    DRev2["noctum-desktop-hesper<br/>Hesper in the app"]
     DSelkie["noctum-desktop-selkie<br/>Selkie in the app"]
     App["noctum-desktop<br/>desktop app"]
     FW["hardware firmware<br/>noctum-micro, noctum"]
-    Panel["noctum-hesper-panel<br/>Rev2 front panel UI"]
+    Panel["noctum-hesper-panel<br/>Hesper front panel UI"]
     SelkiePanel["noctum-selkie-panel<br/>Selkie front panel UI"]
     PanelParts["noctum-panel<br/>front panel for any instrument"]
     Prophet --> Core
@@ -86,22 +86,22 @@ own host helpers in
 | I want to change… | Crate |
 | --- | --- |
 | An oscillator, a filter, an effect's DSP block, the arpeggiator | `noctum-core` |
-| A Rev2 parameter, patch, MIDI mapping, sequencer, voice, or effect choice and knob mapping | `noctum-hesper` |
+| A Hesper parameter, patch, MIDI mapping, sequencer, voice, or effect choice and knob mapping | `noctum-hesper` |
 | A Selkie parameter, patch, macro law or voice | `noctum-selkie` |
-| What is on the Rev2's pages, its special knobs, and its views of layers, mod matrix and sequencer | `noctum-hesper-panel` |
+| What is on Hesper's pages, its special knobs, and its views of layers, mod matrix and sequencer | `noctum-hesper-panel` |
 | What is on Selkie's pages, its model drawings and its mod matrix view | `noctum-selkie-panel` |
 | How any front panel works, looks and reads: moving between views and pages, patch browser, canvas, widgets, status bar, what a detent is worth, units | `noctum-panel` |
 | A board's own settings pages (choices, text, buttons, a QR code) on that screen | the board's firmware describes them as data; `noctum-panel` draws them with the `settings` feature |
 | Quadrature, debouncing, acceleration, long press | `noctum-panel` (`encoders`) |
 | The Micro's screen bus, pins, and each instrument's screen task | [`hardware/daisy/firmware/src/ui`](../../../../hardware/daisy/firmware/src/ui) |
 | Audio devices, MIDI ports and their settings, patches and history, knobs and MIDI learn, the pattern editor and transport bar, the config folder, the MCP transport, what a tool can ask of an instrument (`McpOp`) | `noctum-desktop-core` |
-| A Rev2 panel, what the sequencer views ask of the Rev2, its own settings, or what an MCP tool does to it | `noctum-desktop-hesper` |
+| A Hesper panel in the app, what the sequencer views ask of Hesper, its own settings, or what an MCP tool does to it | `noctum-desktop-hesper` |
 | Selkie's panel, its controllers, or its patches in the app | `noctum-desktop-selkie` |
 | The window, its top bar and status bar, selecting an instrument, which one the MIDI inputs play, the order of a frame, an MCP tool with its arguments and description, the command line | `noctum-desktop` |
 | How audio is analysed (spectra, pitch, separation) | `noctum-analysis` |
 | How render jobs are spread over threads, pinned or prioritised | `noctum-parallel` |
 | Timing or measurement tools | `noctum-tools` |
-| Firmware for Daisy or Pi | `hardware/` |
+| Firmware for Daisy, Orange Pi or Raspberry Pi | `hardware/` |
 
 `noctum-core` and the instruments also use
 [`noctum-placement`](../../../../noctum-placement), two attributes that mark the code
@@ -110,11 +110,11 @@ a new control-rate one with `#[control_rate]`, so that firmware can put it in
 fast memory.
 
 An instrument keeps the audio thread's work in one engine. To use more than one
-core, the Rev2 engine splits a period into phases (a sequencer plan, then voice
+core, Hesper's engine splits a period into phases (a sequencer plan, then voice
 and effects chains per segment) and leaves the threads to a runner: the engine
 crate stays `no_std`, and the runner that owns threads is a host crate
 (`noctum-parallel`). The API is in [Phased Rendering](phased-rendering.md), and
-how the Rev2 cuts a period in
+how Hesper cuts a period in
 [Rendering a period](../instruments/hesper/engine-architecture.md#rendering-a-period).
 
 ## Where things go

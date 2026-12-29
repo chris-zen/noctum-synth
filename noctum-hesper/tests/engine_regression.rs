@@ -9,13 +9,13 @@ use noctum_core::{ArpMode, VOICE_PACKS};
 use noctum_hesper::instrument::{
     ArpParam, ControlMessage, EffectParam, EffectType, EnvId, EnvParam, FilterParam, GlideMode,
     HesperParam, LayerParam, LayerPatch, LayerTarget, LfoParam, LfoSlot, ModDestination,
-    ModMatrixSlot, ModRoute, ModSource, OscParam, OscSlot, ParamId, Patch, SynthEngine, UnisonMode,
+    ModMatrixSlot, ModRoute, ModSource, OscParam, OscSlot, ParamId, Patch, Synth, UnisonMode,
     VoiceParam,
 };
 
 #[test]
 fn representative_one_layer_render_is_bit_identical() {
-    let mut engine = SynthEngine::<VOICE_PACKS, 4096>::new(48_000.0);
+    let mut engine = Synth::<VOICE_PACKS, 4096>::new(48_000.0);
     for (param, value) in [
         (ParamId::hesper_osc(OscSlot::Osc1, OscParam::Waveform), 2.0),
         (ParamId::hesper_osc(OscSlot::Osc1, OscParam::Shape), 0.37),

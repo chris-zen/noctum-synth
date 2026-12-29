@@ -7,9 +7,9 @@ use noctum_core::{
     control::{ControlMessage, LayerTarget, TransportCommand},
     sequencer::{BankEdit, KeySettings, NoteStep, PatternEdit, RowKind, RowSettings, RunMode},
 };
-use noctum_hesper::instrument::{ArpParam, ParamId, Patch, ProgramPatterns, SynthEngineWithMemory};
+use noctum_hesper::instrument::{ArpParam, ParamId, Patch, ProgramPatterns, SynthWithMemory};
 
-type Engine = SynthEngineWithMemory<Vec<f32>, VOICE_PACKS, 2>;
+type Engine = SynthWithMemory<Vec<f32>, VOICE_PACKS, 2>;
 
 const KEY: u8 = 48;
 

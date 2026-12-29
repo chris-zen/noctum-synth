@@ -2,7 +2,7 @@
 
 An engine renders a period either per sample on one thread, or in phases whose
 expensive part a host can spread over several threads. This chapter is the API
-for doing the latter. How the Rev2 engine cuts a period is described in
+for doing the latter. How Hesper's engine cuts a period is described in
 [Rendering a period](../instruments/hesper/engine-architecture.md#rendering-a-period).
 
 ## The parts
@@ -22,7 +22,7 @@ for doing the latter. How the Rev2 engine cuts a period is described in
 
 ## Using it from a host
 
-The Rev2 engine is a `PhasedEngine` when `noctum-hesper` is built with
+Hesper's engine is a `PhasedEngine` when `noctum-hesper` is built with
 `render-phases` (a default feature).
 
 ```rust,ignore

@@ -15,7 +15,7 @@
 //!    frame.
 //! 3. **Chains** (in parallel): a segment is divided into equal *slices* of at
 //!    most [`SLICE_FRAMES`] frames (unless the host sets another cap with
-//!    [`SynthEngineWithMemory::set_slice_frames`]), and every voice block and
+//!    [`SynthWithMemory::set_slice_frames`]), and every voice block and
 //!    every layer's effects go through them in order, as a [`Chain`] each:
 //!    - The voice blocks are [`noctum_core::voice::phases`]' [`BlockChain`]s,
 //!      which render each slice into their own buffers.
@@ -46,11 +46,11 @@ use noctum_core::{
 
 use crate::instrument::{
     EffectModulation, ProgramPatterns,
-    layer::{EVENTS_PER_FRAME, EffectsSection, LayerEngine, LayerEvent},
+    layer::{EVENTS_PER_FRAME, EffectsSection, Layer, LayerEvent},
     voice::{PatchModulation, PerformanceModulation, VoiceBlock, VoiceControl},
 };
 
-use super::{MIX_BUS_GAIN, SynthEngineWithMemory, patterns_of};
+use super::{MIX_BUS_GAIN, SynthWithMemory, patterns_of};
 
 /// Runs every chain on the calling thread.
 pub use noctum_core::jobs::SerialJobs as SerialExecutor;
@@ -236,7 +236,7 @@ impl<const LAYERS: usize> PeriodPlan<LAYERS> {
     #[inline(never)]
     fn add_frame<const PACKS: usize>(
         &mut self,
-        layer: &mut LayerEngine<PACKS>,
+        layer: &mut Layer<PACKS>,
         bank: Option<&PatternBank>,
         index: usize,
         frame: usize,
@@ -302,7 +302,7 @@ struct PlannedEvent {
 }
 
 impl<Memory, const PACKS: usize, const LAYERS: usize, Patterns>
-    SynthEngineWithMemory<Memory, PACKS, LAYERS, Patterns>
+    SynthWithMemory<Memory, PACKS, LAYERS, Patterns>
 where
     Memory: AsRef<[f32]> + AsMut<[f32]>,
     Patterns: BorrowMut<ProgramPatterns>,
@@ -599,7 +599,7 @@ where
 }
 
 impl<Memory, const PACKS: usize, const LAYERS: usize, Patterns> PhasedEngine
-    for SynthEngineWithMemory<Memory, PACKS, LAYERS, Patterns>
+    for SynthWithMemory<Memory, PACKS, LAYERS, Patterns>
 where
     Memory: AsRef<[f32]> + AsMut<[f32]>,
     Patterns: BorrowMut<ProgramPatterns>,

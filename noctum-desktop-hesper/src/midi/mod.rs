@@ -42,7 +42,7 @@ use noctum_hesper::{
 };
 
 use crate::{
-    engine::SynthEngineControl,
+    engine::SynthControl,
     midi::program_change::{ProgramInput, start_loader},
     patch_store,
 };
@@ -484,7 +484,7 @@ impl MidiOutputHandle {
 /// Lets the app's MIDI inputs reach Hesper: a [`MidiReceiver`] for each.
 #[derive(Clone)]
 pub struct MidiInput {
-    control: SynthEngineControl,
+    control: SynthControl,
     program_loader: Sender<rev2::ProgramChange>,
     folder: Arc<Path>,
 }
@@ -492,7 +492,7 @@ pub struct MidiInput {
 impl MidiInput {
     /// `folder` is Hesper's, for programs of its library. Starts the thread that
     /// loads them.
-    pub(crate) fn new(control: SynthEngineControl, folder: &Path) -> Self {
+    pub(crate) fn new(control: SynthControl, folder: &Path) -> Self {
         Self {
             program_loader: start_loader(control.clone(), folder.to_owned()),
             folder: folder.into(),
@@ -509,14 +509,14 @@ impl MidiInput {
 /// Hesper at one MIDI input port. What it hears goes to the engine and, for the
 /// UI, to the next [`crate::Hesper::tick`].
 pub struct MidiReceiver {
-    control: SynthEngineControl,
+    control: SynthControl,
     output: MidiOutputHandle,
     decoder: rev2::ControllerDecoder,
     programs: ProgramInput,
 }
 
 impl MidiReceiver {
-    fn new(control: SynthEngineControl, programs: ProgramInput) -> Self {
+    fn new(control: SynthControl, programs: ProgramInput) -> Self {
         Self {
             output: control.midi_output(),
             decoder: rev2::ControllerDecoder::default(),
@@ -576,7 +576,7 @@ fn is_own_sysex(message: &[u8]) -> bool {
 }
 
 /// The layer that a channel message is for in Multi Mode.
-fn layer_of(message: &[u8], control: &SynthEngineControl) -> Option<LayerId> {
+fn layer_of(message: &[u8], control: &SynthControl) -> Option<LayerId> {
     let channel = MidiChannel::from_index(*message.first()?);
     control.multi_mode()?.layer(channel)
 }
@@ -780,7 +780,7 @@ fn send_output_clock_mode(state: &mut OutputState) -> bool {
     send_messages(state, &messages[..len]);
     state.connection.is_some()
 }
-fn handle_midi_sysex(message: &[u8], control: &SynthEngineControl, programs: &ProgramInput) {
+fn handle_midi_sysex(message: &[u8], control: &SynthControl, programs: &ProgramInput) {
     let mut remaining = message;
     while let Some(start) = remaining.iter().position(|byte| *byte == 0xf0) {
         remaining = &remaining[start..];
@@ -796,11 +796,7 @@ fn handle_midi_sysex(message: &[u8], control: &SynthEngineControl, programs: &Pr
     }
 }
 
-fn handle_midi_sysex_message(
-    message: &[u8],
-    control: &SynthEngineControl,
-    programs: &ProgramInput,
-) {
+fn handle_midi_sysex_message(message: &[u8], control: &SynthControl, programs: &ProgramInput) {
     let Some(model) = message.get(2) else {
         eprintln!("Unsupported SysEx message");
         return;
@@ -858,7 +854,7 @@ fn handle_midi_sysex_message(
 
 fn respond_rev2_program_dump_request(
     message: &[u8],
-    control: &SynthEngineControl,
+    control: &SynthControl,
     programs: &ProgramInput,
 ) {
     if message.len() != rev2::REQUEST_PROGRAM_SYSEX_LEN {
@@ -885,7 +881,7 @@ fn respond_rev2_program_dump_request(
     }
 }
 
-fn respond_rev2_edit_buffer_dump_request(control: &SynthEngineControl) {
+fn respond_rev2_edit_buffer_dump_request(control: &SynthControl) {
     let stored = control.midi_output().cached_program().unwrap_or_default();
     let mut response = [0_u8; rev2::PROGRAM_EDIT_BUFFER_SYSEX_LEN];
     match rev2::encode::program_edit_buffer(&stored, &mut response) {
@@ -896,7 +892,7 @@ fn respond_rev2_edit_buffer_dump_request(control: &SynthEngineControl) {
 
 fn handle_midi_control(
     message: &[u8],
-    control: &SynthEngineControl,
+    control: &SynthControl,
     decoder: &mut rev2::ControllerDecoder,
 ) {
     let msg = match MidiMessage::try_from(message) {
@@ -967,7 +963,7 @@ fn handle_midi_control(
     }
 }
 
-fn dispatch_inbound_update(control: &SynthEngineControl, update: rev2::MidiUpdate) {
+fn dispatch_inbound_update(control: &SynthControl, update: rev2::MidiUpdate) {
     match update {
         rev2::MidiUpdate::Param {
             target,
@@ -1035,19 +1031,13 @@ mod tests {
     };
 
     use super::*;
-    use crate::engine::{
-        AudioCommand, MidiUiUpdate, SynthEngineBridge, create_synth_engine_bridge,
-    };
+    use crate::engine::{AudioCommand, MidiUiUpdate, SynthBridge, create_synth_engine_bridge};
     use noctum_hesper::instrument::{
         EnvId, EnvParam, FilterParam, GatedDestination, GatedStep, GlobalParam, LayerIndex,
         MultiMode, PolyLaneStep, PolyNote, PolyVelocity,
     };
 
-    fn handle_midi(
-        message: &[u8],
-        control: &SynthEngineControl,
-        decoder: &mut rev2::ControllerDecoder,
-    ) {
+    fn handle_midi(message: &[u8], control: &SynthControl, decoder: &mut rev2::ControllerDecoder) {
         if message.first() == Some(&0xf0) {
             handle_midi_sysex(message, control, &no_programs());
             return;
@@ -1085,7 +1075,7 @@ mod tests {
 
     /// What the app opens a port with.
     fn port(
-        bridge: &SynthEngineBridge,
+        bridge: &SynthBridge,
         name: &str,
         flags: &Arc<MidiInputFlags>,
         clock_mode: MidiClockMode,

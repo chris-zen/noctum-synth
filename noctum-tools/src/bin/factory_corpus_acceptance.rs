@@ -12,7 +12,7 @@ use noctum_core::{
     dsp::{FilterOversampling, FilterType},
 };
 use noctum_hesper::instrument::{
-    ControlMessage, GlobalParam, LayerId, LayerMode, Patch, SynthEngineWithMemory,
+    ControlMessage, GlobalParam, LayerId, LayerMode, Patch, SynthWithMemory,
     midi::{PROGRAM_DATA_SYSEX_LEN, decode},
 };
 
@@ -24,8 +24,8 @@ const EFFECT_SAMPLES_PER_LAYER: usize = 48_000 * 2;
 const NOTES: [u8; 4] = [48, 55, 64, 72];
 const FILTERS: [FilterType; 2] = [FilterType::OtaLite, FilterType::TransistorLadder];
 
-type ConstrainedEngine = SynthEngineWithMemory<Vec<f32>, { VOICE_PACKS }, 1>;
-type DesktopEngine = SynthEngineWithMemory<Vec<f32>, { VOICE_PACKS }, 2>;
+type ConstrainedEngine = SynthWithMemory<Vec<f32>, { VOICE_PACKS }, 1>;
+type DesktopEngine = SynthWithMemory<Vec<f32>, { VOICE_PACKS }, 2>;
 
 #[derive(Clone, Copy, Default)]
 struct Metrics {
@@ -42,7 +42,7 @@ struct Metrics {
 impl Metrics {
     fn observe<const LAYERS: usize>(
         &mut self,
-        engine: &SynthEngineWithMemory<Vec<f32>, { VOICE_PACKS }, LAYERS>,
+        engine: &SynthWithMemory<Vec<f32>, { VOICE_PACKS }, LAYERS>,
         output: &[f32],
         elapsed_ns: u128,
     ) {
@@ -265,7 +265,7 @@ fn measure_stored_mode_and_transitions(patch: &Patch, filter: FilterType) -> Met
 }
 
 fn render<const LAYERS: usize>(
-    engine: &mut SynthEngineWithMemory<Vec<f32>, { VOICE_PACKS }, LAYERS>,
+    engine: &mut SynthWithMemory<Vec<f32>, { VOICE_PACKS }, LAYERS>,
     blocks: usize,
 ) -> Metrics {
     let mut metrics = Metrics::default();

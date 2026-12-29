@@ -17,8 +17,7 @@ use noctum_core::{
 };
 use noctum_desktop_core::{queue::push_waiting, sequencer::SequencerPlaybackStatus};
 use noctum_selkie::{
-    GlobalParam, MAX_TIMBRES, Multi, ParamId, Patch, Program, SynthEngine, Zone,
-    midi::ALL_SOUND_OFF,
+    GlobalParam, MAX_TIMBRES, Multi, ParamId, Patch, Program, Synth, Zone, midi::ALL_SOUND_OFF,
 };
 
 const COMMAND_QUEUE_CAPACITY: usize = 256;
@@ -45,9 +44,9 @@ pub enum EngineCommand {
 }
 
 /// Does `command` to the engine. Patterns that it is done with wait in it, see
-/// [`SynthEngine::take_used_patterns`].
+/// [`Synth::take_used_patterns`].
 pub(crate) fn apply_command<Memory: AsMut<[f32]>>(
-    engine: &mut SynthEngine<Memory, Box<PatternBank>>,
+    engine: &mut Synth<Memory, Box<PatternBank>>,
     command: EngineCommand,
 ) {
     match command {

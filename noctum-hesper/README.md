@@ -7,7 +7,7 @@ Noctum Hesper, a polysynth based on the Prophet Rev2's architecture, built on
 
 | Module | Contents |
 | --- | --- |
-| [`instrument`](src/instrument) | Hesper: a sixteen-voice, two-layer subtractive synthesizer. Hosts use `instrument::{SynthEngine, ControlMessage, ParamId, Patch}`. |
+| [`instrument`](src/instrument) | Hesper: a sixteen-voice, two-layer subtractive synthesizer. Hosts use `instrument::{Synth, ControlMessage, ParamId, Patch}`. |
 | [`prophet_08`](src/prophet_08) | Not an instrument: decodes a Prophet '08 program dump into a Hesper `Patch`, so it depends on `instrument`. |
 | [`program`](src/program.rs) | Glue above both: a program dump is a Rev2 or a Prophet '08 program. |
 
@@ -26,10 +26,10 @@ instrument would be another crate next to this one (see
 | [`midi/`](src/instrument/midi) | CC and NRPN codec, program SysEx to and from `StoredProgram`, and what a Bank Select and Program Change load |
 | [`sequencer/`](src/instrument/sequencer) | The two sequences of a Rev2 program, and their conversion to and from patterns |
 | [`voice/`](src/instrument/voice) | Per-block signal chain: `VoiceDriver`, `VoiceBlock`, modulation, source engines, filter, amplifier, pan, envelopes, LFOs |
-| [`layer.rs`](src/instrument/layer.rs) | `LayerEngine`: a layer's patch, arpeggiator, patterns and effects around the shared `NotePlayer` |
+| [`layer.rs`](src/instrument/layer.rs) | `Layer`: a layer's patch, arpeggiator, patterns and effects around the shared `NotePlayer` |
 | [`control.rs`](src/instrument/control.rs) | The Rev2's enums to and from the numbers of the shared `ControlMessage` |
 | [`global_param.rs`](src/instrument/global_param.rs) | `GlobalParam`: layer mode, split point, volume, filter model and other parameters of the whole instrument, described by `GLOBAL_PARAMS` |
-| [`engine.rs`](src/instrument/engine.rs) | `SynthEngine`: top-level render loop and master volume |
+| [`engine.rs`](src/instrument/engine.rs) | `Synth`: top-level render loop and master volume |
 | [`engine/layer_setup.rs`](src/instrument/engine/layer_setup.rs) | Normal, Stack, Split and Multi Mode as the layers' zones: keys, MIDI channels and voices |
 | [`patterns.rs`](src/instrument/patterns.rs) | `ProgramPatterns`: the patterns of both layers, in memory of the host |
 | [`layer/pattern.rs`](src/instrument/layer/pattern.rs) | The layer's patterns (`noctum_core::sequencer`): their notes, keys, edits and switches, and what their parameter rows move |
@@ -37,17 +37,17 @@ instrument would be another crate next to this one (see
 | [`engine/phases.rs`](src/instrument/engine/phases.rs), [`layer/phases.rs`](src/instrument/layer/phases.rs) | Rendering a period in phases (`render-phases`): period plan, segments, effects chains; the voice block chains are `noctum_core::voice::phases` |
 
 The public entry point for hosts is
-[`rev2::SynthEngine`](src/instrument/engine.rs). Parameter and performance changes
+[`rev2::Synth`](src/instrument/engine.rs). Parameter and performance changes
 arrive as `ControlMessage` values; patch layout and
 defaults live in [`rev2::patch`](src/instrument/patch.rs).
 
 ## Quick start
 
 ```rust
-use noctum_hesper::instrument::{FilterParam, ParamId, SynthEngine};
+use noctum_hesper::instrument::{FilterParam, ParamId, Synth};
 
 let sample_rate = 44_100.0;
-let mut engine = SynthEngine::new(sample_rate);
+let mut engine = Synth::new(sample_rate);
 
 engine.set_param(ParamId::Filter(FilterParam::Cutoff), 4_000.0); // Hz
 engine.note_on(57, 0.9);
@@ -81,7 +81,7 @@ and `prophet_08` are always compiled. The default features are `wide-4`,
 
 ## Tests and benchmarks
 
-Some integration tests construct a large `SynthEngine` on the stack. Raise the
+Some integration tests construct a large `Synth` on the stack. Raise the
 Rust thread stack with `RUST_MIN_STACK` (at least 16 MiB) or they abort with a
 stack overflow:
 

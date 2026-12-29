@@ -1,17 +1,11 @@
-# Application: Development Harness
+# The Desktop App
 
-Noctum (`noctum-desktop`) is the desktop development harness for the synthesizer: one
-window for every instrument: the Prophet Rev2 and [Selkie](selkie.md). It is for
-auditioning patches, testing MIDI behavior, selecting devices, and watching
-real-time analysis while the engine evolves. It is deliberately not positioned
-as the end-user product or a reusable host SDK.
-
-The application uses `eframe` and `egui` for its UI, CPAL for real-time audio,
-and `midir` for MIDI input and output. It saves patch and settings state between
-runs and shows live voice and timing status. A setting in the config file that
-this build cannot read, such as a filter model added by a newer build, falls
-back to its default for the run, is reported on the console, and is written
-back unchanged when the config is saved. So is one it does not know at all.
+One window plays every instrument: [Hesper](../instruments/hesper/overview.md) and
+[Selkie](../instruments/selkie/overview.md). This page is what they share;
+[Hesper on the Desktop](../instruments/hesper/desktop.md) and
+[Selkie on the Desktop](../instruments/selkie/desktop.md) have each one's controls.
+To start it, see the [quick start](../overview.md#quick-start-on-a-computer).
+A setting in the config file that a build does not know is kept as it is.
 
 ## Main views
 
@@ -38,11 +32,11 @@ takes.
   load/save/send, layer mode (Normal, Stack, or Split), and sequencer transport
   shared with the Sequencer view.
 - **Sequencer** is for writing, recording and playing the patterns of a layer.
-  [Sequencers](../instruments/hesper/sequencers.md#desktop-editor)
+  [Sequencers](../features/sequencer.md#desktop-editor)
   describes the editor and its keys.
 - **Settings** configures how the harness talks to the outside world: MIDI,
   audio devices, sample rate, and host preferences. Start here when wiring
-  controllers, a Rev2-compatible device, or comparing hardware audio against
+  controllers, a hardware synth, or comparing hardware audio against
   the software engine.
 - **Analysis** is a detached viewport for spectrum and signal inspection (see
   below). Its open state and geometry are restored between runs.
@@ -147,7 +141,7 @@ Nothing plays while a text field has focus or while Cmd, Ctrl or Alt is held.
 The first part of Settings is the app's: MIDI ports and clock, audio devices and
 sample rate, the optional MCP server that
 lets an AI client design sounds (see [AI Sound Design](mcp.md)), and the theme.
-Below it, under the name of the instrument, are the settings of that. The Prophet Rev2 has
+Below it, under the name of the instrument, are the settings of that. Hesper has
 Multi Mode, filter oversampling and voicing, the reverb algorithm, the modulation
 rate (sample rate divided by 1 to 128) and the number of
 [render threads](#render-threads).
@@ -170,7 +164,7 @@ channel releases held notes.
 
 **Patches** lets an input load programs: with a SysEx dump, or with
 [Bank Select and Program Change](../instruments/hesper/midi-spec.md#program-change-on-the-desktop)
-on its channel, which pick a patch from the Rev2 factory banks of the library.
+on its channel, which pick a patch from the Rev2 factory banks of Hesper's library.
 **Control** has no effect on these. One undo brings back what a Program Change
 replaced.
 
@@ -197,7 +191,7 @@ selected one, and its knobs change nothing.
 | Bank Select and Program Change | With **Patches** | Moved to the output's channel |
 | The same, on a channel the input does not listen to | No | No |
 | The same, in Multi Mode | From the two channels of the layers | Layer A's on the output's channel, layer B's on the next; after 16 comes 1 |
-| SysEx | With **Patches** | Only what the selected instrument's hardware reads: for the Rev2 that of the Rev2 or the Prophet '08, for Selkie its own |
+| SysEx | With **Patches** | Only what the selected instrument's hardware reads: for Hesper that of the Rev2 or the Prophet '08, for Selkie its own |
 | Clock, Start, Continue and Stop | From the clock source, as Slave | From the clock source, unless the app is Master |
 | Other system messages | No | As they are |
 | Anything from the synth's own input | As above | No |
@@ -223,57 +217,17 @@ MIDI input marked as the clock source and shows the live effective BPM in the
 Sequencer bar without overwriting the patch's local BPM; Off or Master restores
 that editable local value.
 
-**MIDI Output Clock**, which only the Rev2 has, configures a connected Rev2-compatible device through
+**MIDI Output Clock**, which only Hesper has, configures a connected Rev2-compatible device through
 global NRPN 4099. Off, Slave, and Slave No S/S are active; Master and Slave
 Thru are future work and disabled for Daisy. Realtime messages can be used
-locally, forwarded, or both. In harness Master mode, incoming realtime clock
+locally, forwarded, or both. In Master mode, incoming realtime clock
 is not forwarded, so a second clock stream cannot compete with the generated
 one. The desired output mode and patch are replayed after output reconnection.
 
-## Threading model
+## Render threads
 
-The user interface and MIDI callbacks do not manipulate the sound engine
-directly. They write control events into a bounded `rtrb` ring buffer. The
-CPAL audio callback drains those events, renders audio, and sends lightweight
-feedback to the UI and analysis view. Parameter changes decoded from MIDI are
-also copied into a second bounded queue. The UI drains that queue once per
-frame to mirror the same value in its controls without sending it back to the
-engine a second time.
-
-A MIDI Program Change needs a file from the library. The MIDI callback passes it
-to a thread of its own, which reads the patch and then sends it to both queues, so
-notes keep playing meanwhile.
-
-```mermaid
-flowchart LR
-    UI["egui parameter UI"]
-    MIDI["MIDI input"]
-    MIDIOut["MIDI output"]
-    Queue["Control ring buffer"]
-    UIQueue["MIDI-to-UI update ring buffer"]
-    Audio["CPAL audio callback"]
-    Engine["SynthEngine"]
-    Feedback["Feedback capture"]
-    Analysis["Analysis viewport"]
-
-    UI --> Queue
-    UI --> MIDIOut
-    MIDI --> Queue
-    MIDI --> UIQueue
-    UIQueue --> UI
-    Queue --> Audio
-    Audio --> Engine
-    Engine --> Audio
-    Audio --> Feedback
-    Feedback --> Analysis
-```
-
-### Render threads
-
-The callback's thread belongs to the audio system. With more than one render
-thread (**Settings > Prophet Rev2 > Render Threads**), it shares the voices and
-effects of each period with threads of the app's own and waits until all are
-done. The output is the same, bit for bit, whatever the number.
+With more than one render thread (**Settings > Hesper > Render Threads**), the voices and
+effects share the work of several processor cores. The sound is the same whatever the number.
 
 | Choice | Live sound |
 |---|---|
@@ -281,50 +235,15 @@ done. The output is the same, bit for bit, whatever the number.
 | **1 (serial)** | The callback renders alone |
 | **2** to **4** | That many, on any system, as far as the machine has cores |
 
-A change takes effect with **Apply changes**, which restarts the audio. The
-renders of the [MCP tools](mcp.md) use the same setting; they have no deadline,
-so Auto uses several threads there on every system.
-
-The callback can only wait for threads that run when it does:
-
-- **macOS**: the threads join the workgroup of the device's IO thread and take
-  its time constraint. They need no permission. Threads cannot be pinned to
-  cores. The workgroup is what matters: without it, two threads took longer
-  than one.
-- **Linux and Windows**: `cpal` runs the callback at normal priority unless its
-  `realtime` feature is on, which this app does not set. The render threads
-  have the same priority. Any busy program can then delay one of several
-  threads as it can delay the one, so Auto stays at 1. Several threads by
-  default need that feature, and the same promotion (`SCHED_FIFO` or RTKit,
-  MMCSS on Windows) for the render threads.
-
-Measured in the app on an M1 Max with the costliest patch
-(`rev2::stress::Torture`, stacked layers), 512 frames at 48 kHz (10.67 ms), the
-sequencer and analysis views drawing:
-
-| Threads | Render average | Longest callback |
-|---|---|---|
-| 1 | 2.33 ms | 2.45 ms |
-| 2, outside the workgroup | 3.07 ms | 3.64 ms |
-| 2 | 1.21 ms | 1.44 ms |
-| 3 (Auto) | 0.86 ms | 0.99 ms |
-| 4 | 0.86 ms | 2.54 ms |
-
-No callback was late in any row. With compilers and tests using every core for
-two minutes, still none was late with 1 thread or Auto (longest 2.98 ms and
-4.10 ms). Threads in the workgroup but without the time constraint made 6 of
-5823 callbacks late, which is why they take both.
-
-A light patch gains nothing. With four notes of the default patch the average
-is about 1.4 ms either way, and the longest callback is 3.8 ms with Auto
-against 1.9 ms with 1 thread: the cores clock down and the threads have to wake
-up. The extra threads are room for heavy patches.
+A change takes effect with **Apply changes**, which restarts the audio. A light patch gains
+nothing; the extra threads are room for heavy ones. How it works is in
+[Desktop App Internals](../../developers/apps/desktop-internals.html).
 
 ## Analysis window
 
 Open the window with the **Analysis** button in the top bar. It is a
 detached egui viewport with three tabs: Real Time, which every instrument has, and
-two that are there while the Rev2 is selected. Only **Real Time** consumes live audio
+two that are there while Hesper is selected. Only **Real Time** consumes live audio
 from the engine; the design tabs render offline probes used while developing
 DSP.
 
@@ -382,10 +301,10 @@ resonances use a sine-probe measurement instead of a small impulse.
 
 ## MIDI
 
-The Rev2 MIDI handling (CC and NRPN input, SysEx program import, output
+Hesper's MIDI handling (CC and NRPN input, SysEx program import, output
 synchronisation) is described with the instrument, in
 [MIDI Handling and Preset Import](../../developers/instruments/hesper/midi-handling.html), and
-Selkie's with [its page](selkie.md#midi).
+Selkie's with [its page](../instruments/selkie/midi.md).
 
 ## Running it
 
@@ -411,7 +330,7 @@ window was left (the instrument, its place, the view, the source, **Keys** and t
 analysis). Only
 your user account can read the settings files.
 
-The Rev2's own files are in a `prophet-rev2/` folder inside it: `config.json`
+Hesper's own files are in a `hesper/` folder inside it: `config.json`
 (Multi Mode, the engine choices, and how the patch browser and the design views
 were left), the autosaved patch
 (`patch.json`), saved patches (`patches/`), the history (`history.json`),
@@ -424,8 +343,10 @@ left as it is.
 
 ### Going back to an older build
 
-Older builds had MIDI, the MCP server and the window in `prophet-rev2/config.json`.
-The first start of this one copies them to `desktop.json` and leaves the old
+Older builds named these folders `prophet-rev2/` and `chimera/`; the first start of this
+one renames them, and Selkie's `.chimera` patches to `.selkie`, so an older build no longer
+finds them. Older builds also had MIDI, the MCP server and the window in the instrument's
+`config.json`. The first start copies them to `desktop.json` and leaves the old
 entries where they are. From then on each side has its own: an older build starts
 with the settings it had last, and what is changed there does not come over to this
 one. The audio devices, the sample rate and the theme are the same for both.
@@ -438,7 +359,7 @@ A folder that this build made from nothing has no old entries. An older build st
 there with its defaults, and does not keep how its analysis window was left.
 
 Settings from before there were folders for instruments (one `config.json` at the
-top) are not read; old patches can be moved into `prophet-rev2/` by hand.
+top) are not read; old patches can be moved into `hesper/` by hand.
 
 ### Patch folders
 

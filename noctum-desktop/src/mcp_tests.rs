@@ -23,7 +23,7 @@ use noctum_desktop_core::{
     midi::offline::OfflinePorts,
     render::RenderBridge,
 };
-use noctum_desktop_hesper::SynthEngineAudio;
+use noctum_desktop_hesper::SynthAudio;
 
 use crate::{
     app::{App, Audio},
@@ -374,7 +374,7 @@ struct Noctum {
     screen: Screen,
     app: App,
     frame: eframe::Frame,
-    engine: SynthEngineAudio,
+    engine: SynthAudio,
 }
 
 impl Noctum {

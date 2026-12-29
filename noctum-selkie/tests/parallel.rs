@@ -5,14 +5,14 @@ use noctum_core::{
     sequencer::PatternBank,
 };
 use noctum_parallel::{ParallelEngine, PoolConfig};
-use noctum_selkie::{FACTORY_PATCHES, ParamId, Patch, SynthEngine, VOICES, delay_memory_len};
+use noctum_selkie::{FACTORY_PATCHES, ParamId, Patch, Synth, VOICES, delay_memory_len};
 
 const SAMPLE_RATE: f32 = 48_000.0;
 /// Host buffers of the sizes a callback may ask for, in frames: within a
 /// segment, a whole one, and more than one.
 const BUFFERS: [usize; 6] = [1, 37, 256, 512, 5, 1023];
 
-type Engine = SynthEngine<Vec<f32>, Box<PatternBank>>;
+type Engine = Synth<Vec<f32>, Box<PatternBank>>;
 
 fn engine(patch: &Patch) -> Engine {
     let memory = vec![0.0; delay_memory_len(SAMPLE_RATE)];

@@ -11,15 +11,14 @@ mod golden;
 
 use noctum_core::{VOICE_PACKS, dsp::FilterOversampling};
 use noctum_hesper::instrument::{
-    ControlMessage, GlobalParam, LayerId, LayerTarget, Program, SynthEngineWithMemory,
-    TransportCommand,
+    ControlMessage, GlobalParam, LayerId, LayerTarget, Program, SynthWithMemory, TransportCommand,
     midi::{PROGRAM_DATA_SYSEX_LEN, decode},
 };
 
 use executor::{Executor, Renderer};
 use golden::{Golden, RenderHash};
 
-type Engine = SynthEngineWithMemory<Vec<f32>, VOICE_PACKS, 2>;
+type Engine = SynthWithMemory<Vec<f32>, VOICE_PACKS, 2>;
 
 const FACTORY_SYSEX: &[u8] =
     include_bytes!("../../../reference/prophet-rev2/factory-programs/Rev2_Programs_v1.0.syx");

@@ -11,7 +11,7 @@ use noctum_core::{
 use crate::instrument::{
     EffectModulation,
     effects::EffectsState,
-    layer::LayerEngine,
+    layer::Layer,
     voice::{PatchModulation, PerformanceModulation},
 };
 
@@ -32,7 +32,7 @@ pub(crate) struct EffectsSection<'a> {
     last_modulation: &'a mut EffectModulation,
 }
 
-impl<const PACKS: usize> LayerEngine<PACKS> {
+impl<const PACKS: usize> Layer<PACKS> {
     /// The values of the pattern's rows, if they changed since the last call.
     pub(crate) fn take_changed_row_values(&mut self) -> Option<&RowValues> {
         self.pattern.take_changed_values()

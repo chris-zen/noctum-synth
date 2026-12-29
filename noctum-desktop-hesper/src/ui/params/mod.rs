@@ -13,7 +13,7 @@ mod view;
 
 use noctum_hesper::instrument::{LayerPatch, ParamId};
 
-use crate::engine::SynthEngineControl;
+use crate::engine::SynthControl;
 
 #[cfg(test)]
 pub(crate) use effects::effects_module;
@@ -24,7 +24,7 @@ pub use view::show;
 /// Sets a parameter in the layer on screen and in the engine.
 pub(crate) fn apply_param(
     layer: &mut LayerPatch,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
     param: ParamId,
     value: f32,
 ) {

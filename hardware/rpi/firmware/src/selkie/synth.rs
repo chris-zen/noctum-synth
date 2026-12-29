@@ -6,12 +6,12 @@ use noctum_core::{
     jobs::{JobRunner, PhasedEngine},
     sequencer::PatternBank,
 };
-use noctum_selkie::{GlobalParam, SynthEngine, delay_memory_len, midi::RESET};
+use noctum_selkie::{GlobalParam, delay_memory_len, midi::RESET};
 use noctum_selkie_panel::{Feed, PatchMirror, UiStatus};
 
 use crate::selkie::{Command, Programs, programs::Loaded, programs::USER_BANK};
 
-type Engine = SynthEngine<Box<[f32]>, Box<PatternBank>>;
+type Engine = noctum_selkie::Synth<Box<[f32]>, Box<PatternBank>>;
 
 pub struct Synth {
     engine: Box<Engine>,

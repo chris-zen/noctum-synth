@@ -19,12 +19,12 @@ use std::path::PathBuf;
 
 use noctum_core::{VOICE_PACKS, dsp::FilterType};
 use noctum_hesper::instrument::{
-    Patch, SynthEngineWithMemory,
+    Patch, SynthWithMemory,
     midi::{PROGRAM_DATA_SYSEX_LEN, decode},
     voice::SourceEngineKind,
 };
 
-type Engine = SynthEngineWithMemory<Vec<f32>, { VOICE_PACKS }, 1>;
+type Engine = SynthWithMemory<Vec<f32>, { VOICE_PACKS }, 1>;
 
 const SAMPLE_RATE: f32 = 48_000.0;
 const HOLD_FRAMES: usize = 48_000;

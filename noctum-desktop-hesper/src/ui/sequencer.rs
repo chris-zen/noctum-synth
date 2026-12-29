@@ -19,7 +19,7 @@ use noctum_hesper::instrument::{
 };
 
 use crate::{
-    engine::SynthEngineControl,
+    engine::SynthControl,
     ui::params::{layer_control_bar, layer_index},
 };
 
@@ -32,7 +32,7 @@ pub fn show(
     view: &mut PatternView,
     patch: &mut Program,
     edit_layer: &mut LayerId,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
     layer_playback: LayerPlaybackStatus,
     playback: [SequencerPlaybackStatus; 2],
     muted: bool,
@@ -48,7 +48,7 @@ pub fn show(
 /// them.
 pub struct HesperSequencer<'a> {
     patch: &'a mut Program,
-    engine: &'a SynthEngineControl,
+    engine: &'a SynthControl,
     playback: [SequencerPlaybackStatus; 2],
     muted: bool,
 }
@@ -56,7 +56,7 @@ pub struct HesperSequencer<'a> {
 impl<'a> HesperSequencer<'a> {
     pub fn new(
         patch: &'a mut Program,
-        engine: &'a SynthEngineControl,
+        engine: &'a SynthControl,
         playback: [SequencerPlaybackStatus; 2],
     ) -> Self {
         Self {
@@ -199,7 +199,7 @@ mod tests {
     use noctum_desktop_core::sequencer::{PatternKey, PatternView, SequencerHost};
     use noctum_hesper::instrument::ControlMessage;
 
-    use crate::engine::{AudioCommand, SynthEngineAudio, create_synth_engine_bridge};
+    use crate::engine::{AudioCommand, SynthAudio, create_synth_engine_bridge};
 
     use super::*;
 
@@ -289,10 +289,7 @@ mod tests {
     }
 
     /// Applies to `played` the pattern edits that reached the engine.
-    fn drain(
-        audio: &mut SynthEngineAudio,
-        played: &mut noctum_hesper::instrument::ProgramPatterns,
-    ) {
+    fn drain(audio: &mut SynthAudio, played: &mut noctum_hesper::instrument::ProgramPatterns) {
         audio.control.drain(|command| {
             if let AudioCommand::Control(ControlMessage::EditPattern { target, edit }) = command {
                 let layer = LayerId::from_target(target, LayerId::A).unwrap();

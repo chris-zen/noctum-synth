@@ -23,7 +23,7 @@ use noctum_desktop_core::{
     midi::offline::{OfflinePorts, PortEvent},
     render::RenderBridge,
 };
-use noctum_desktop_hesper::{SynthEngineAudio, SynthEngineBridge};
+use noctum_desktop_hesper::{SynthAudio, SynthBridge};
 use noctum_hesper::{
     instrument::{Patch, StoredProgram, midi as hesper},
     prophet_08::midi as p08,
@@ -576,8 +576,8 @@ struct Noctum {
     screen: Screen,
     app: App,
     frame: eframe::Frame,
-    bridge: SynthEngineBridge,
-    engine: SynthEngineAudio,
+    bridge: SynthBridge,
+    engine: SynthAudio,
     log: String,
 }
 

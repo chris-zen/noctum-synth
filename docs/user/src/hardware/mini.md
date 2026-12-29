@@ -1,24 +1,30 @@
-# Mini (In Development)
+# Noctum Mini
 
-**Instruments:** [Prophet Rev2](../instruments/hesper/overview.md) (16 voices) or [Selkie](../apps/selkie.md) (mono) · **Platform:** Orange Pi Zero 2W
+The Mini is an [Orange Pi Zero 2W](../../developers/platforms/orange-pi.html)
+(1 GB) with the same screen and encoders as the Micro. It plays
+[Hesper](../instruments/hesper/overview.md) or
+[Selkie](../instruments/selkie/overview.md) with 16 voices at 48 kHz. It is
+**in development**.
 
-A small Linux-board model between Micro and Pro, being evaluated on the Orange
-Pi Zero 2W (1 GB). It runs as a Buildroot appliance image with the `noctum`
-userspace firmware; see the
-[Orange Pi build and recovery guide](../../developers/platforms/orange-pi.html).
+## Choosing the instrument
 
-## Instruments
+Settings > **Synth** > Instrument, then Apply. It changes at once, and each
+instrument keeps its own sound and programs.
 
-The player chooses the instrument on the panel, under Settings > Synth. The
-change takes effect at once, and each instrument keeps its own sound and
-programs ([details](../../../../hardware/orange-pi/README.md#instruments)).
+## Settings
 
-## Audio
+| Tab | Has |
+| --- | --- |
+| Synth | The instrument |
+| Audio | Output (onboard or USB); Hesper's filter oversampling |
+| MIDI | Input and channel; Hesper's Multi Mode |
+| Remote | A MIDI controller in place of the [encoders](../playing/front-panel.md#without-encoders) |
+| Patches | Autoload: load each program as the cursor lands on it |
+| Network | Wi-Fi setup, addresses, disconnect |
+| System | Reboot |
 
-Sixteen voices for the Rev2. The internal engine and the output both run at **48 kHz**, so no
-half-band interpolator sits between them.
-
-Physical I/O remains TBD until on-device performance evaluation completes.
+The value encoders turn the choice above them. Choices that are costly to change
+wait for **Apply**, under the fourth encoder.
 
 ## First boot on the Orange Pi Zero 2W
 
@@ -78,10 +84,3 @@ The setup hotspot and USB setup-code command were verified on the Orange Pi
 dev hardware, with automatic sign-in on Android. The production image builds
 with the same portal and awaits a hardware boot test. It has no SSH, so its
 onboarding needs a per-unit printed QR code or a future on-device screen.
-
-## Earlier targets (discarded)
-
-- **Raspberry Pi Zero 2 W** was the first Mini target. It was dropped because it
-  is hard to source. The Buildroot images and `noctum` firmware for it remain
-  under [`hardware/rpi/`](../../../../hardware/rpi) (see the
-  [Raspberry Pi guide](../../developers/platforms/rpi.html)).

@@ -2,12 +2,19 @@
 
 use std::{collections::BTreeMap, fmt::Write as _, fs, path::PathBuf};
 
-use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
+use embedded_graphics::{
+    pixelcolor::{Rgb565, Rgb888},
+    prelude::*,
+};
+use noctum_panel::views::status_bar::STATUS_BAR_HEIGHT;
 
 use crate::stage::WIDTH;
 
 /// Writes the files instead of checking them.
 const UPDATE: &str = "UPDATE_GOLDEN";
+/// Saves every picture as PNG under `target/hesper-screens/`, for the user guide.
+const SAVE: &str = "SAVE_SCREENS";
+const PICTURES: &str = "../target/hesper-screens";
 
 pub struct Ledger {
     file: &'static str,
@@ -44,6 +51,9 @@ impl Ledger {
             !self.found.iter().any(|(found, _)| *found == name),
             "{name} is used twice"
         );
+        if std::env::var_os(SAVE).is_some() {
+            save_png(&name, picture);
+        }
         if !self.update && self.expected.get(&name) != Some(&hash) {
             let path = write_picture(self.file, &name, picture);
             self.wrong.push(format!("{name}, see {}", path.display()));
@@ -121,6 +131,30 @@ fn path_of(file: &str) -> PathBuf {
 fn parse(line: &str) -> (String, u64) {
     let (name, hash) = line.split_once('\t').expect("a name, a tab and a hash");
     (name.into(), u64::from_str_radix(hash, 16).unwrap())
+}
+
+fn save_png(name: &str, pixels: &[Rgb565]) {
+    let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(PICTURES);
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join(format!("{}.png", name.replace(['/', ' '], "-")));
+    // A screen's frame leaves the status bar's rows empty: cut them off.
+    let bar = STATUS_BAR_HEIGHT as usize * WIDTH;
+    let empty = pixels.len() > bar && pixels[..bar].iter().all(|&it| it == pixels[0]);
+    let pixels = if empty { &pixels[bar..] } else { pixels };
+    let file = std::io::BufWriter::new(fs::File::create(path).unwrap());
+    let height = (pixels.len() / WIDTH) as u32;
+    let mut encoder = png::Encoder::new(file, WIDTH as u32, height);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    let bytes: Vec<u8> = pixels
+        .iter()
+        .flat_map(|&pixel| {
+            let color = Rgb888::from(pixel);
+            [color.r(), color.g(), color.b()]
+        })
+        .collect();
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&bytes).unwrap();
 }
 
 fn write_picture(file: &str, name: &str, pixels: &[Rgb565]) -> PathBuf {

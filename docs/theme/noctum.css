@@ -7,3 +7,9 @@ html.navy .content h2{border-bottom:1px solid #223041;padding-bottom:.3em}
 html.navy .menu-title{letter-spacing:.24em;text-transform:uppercase;font-size:1.3rem;font-weight:700}
 html.navy pre>code.hljs{border:1px solid #223041;border-radius:10px;background:#121922}
 html.navy .sidebar .chapter li{line-height:1.9em}
+
+/* Pictures of the front panel, at its own size. */
+.screens { display: flex; flex-wrap: wrap; gap: 16px; margin: 1.5em 0; }
+.screens figure { margin: 0; width: 320px; max-width: 100%; }
+.screens img { display: block; width: 100%; border: 1px solid var(--table-border-color); border-radius: 6px; }
+.screens figcaption { margin-top: 4px; font-size: 0.85em; opacity: 0.75; }

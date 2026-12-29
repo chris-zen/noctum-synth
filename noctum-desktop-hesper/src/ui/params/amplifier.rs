@@ -14,7 +14,7 @@ use noctum_hesper::instrument::{
 };
 
 use crate::{
-    engine::SynthEngineControl,
+    engine::SynthControl,
     ui::{
         params::apply_param,
         widgets::{param_knob_f32, param_knob_f32_custom},
@@ -23,11 +23,7 @@ use crate::{
 
 const AMP_GRID_WIDTH: f32 = 320.0;
 
-pub(crate) fn amplifier_module(
-    ui: &mut egui::Ui,
-    layer: &mut LayerPatch,
-    engine: &SynthEngineControl,
-) {
+pub(crate) fn amplifier_module(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthControl) {
     fixed_panel_scroll(ui, "amp_grid_scroll", AMP_GRID_WIDTH, |ui| {
         egui::Grid::new("amp_grid")
             .num_columns(5)

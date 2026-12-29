@@ -4,7 +4,7 @@
 
 use std::ops::{Deref, DerefMut};
 
-use noctum_hesper::instrument::SynthEngineWithMemory;
+use noctum_hesper::instrument::SynthWithMemory;
 #[cfg(feature = "render-phases")]
 use noctum_parallel::{ParallelEngine, PoolConfig};
 
@@ -69,8 +69,8 @@ impl Executor {
     /// The engine, ready to render as this executor does.
     pub fn wrap<Memory, const PACKS: usize, const LAYERS: usize>(
         self,
-        engine: SynthEngineWithMemory<Memory, PACKS, LAYERS>,
-    ) -> Renderer<SynthEngineWithMemory<Memory, PACKS, LAYERS>>
+        engine: SynthWithMemory<Memory, PACKS, LAYERS>,
+    ) -> Renderer<SynthWithMemory<Memory, PACKS, LAYERS>>
     where
         Memory: AsRef<[f32]> + AsMut<[f32]>,
     {
@@ -100,7 +100,7 @@ pub enum Renderer<E> {
 }
 
 impl<Memory, const PACKS: usize, const LAYERS: usize>
-    Renderer<SynthEngineWithMemory<Memory, PACKS, LAYERS>>
+    Renderer<SynthWithMemory<Memory, PACKS, LAYERS>>
 where
     Memory: AsRef<[f32]> + AsMut<[f32]>,
 {

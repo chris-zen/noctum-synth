@@ -4,7 +4,7 @@ use noctum_desktop_core::patches::bar::patch_bar;
 use noctum_hesper::instrument::Program;
 
 use crate::{
-    engine::SynthEngineControl,
+    engine::SynthControl,
     patch_player::{HesperPlayer, PatchDeck},
 };
 
@@ -23,7 +23,7 @@ pub(crate) fn patch_control_bar(
 /// The Send button. `Some` once it was used, with why that failed.
 fn send_button(
     ui: &mut egui::Ui,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
     patch: &Program,
     midi_output_port: Option<&str>,
 ) -> Option<Result<(), String>> {
@@ -42,7 +42,7 @@ fn send_button(
     Some(send_program(engine, patch, port))
 }
 
-fn send_program(engine: &SynthEngineControl, patch: &Program, port: &str) -> Result<(), String> {
+fn send_program(engine: &SynthControl, patch: &Program, port: &str) -> Result<(), String> {
     // The port may have come back since it was last tried.
     let sent = engine.send_midi_program(patch)
         || (engine.set_midi_output_port(Some(port)) && engine.send_midi_program(patch));

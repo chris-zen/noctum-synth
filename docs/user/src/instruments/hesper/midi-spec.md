@@ -15,7 +15,7 @@ internal patch format as Rev2 programs. Hardware stores both decoded layers in
 banks 4–5 (mapped from P08 banks 0–1). See [Prophet '08
 Compatibility](#prophet-08-compatibility) below.
 
-See [Factory Presets](factory-presets.md) for instructions on loading the
+See [Factory Presets](patches.md) for instructions on loading the
 official Sequential factory sound banks into hardware program memory.
 
 ## Protocol Overview
@@ -59,7 +59,7 @@ restores the latest patch BPM.
 Slave Thru retransmits Timing Clock on MIDI output. Song Position Pointer is
 ignored.
 
-[Patterns](sequencers.md#patterns) follow Start/Continue/Stop only in modes that
+[Patterns](../../features/sequencer.md#patterns) follow Start/Continue/Stop only in modes that
 accept transport. Start restarts at step 1, Stop ends their notes and keeps the
 position, and Continue resumes there. A pattern that keys start follows
 Timing Clock but ignores transport.
@@ -269,7 +269,7 @@ those events against its own state.
 ### Sequencer NRPNs
 
 These are the Rev2's own sequences, which the synth
-[turns into patterns](sequencers.md#rev2-sequences). The desktop app sends and
+[turns into patterns](../../features/sequencer.md#rev2-sequences). The desktop app sends and
 receives them. The Daisy and the Mini follow only 180 and take sequences from whole
 programs.
 

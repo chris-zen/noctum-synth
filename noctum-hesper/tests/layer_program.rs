@@ -19,12 +19,12 @@ use noctum_core::{
 };
 use noctum_hesper::instrument::{
     EffectParam, EffectType, GlobalParam, LayerId, LayerMode, LayerParam, LayerPatch, LayerTarget,
-    MultiMode, PARAM_COUNT, ParamId, Patch, ProgramPatterns, RecordedKey, SynthEngineWithMemory,
+    MultiMode, PARAM_COUNT, ParamId, Patch, ProgramPatterns, RecordedKey, SynthWithMemory,
     TransportCommand,
 };
 
 type Engine<const LAYERS: usize = 2> =
-    SynthEngineWithMemory<Vec<f32>, VOICE_PACKS, LAYERS, Box<ProgramPatterns>>;
+    SynthWithMemory<Vec<f32>, VOICE_PACKS, LAYERS, Box<ProgramPatterns>>;
 
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;

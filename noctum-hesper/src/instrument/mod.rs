@@ -6,7 +6,7 @@
 //! [`noctum_core::midi::clock`]) and depends on no other instrument.
 //!
 //! Hosts use the names re-exported from this module:
-//! `noctum_hesper::instrument::{SynthEngine, ControlMessage, ParamId, Patch}`.
+//! `noctum_hesper::instrument::{Synth, ControlMessage, ParamId, Patch}`.
 //!
 //! # Files
 //!
@@ -22,13 +22,13 @@
 //! - [`sequencer`] — gated and polyphonic sequencers
 //! - [`voice`] — the voice chain: [`VoiceDriver`], [`VoiceBlock`], modulation,
 //!   source engines, and the filter, amplifier, pan, envelope and LFO wrappers
-//! - `layer` — [`LayerEngine`]: voice pool, note allocation, unison,
+//! - `layer` — [`Layer`]: voice pool, note allocation, unison,
 //!   arpeggiator and sequencer hookup for one layer
 //! - `control` — [`ControlMessage`], the host-to-engine protocol
 //! - `master_volume` — the curve from a volume control to a gain
 //! - [`effects`] — the effect section: algorithm choice, mix, the two
 //!   effect knobs and clock sync, mapped onto `noctum_core::dsp::effects`
-//! - [`engine`] — [`SynthEngine`]: layers, effects, MIDI clock, rendering
+//! - [`engine`] — [`Synth`]: layers, effects, MIDI clock, rendering
 //!
 //! # Generic in spirit, still here
 //!
@@ -72,12 +72,10 @@ pub use noctum_core::{
 pub use effects::{
     EffectModulation, EffectParams, EffectType, Effects, EffectsState, EffectsWithMemory,
 };
-pub use engine::{
-    EngineInitError, LayerPlaybackStatus, MIN_SAMPLE_RATE, SynthEngine, SynthEngineWithMemory,
-};
+pub use engine::{EngineInitError, LayerPlaybackStatus, MIN_SAMPLE_RATE, Synth, SynthWithMemory};
 pub use global_param::{GLOBAL_PARAMS, GlobalParam, MultiMode};
 pub use layer::{
-    ActiveNotes, LayerEngine, MIDI_CC_FILTER_CUTOFF, MIDI_CC_FILTER_RESONANCE, VoicePool,
+    ActiveNotes, Layer, MIDI_CC_FILTER_CUTOFF, MIDI_CC_FILTER_RESONANCE, VoicePool,
     midi_filter_cutoff_hz,
 };
 pub use master_volume::{MASTER_VOLUME_STEPS, master_volume_from_step, master_volume_step};

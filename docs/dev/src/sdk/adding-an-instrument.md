@@ -7,9 +7,9 @@ the desktop app, involves. The crate map is in the
 [Workspace Map](workspace.md); what is shared is in
 [Shared Parts](shared-parts.md).
 
-Two instrument crates exist: `noctum-hesper`, with the Prophet Rev2 and a
+Two instrument crates exist: `noctum-hesper`, with Hesper and a
 Prophet '08 program importer, and [`noctum-selkie`](../../../../noctum-selkie), a
-small mono synth with its own desktop app, front panel and Daisy firmware. The shared set was shaped by the
+synth of exciters and resonators with its own desktop app, front panel and Daisy firmware. The shared set was shaped by the
 first and is only starting to be used by the second, so expect it to change.
 
 ## The two kinds of crate
@@ -27,23 +27,23 @@ noctum-core/src/                  shared; names no instrument
 └── control_clock.rs, rate_adapter.rs, tuning.rs, fixed_index_list.rs, profiling.rs
 
 noctum-hesper/src/               depends on noctum-core
-├── rev2/                        the Prophet Rev2
-├── prophet_08/                  Prophet '08 program importer (into a Rev2 patch)
+├── instrument/                  Hesper
+├── prophet_08/                  Prophet '08 program importer (into a Hesper patch)
 └── program.rs                   glue: a dump is a program of one of the two
 ```
 
 Two rules keep them apart:
 
 - **Naming.** An instrument crate is named after the name on the front panel,
-  without the maker: `noctum-hesper`. Its modules are named the same way, in
-  snake case: `rev2`, `prophet_08`.
+  without the maker: `noctum-hesper`. An importer of another synth's
+  programs is a module named after that synth: `prophet_08`.
 - **Dependencies.** Shared code never names an instrument, and Cargo enforces
   it: `noctum-core` cannot depend on `noctum-hesper`, so it could not name it if
   it tried. An instrument may use shared code and, when its module
   documentation says so, another instrument in the same crate.
 
 ```text
-prophet_08  ──uses──►  rev2  ──uses──►  noctum-core
+prophet_08  ──uses──►  instrument  ──uses──►  noctum-core
 ```
 
 `program.rs` is the one file that names several instruments: it tells a Rev2
@@ -51,10 +51,10 @@ program dump from a Prophet '08 one for hosts that import either.
 
 ## How an instrument crate is organised
 
-`noctum-hesper::rev2`, described here, is the model for a large instrument; for
-a small one see [`noctum-selkie`](../../../../noctum-selkie/README.md). The Rev2's
+`noctum_hesper::instrument`, described here, is the model for a large instrument; for
+a small one see [`noctum-selkie`](../../../../noctum-selkie/README.md). Its
 names are re-exported flat, so a host writes
-`noctum_hesper::instrument::{SynthEngine, ControlMessage, ParamId, Patch}`.
+`noctum_hesper::instrument::{Synth, ControlMessage, ParamId, Patch}`.
 
 | File | Contents |
 | --- | --- |
@@ -65,28 +65,28 @@ names are re-exported flat, so a host writes
 | `midi/` | CC and NRPN decoding and encoding, program SysEx to and from `StoredProgram`. |
 | `sequencer/` | The two sequences of a Rev2 program, and their conversion to and from the shared patterns. |
 | `voice/` | The voice chain: `VoiceDriver`, `VoiceBlock`, modulation, the source engines, and the filter, amplifier, pan, envelope and LFO wrappers. |
-| `layer.rs`, `layer/pattern.rs`, `layer/sequencers.rs`, `layer/phases.rs` | `LayerEngine`: one layer's patch, parameters, arpeggiator and patterns around a shared `NotePlayer`, which plays its notes on its region of the shared `VoicePool`; its pattern and arpeggiator stepped one frame at a time without the voices, and what the render phases read from it. |
-| `control.rs`, `global_param.rs` | What hosts send: the shared `ControlMessage`, whose numbers are turned into the Rev2's enums and back; `GlobalParam` and `GLOBAL_PARAMS`, the parameters of the whole instrument. |
+| `layer.rs`, `layer/pattern.rs`, `layer/sequencers.rs`, `layer/phases.rs` | `Layer`: one layer's patch, parameters, arpeggiator and patterns around a shared `NotePlayer`, which plays its notes on its region of the shared `VoicePool`; its pattern and arpeggiator stepped one frame at a time without the voices, and what the render phases read from it. |
+| `control.rs`, `global_param.rs` | What hosts send: the shared `ControlMessage`, whose numbers are turned into Hesper's enums and back; `GlobalParam` and `GLOBAL_PARAMS`, the parameters of the whole instrument. |
 | `effects.rs` | The effect section: `EffectType`, `EffectParams`, the mix and the two effect knobs mapped onto the blocks in `noctum_core::dsp::effects`, and clock sync for the delays. |
 | `engine/layer_setup.rs` | The keyboard modes (Normal, Stack, Split) and Multi Mode as `LayerZones`: which layers play, on which keys and MIDI channels, with which voices. |
-| `engine.rs`, `engine/phases.rs` | `SynthEngine`: layers, effects memory, MIDI clock, limiter, rendering: one sample at a time, or in phases whose voice and effects chains a `JobRunner` runs, possibly on several threads (feature `render-phases`; see [Engine Architecture](../instruments/hesper/engine-architecture.md#rendering-a-period)). |
+| `engine.rs`, `engine/phases.rs` | `Synth`: layers, effects memory, MIDI clock, limiter, rendering: one sample at a time, or in phases whose voice and effects chains a `JobRunner` runs, possibly on several threads (feature `render-phases`; see [Engine Architecture](../instruments/hesper/engine-architecture.md#rendering-a-period)). |
 
 `prophet_08` contains only `midi/`. It is not an instrument: it decodes a
-Prophet '08 program dump into a Rev2 `Patch`, using Rev2 parameter and
-modulation types throughout, and that is why it depends on `rev2`.
+Prophet '08 program dump into a Hesper `Patch`, using its parameter and
+modulation types throughout, and that is why it depends on `instrument`.
 
 ## Cargo features
 
 `engine-analog` and `engine-analog-fast` are features of `noctum-hesper`.
 They select which source engines (the oscillator section of a voice) are
-compiled into `rev2`; at least one is required and `engine-all` enables both.
-They do not select an instrument: `rev2` and `prophet_08` are always compiled.
+compiled into `instrument`; at least one is required and `engine-all` enables both.
+They do not select an instrument: `instrument` and `prophet_08` are always compiled.
 
 The build-shape features are listed in [Shared Parts](shared-parts.md#build-features).
 
 ## A front panel
 
-A hardware front panel is a third crate, `synth-<front_panel_name>-panel`, on
+A hardware front panel is a third crate, `noctum-<name>-panel`, on
 [`noctum-panel`](../../../../noctum-panel/README.md) and the instrument. The shared
 crate has the menu, patch browser, parameter pages, drawing and encoder decoding.
 The instrument's crate implements `nav::InstrumentUi`:
@@ -126,10 +126,10 @@ noctum-desktop-core/src/          shared; names no instrument
 └── mcp/                         MCP transport and queue, McpOp, note names, analysis types
 
 noctum-desktop-hesper/src/  depends on noctum-desktop-core and noctum-hesper
-├── instrument.rs                Rev2: what the app calls on the UI thread
-├── audio_render.rs, engine.rs   the Rev2 engine as the host's renderer, and its queues
-├── midi/, mcp/                  Rev2 MIDI decoding and output, what MCP tools do to it
-├── ui/sequencer.rs              the Rev2 as the host of the sequencer views
+├── instrument.rs                Hesper: what the app calls on the UI thread
+├── audio_render.rs, engine.rs   Hesper's engine as the host's renderer, and its queues
+├── midi/, mcp/                  Hesper's MIDI decoding and output, what MCP tools do to it
+├── ui/sequencer.rs              Hesper as the host of the sequencer views
 └── ui/, patch_*.rs              panels, its own settings, patch format, store, player
 
 noctum-desktop-selkie/src/       the same for Selkie, which has less of it
@@ -143,8 +143,8 @@ noctum-desktop/src/               depends on all; the binary
 └── engine.rs                    enums RenderOptions and Renderer, for the audio thread
 ```
 
-`noctum-desktop-core` cannot depend on `noctum-hesper`, so it cannot name the
-Rev2 either. It runs the instrument's code through type parameters: a renderer
+`noctum-desktop-core` cannot depend on `noctum-hesper`, so it cannot name
+Hesper either. It runs the instrument's code through type parameters: a renderer
 with the `Render` trait for the audio thread and an `InputReceiver` per MIDI input
 port. Its patches it knows through two more
 traits: `PatchFormat` (the files) and `PatchPlayer` (how to sound one).
@@ -180,7 +180,7 @@ The server runs on when another instrument is selected, so nothing in it may kee
 one it started with. A call looks up the selected instrument when it comes in, and stays
 with it: its folder, references and attempts are in `mcp/desks.rs`, and an operation that
 reaches the UI thread after a switch is not done. The descriptions of the tools are one
-fixed list with the Rev2's names as examples; what a new instrument means by them belongs in
+fixed list with Hesper's names as examples; what a new instrument means by them belongs in
 its `describe`.
 
 An instrument with a sequencer says so in `InstrumentInfo::sequencer`, keeps a
@@ -209,7 +209,7 @@ The layout is described once, in
 No trait describes a whole instrument, and no feature selects one, so a second
 instrument is a second crate written by hand:
 
-1. Create `synth-<front_panel_name>/`, add it to the workspace `members`, and
+1. Create `noctum-<name>/`, add it to the workspace `members`, and
    depend on `noctum-core` with `default-features = false`. Forward the build
    shape features you want hosts to choose, as `noctum-hesper` does.
 2. Define its layer parameters, its global parameters and its patch. Describe
@@ -217,8 +217,8 @@ instrument is a second crate written by hand:
    without gaps. Hosts send the shared `noctum_core::ControlMessage`; the
    instrument turns its numbers into its own enums where messages come in. The
    enums and the patch are not shared: `ParamId`, `GlobalParam` and
-   `LayerPatch` are the Rev2's.
-3. Build its voice from `dsp` and the shared `voice` types. The Rev2's
+   `LayerPatch` are Hesper's.
+3. Build its voice from `dsp` and the shared `voice` types. Hesper's
    `VoiceDriver` and its wrappers can serve as a pattern but cannot be reused
    as they are.
 4. Implement four traits of `noctum_core::voice` for its voice block:
@@ -241,13 +241,14 @@ instrument is a second crate written by hand:
    a step in `.github/workflows/ci.yml`.
 7. Add it to the desktop app: a library `noctum-desktop-<name>` on top of
    `noctum-desktop-core`, and its variants in `noctum-desktop` (see
-   [Hosts](#hosts)). The firmware is written against
-   `noctum_hesper::instrument::SynthEngine` and would need its own way to choose an
-   instrument.
+   [Hosts](#hosts)). Firmware chooses
+   instruments its own way: the Mini by a setting
+   (`hardware/rpi/firmware/src/instrument.rs`), the Daisy by a binary for each
+   (`selkie-micro`).
 
 Steps 2 to 4 are where most of the work is. The next planned step toward
 sharing them is to rebuild modulation from parts: each part of a voice
 (oscillators, filter, an LFO, an envelope) brings its own modulation inputs
 and outputs, instead of the voice holding one list for all of them. A voice
-then becomes a set of parts and the routes between them, and the Rev2 voice
+then becomes a set of parts and the routes between them, and Hesper's voice
 one such set. That work has not started.

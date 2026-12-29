@@ -12,7 +12,7 @@ use noctum_core::{
 };
 use noctum_hesper::instrument::{
     ControlMessage, GlobalParam, LayerId, LayerMode, LayerTarget, Program, ProgramPatterns,
-    ReverbAlgorithm, SourceEngineKind, SynthEngineWithMemory, TransportCommand,
+    ReverbAlgorithm, SourceEngineKind, SynthWithMemory, TransportCommand,
 };
 use noctum_parallel::ParallelEngine;
 
@@ -32,7 +32,7 @@ const BLOCK_FRAMES: usize = 48;
 /// Effects delay memory per layer, in seconds of stereo audio.
 const EFFECT_SECONDS_PER_LAYER: usize = 6;
 
-type RenderEngine = SynthEngineWithMemory<Vec<f32>, { VOICE_PACKS }, 2, Box<ProgramPatterns>>;
+type RenderEngine = SynthWithMemory<Vec<f32>, { VOICE_PACKS }, 2, Box<ProgramPatterns>>;
 
 /// Everything an offline render needs to sound like the live app.
 #[derive(Debug, Clone)]

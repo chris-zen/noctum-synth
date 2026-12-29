@@ -24,7 +24,7 @@ use noctum_desktop_core::{
     },
 };
 
-use crate::engine::SynthEngineControl;
+use crate::engine::SynthControl;
 
 pub fn param_knob_f32(
     ui: &mut egui::Ui,
@@ -33,7 +33,7 @@ pub fn param_knob_f32(
     range: std::ops::RangeInclusive<f32>,
     reset_value: f32,
     param: ParamId,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
 ) {
     param_knob_f32_offset(ui, label, value, range, reset_value, 0.0, param, engine);
 }
@@ -47,7 +47,7 @@ pub(crate) fn param_knob_f32_offset(
     reset_value: f32,
     display_offset: f32,
     param: ParamId,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
 ) {
     let edit_id = knob_edit_id(param);
     if knob(
@@ -75,7 +75,7 @@ pub fn param_knob_f32_custom(
     range: std::ops::RangeInclusive<f32>,
     reset_value: f32,
     param: ParamId,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
 ) {
     let changed = knob_custom(
         ui,
@@ -97,7 +97,7 @@ pub fn param_knob_shape_mod(
     ui: &mut egui::Ui,
     value: &mut f32,
     param: ParamId,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
 ) {
     let panel_max = f32::from(SHAPE_MOD_RAW_MAX);
     let panel_center = REV2_SHAPE_MOD_CENTER * SHAPE_MOD_SCALE;
@@ -154,7 +154,7 @@ pub(crate) fn linked_param_knob_f32_custom(
     range: std::ops::RangeInclusive<f32>,
     reset_value: f32,
     params: [ParamId; 2],
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
 ) -> bool {
     // Not `knob_edit_id`: each of these params also has a knob of its own.
     let edit_id = egui::Id::new(format!("knob_txt_linked_{params:?}"));
@@ -183,7 +183,7 @@ pub fn param_knob_bipolar(
     value: &mut f32,
     reset_value: f32,
     param: ParamId,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
 ) {
     param_knob_f32(ui, label, value, -1.0..=1.0, reset_value, param, engine);
 }
@@ -197,7 +197,7 @@ pub fn param_knob_log_hz(
     max_hz: f32,
     reset_hz: f32,
     param: ParamId,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
 ) {
     let edit_id = knob_edit_id(param);
     if log_hz_knob(ui, label, value_hz, min_hz..=max_hz, reset_hz, edit_id) {
@@ -210,7 +210,7 @@ pub fn param_knob_filter_cutoff(
     label: &str,
     value_hz: &mut f32,
     param: ParamId,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
 ) {
     let max_raw = f32::from(FILTER_CUTOFF_RAW_MAX);
     let min_hz = cutoff_raw_to_hz(0);
@@ -265,7 +265,7 @@ pub fn param_knob_filter_key_amount(
     label: &str,
     value: &mut f32,
     param: ParamId,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
 ) {
     let max_raw = f32::from(FILTER_KEY_TRACK_RAW_MAX);
     let mut raw = f32::from(key_track_to_raw(*value));
@@ -293,7 +293,7 @@ pub fn param_knob_discrete(
     names: &[&str],
     reset_value: usize,
     param: ParamId,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
 ) {
     let drag_id = discrete_knob_drag_id(param);
     if discrete_knob(ui, label, value, names, reset_value, drag_id).0 {
@@ -307,7 +307,7 @@ pub fn param_toggle_sized(
     label: &str,
     value: &mut bool,
     param: ParamId,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
 ) {
     if toggle_sized(ui, size, label, value) {
         engine.set_param(param, if *value { 1.0 } else { 0.0 });
@@ -321,7 +321,7 @@ pub fn param_knob_note(
     range: std::ops::RangeInclusive<f32>,
     reset_value: f32,
     param: ParamId,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
 ) {
     let edit_id = knob_edit_id(param);
     if note_knob(

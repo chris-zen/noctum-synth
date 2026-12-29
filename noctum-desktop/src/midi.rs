@@ -186,7 +186,7 @@ mod tests {
         host::HostState,
         midi::{CutOff, InputChanges, Player, offline::OfflinePorts},
     };
-    use noctum_desktop_hesper::{self as hesper, Hesper, SynthEngineBridge};
+    use noctum_desktop_hesper::{self as hesper, Hesper, SynthBridge};
     use noctum_desktop_selkie::{self as selkie, EngineBridge, Selkie};
 
     use crate::{
@@ -298,7 +298,7 @@ mod tests {
         let desktop = SettingsFile::new(PathBuf::new(), DesktopSettings::default());
         let host = HostState::new(desktop);
         let config = hesper::load_config(dir.path()).unwrap();
-        let hesper = Hesper::new(SynthEngineBridge::new(), config, &host);
+        let hesper = Hesper::new(SynthBridge::new(), config, &host);
         let config = selkie::load_config(dir.path()).unwrap();
         let selkie = Selkie::new(EngineBridge::new(), config, &host);
         InstrumentInputs {

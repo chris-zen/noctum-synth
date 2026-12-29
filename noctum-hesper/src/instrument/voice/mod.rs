@@ -1,6 +1,6 @@
 //! The Rev2 voice signal chain, one block of voices at a time.
 //!
-//! [`LayerEngine`](crate::instrument::LayerEngine) owns the voice pool and
+//! [`Layer`](crate::instrument::Layer) owns the voice pool and
 //! note assignment. Each allocated [`VoiceBlock`] is a [`VoiceDriver`]
 //! (oscillators, envelopes, LFOs, modulation) feeding a [`ShaperStage`] (filter,
 //! VCA, pan). Builds that drive the filter and VCA with real circuits keep the
@@ -1817,7 +1817,7 @@ mod tests {
     use crate::instrument::{
         AmpParam, AuxEnvParam, ControlMessage, EnvId, EnvParam, FilterParam, HesperParam, LfoParam,
         LfoSlot, OscParam, OscSlot, ParamId,
-        layer::TestLayerEngine,
+        layer::TestLayer,
         patch::{DedicatedModSource, ModMatrixSlot, ModRoute},
         units::attack_decay_seconds,
     };
@@ -1845,7 +1845,7 @@ mod tests {
         })
     }
 
-    fn stereo_rms(voices: &mut TestLayerEngine, frames: usize) -> (f32, f32) {
+    fn stereo_rms(voices: &mut TestLayer, frames: usize) -> (f32, f32) {
         let mut left_sum = 0.0;
         let mut right_sum = 0.0;
         let mut ctx = noctum_core::create_render_context!();
@@ -1860,7 +1860,7 @@ mod tests {
         )
     }
 
-    fn process_frames(voices: &mut TestLayerEngine, frames: usize) {
+    fn process_frames(voices: &mut TestLayer, frames: usize) {
         let mut ctx = noctum_core::create_render_context!();
         for _ in 0..frames {
             voices.next(&mut ctx);
@@ -2557,7 +2557,7 @@ mod tests {
 
     #[test]
     fn pan_spread_creates_stereo_separation() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Amp(AmpParam::PanSpread),
             1.0,
@@ -2595,7 +2595,7 @@ mod tests {
 
     #[test]
     fn pan_spread_pans_a_single_voice_to_its_physical_position() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Amp(AmpParam::PanSpread),
             1.0,
@@ -2615,7 +2615,7 @@ mod tests {
 
     #[test]
     fn pan_lfo_modulates_spread_width_instead_of_offset() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Amp(AmpParam::PanSpread),
             0.0,
@@ -2652,7 +2652,7 @@ mod tests {
 
     #[test]
     fn repeated_notes_advance_through_physical_voice_pan_positions() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Amp(AmpParam::PanSpread),
             1.0,
@@ -2688,7 +2688,7 @@ mod tests {
 
     #[test]
     fn oscillator_tuning_param_does_not_replace_midi_note() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::edit_param(
             ParamId::hesper_osc(OscSlot::Osc1, OscParam::Pitch),
             72.0,
@@ -2721,7 +2721,7 @@ mod tests {
 
     #[test]
     fn oscillator_frequency_and_fine_tune_use_natural_units_and_clamp() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::edit_param(
             ParamId::hesper_osc(OscSlot::Osc1, OscParam::Pitch),
             240.0,
@@ -2765,7 +2765,7 @@ mod tests {
 
     #[test]
     fn osc_mix_is_canonical_balance_control() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::edit_param(
             ParamId::hesper_osc(OscSlot::Osc1, OscParam::Enabled),
             1.0,
@@ -2785,7 +2785,7 @@ mod tests {
 
     #[test]
     fn osc_slop_zero_is_stable_and_full_slop_offsets_lanes() {
-        let mut stable = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut stable = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         stable.update_oscillator_controls();
         for note in [60, 64, 67, 72] {
             stable.handle_control(ControlMessage::NoteOn {
@@ -2805,7 +2805,7 @@ mod tests {
             );
         }
 
-        let mut sloppy = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut sloppy = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         sloppy.handle_control(ControlMessage::edit_param(
             ParamId::hesper(HesperParam::Slop),
             1.0,
@@ -2833,7 +2833,7 @@ mod tests {
 
     #[test]
     fn clearing_osc_slop_restores_intended_frequency() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::edit_param(
             ParamId::hesper(HesperParam::Slop),
             1.0,
@@ -2863,7 +2863,7 @@ mod tests {
 
     #[test]
     fn note_reset_flags_are_routed_to_oscillators() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::edit_param(
             ParamId::hesper_osc(OscSlot::Osc1, OscParam::NoteReset),
             0.0,
@@ -2880,7 +2880,7 @@ mod tests {
 
     #[test]
     fn hard_sync_param_is_routed_to_oscillators() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::edit_param(
             ParamId::hesper(HesperParam::HardSync),
             1.0,
@@ -2891,7 +2891,7 @@ mod tests {
 
     #[test]
     fn aux_envelope_to_oscillator_frequency_modulates_pitch() {
-        let mut voices = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut voices = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::edit_param(
             ParamId::AuxEnv(AuxEnvParam::Destination),
             ModDestination::Osc1Frequency.index() as f32,
@@ -2930,7 +2930,7 @@ mod tests {
 
     #[test]
     fn aux_repeat_keeps_envelope_cycling_while_held() {
-        let mut repeating = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(1_000.0);
+        let mut repeating = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(1_000.0);
         repeating.handle_control(ControlMessage::edit_param(
             ParamId::AuxEnv(AuxEnvParam::Destination),
             ModDestination::FilterCutoff.index() as f32,
@@ -2979,7 +2979,7 @@ mod tests {
 
     #[test]
     fn vca_initial_level_at_one_ignores_amp_envelope_amount() {
-        let mut drone = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut drone = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         drone.handle_control(ControlMessage::edit_param(
             ParamId::Amp(AmpParam::Level),
             1.0,
@@ -3011,7 +3011,7 @@ mod tests {
             "full VCA level should bypass amp envelope amount, RMS {drone_left}"
         );
 
-        let mut gated = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut gated = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         gated.handle_control(ControlMessage::edit_param(
             ParamId::Amp(AmpParam::Level),
             0.0,
@@ -3043,7 +3043,7 @@ mod tests {
             "zero VCA level and envelope amount should be silent, RMS {gated_left}"
         );
 
-        let mut enveloped = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut enveloped = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         enveloped.handle_control(ControlMessage::edit_param(
             ParamId::Amp(AmpParam::Level),
             0.0,
@@ -3078,7 +3078,7 @@ mod tests {
 
     #[test]
     fn vca_initial_level_keeps_drone_rendering_after_amp_release() {
-        let mut drone = TestLayerEngine::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
+        let mut drone = TestLayer::<{ noctum_core::VOICE_PACKS }>::new(44_100.0);
         drone.handle_control(ControlMessage::edit_param(
             ParamId::Amp(AmpParam::Level),
             0.25,

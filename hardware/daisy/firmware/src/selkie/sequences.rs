@@ -7,7 +7,7 @@
 use core::mem::MaybeUninit;
 
 use noctum_core::sequencer::PatternBank;
-use noctum_selkie::{FACTORY_PATCHES, SynthEngine};
+use noctum_selkie::{FACTORY_PATCHES, Synth};
 
 /// A bank for each of [`FACTORY_PATCHES`], in their order.
 pub type FactoryBanks = [Option<&'static mut PatternBank>; FACTORY_PATCHES.len()];
@@ -38,11 +38,7 @@ impl Sequences {
     /// Has the engine play the sequence of factory patch `number`, or none. If
     /// the transport is on, it starts at once; the sequence that already plays
     /// goes on.
-    pub fn play<Memory: AsMut<[f32]>>(
-        &mut self,
-        engine: &mut SynthEngine<Memory>,
-        number: Option<u8>,
-    ) {
+    pub fn play<Memory: AsMut<[f32]>>(&mut self, engine: &mut Synth<Memory>, number: Option<u8>) {
         if number == self.lent {
             return;
         }

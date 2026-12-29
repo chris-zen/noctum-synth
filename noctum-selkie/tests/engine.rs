@@ -10,7 +10,7 @@ use noctum_core::{
     tuning::midi_to_hz,
 };
 use noctum_selkie::{
-    EngineInitError, ExciterEngine, GlobalParam, ParamId, Patch, ResonatorEngine, SynthEngine,
+    EngineInitError, ExciterEngine, GlobalParam, ParamId, Patch, ResonatorEngine, Synth,
     delay_memory_len,
 };
 
@@ -1079,7 +1079,7 @@ fn messages_set_parameters_by_number_and_bad_ones_are_ignored() {
 fn the_output_does_not_depend_on_the_buffer_size_or_old_memory() {
     let render_with = |memory: f32, frames: usize| {
         let memory = vec![memory; delay_memory_len(SAMPLE_RATE) + 7];
-        let mut engine = SynthEngine::new(SAMPLE_RATE, memory).unwrap();
+        let mut engine = Synth::new(SAMPLE_RATE, memory).unwrap();
         engine.note_on(40, 1.0);
         let mut samples = vec![0.0; 9_600];
         for buffer in samples.chunks_mut(2 * frames) {
@@ -1108,10 +1108,10 @@ fn runs_of_any_length_sound_the_same() {
         patch.reverb.decay = 0.0;
         // Old memory that would show in the output if it were ever read.
         let memory = vec![f32::NAN; delay_memory_len(SAMPLE_RATE)];
-        let mut engine = SynthEngine::new(SAMPLE_RATE, memory).unwrap();
+        let mut engine = Synth::new(SAMPLE_RATE, memory).unwrap();
         engine.apply_patch(&patch);
         let mut samples = Vec::new();
-        let mut play = |engine: &mut SynthEngine<Vec<f32>>, seconds: f32| {
+        let mut play = |engine: &mut Synth<Vec<f32>>, seconds: f32| {
             let mut part = vec![0.0; 2 * (seconds * SAMPLE_RATE) as usize];
             for buffer in part.chunks_mut(2 * frames) {
                 engine.process_interleaved(buffer, 2);
@@ -1150,13 +1150,13 @@ fn runs_of_any_length_sound_the_same() {
 fn bad_rates_and_short_memory_are_refused() {
     for rate in [0.0, -48_000.0, f32::NAN, f32::INFINITY] {
         assert!(matches!(
-            SynthEngine::new(rate, vec![0.0; 100_000]),
+            Synth::new(rate, vec![0.0; 100_000]),
             Err(EngineInitError::InvalidSampleRate(_))
         ));
     }
     let needed = delay_memory_len(SAMPLE_RATE);
     assert_eq!(
-        SynthEngine::new(SAMPLE_RATE, vec![0.0; needed - 1]).err(),
+        Synth::new(SAMPLE_RATE, vec![0.0; needed - 1]).err(),
         Some(EngineInitError::ShortDelayMemory {
             needed,
             given: needed - 1

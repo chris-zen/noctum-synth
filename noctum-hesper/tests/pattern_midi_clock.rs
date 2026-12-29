@@ -9,11 +9,11 @@ use noctum_core::{
     },
 };
 use noctum_hesper::instrument::{
-    GlobalParam, LayerId, LayerMode, LayerTarget, Patch, ProgramPatterns, SynthEngineWithMemory,
+    GlobalParam, LayerId, LayerMode, LayerTarget, Patch, ProgramPatterns, SynthWithMemory,
     TransportCommand,
 };
 
-type Engine = SynthEngineWithMemory<Vec<f32>, VOICE_PACKS, 2>;
+type Engine = SynthWithMemory<Vec<f32>, VOICE_PACKS, 2>;
 
 /// A sixteenth note at 120 bpm.
 const STEP: usize = 6_000;

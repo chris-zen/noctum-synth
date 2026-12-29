@@ -1,7 +1,7 @@
 # Shared Parts
 
 The parts of `noctum-core`: what any instrument can use today, and what is still
-shaped by the Rev2. This page calls them *shared*; the source and its READMEs
+shaped by Hesper. This page calls them *shared*; the source and its READMEs
 call them *generic*. For how the crates fit together see the
 [Workspace Map](workspace.md); for how to build on them see
 [Adding an Instrument](adding-an-instrument.md).
@@ -40,8 +40,8 @@ of any instrument.
 Moving files did not make everything clean. These remain:
 
 - **The layer** lives in `noctum-hesper/src/instrument/layer.rs`. What it
-  plays on its voices is shared: `voice::NotePlayer`. What remains is the
-  Rev2's: its patch and parameters, what it does with its patterns, when the arpeggiator
+  plays on its voices is shared: `voice::NotePlayer`. What remains is
+  Hesper's: its patch and parameters, what it does with its patterns, when the arpeggiator
   takes the keys, and its effects.
 - **The engine** in `noctum-hesper/src/instrument/engine.rs` has one or two layers,
   named A and B in the patch and the control messages. The shared voice code
@@ -51,20 +51,20 @@ Moving files did not make everything clean. These remain:
   handling of messages and its own render function.
 - **Rendering on several threads.** The voice blocks' half is shared
   (`voice::phases`). What plans a period, and runs the effects beside the
-  voices, is in `rev2/engine/phases.rs`.
-- **The effect blocks' tuning.** The Rev2's effect list, knob curves and
-  clock sync are in `rev2/effects.rs`, but some blocks still fix values the
-  Rev2 chose: the reverb's delay tunings, the phaser's six stages and
+  voices, is in `instrument/engine/phases.rs`.
+- **The effect blocks' tuning.** Hesper's effect list, knob curves and
+  clock sync are in `instrument/effects.rs`, but some blocks still fix values
+  Hesper chose: the reverb's delay tunings, the phaser's six stages and
   coefficient-space sweep, the 35 ms delay-time crossfade, and the stored
   sample bound of ±2.
-- **The voice wrappers** in `rev2/voice/` (filter, amplifier, envelopes, LFO)
-  are shared DSP plus a Rev2 parameter mapping.
+- **The voice wrappers** in `instrument/voice/` (filter, amplifier, envelopes, LFO)
+  are shared DSP plus Hesper's parameter mapping.
 - **`dsp/filter` tests** write the Prophet cutoff and key-tracking conversions
   as constants, since `noctum-core` cannot call them; a test in `noctum-hesper`
-  keeps those constants equal to `rev2::units`.
+  keeps those constants equal to `instrument::units`.
 - **`program.rs`** names both Prophets, by design.
-- **Shared code that still carries Rev2 decisions** without depending on the
-  crate: `VOICE_COUNT` is the Rev2's sixteen voices; the arpeggiator modes, key modes, clock divisions and MIDI clock modes were
+- **Shared code that still carries the Rev2's decisions** without depending on the
+  crate: `VOICE_COUNT` defaults to the Rev2's sixteen voices; the arpeggiator modes, key modes, clock divisions and MIDI clock modes were
   written for the Rev2 and follow its panel; `REV2_SHAPE_MOD_CENTER` is
   defined in the oscillator and exported from the crate root.
 

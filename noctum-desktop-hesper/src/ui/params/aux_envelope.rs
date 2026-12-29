@@ -14,7 +14,7 @@ use noctum_hesper::instrument::{
 };
 
 use crate::{
-    engine::SynthEngineControl,
+    engine::SynthControl,
     ui::{
         params::apply_param,
         widgets::{KNOB_SIZE, param_knob_bipolar, param_knob_f32, param_knob_f32_custom},
@@ -27,7 +27,7 @@ const DEST_CELL_W: f32 = 112.0;
 pub(crate) fn auxiliary_envelope_module(
     ui: &mut egui::Ui,
     layer: &mut LayerPatch,
-    engine: &SynthEngineControl,
+    engine: &SynthControl,
 ) {
     fixed_panel_scroll(ui, "aux_envelope_grid_scroll", AUX_GRID_WIDTH, |ui| {
         egui::Grid::new("aux_envelope_grid")
@@ -159,7 +159,7 @@ pub(crate) fn auxiliary_envelope_module(
     });
 }
 
-fn aux_destination_cell(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthEngineControl) {
+fn aux_destination_cell(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthControl) {
     ui.allocate_ui_with_layout(
         egui::vec2(DEST_CELL_W, CONTROL_CELL_H),
         egui::Layout::top_down(egui::Align::LEFT),

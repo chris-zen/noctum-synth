@@ -17,7 +17,7 @@ use noctum_core::midi::clock::MidiClockMode;
 #[cfg(feature = "audio-profiling")]
 use noctum_core::{RenderProfiler, RenderStage};
 use noctum_hesper::instrument::{
-    ControlMessage, LayerId, LayerMode, SynthEngineWithMemory, is_layer_setup,
+    ControlMessage, LayerId, LayerMode, SynthWithMemory, is_layer_setup,
 };
 #[cfg(feature = "diagnostics")]
 use noctum_hesper::instrument::{ModulationParam, ParamId};
@@ -54,11 +54,8 @@ pub static QUEUE_SPACE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 static OVERRUNS_COUNT: AtomicU32 = AtomicU32::new(0);
 static UNDERRUNS_COUNT: AtomicU32 = AtomicU32::new(0);
 
-pub type HardwareSynth = SynthEngineWithMemory<
-    &'static mut [f32],
-    { crate::model::VOICE_PACKS },
-    { crate::model::LAYERS },
->;
+pub type HardwareSynth =
+    SynthWithMemory<&'static mut [f32], { crate::model::VOICE_PACKS }, { crate::model::LAYERS }>;
 
 /// Builds the engine where it stays.
 ///

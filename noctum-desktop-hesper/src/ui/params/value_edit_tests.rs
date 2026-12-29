@@ -3,7 +3,7 @@ use eframe::egui;
 use noctum_hesper::instrument::LayerPatch;
 
 use crate::{
-    engine::{SynthEngineControl, create_synth_engine_bridge},
+    engine::{SynthControl, create_synth_engine_bridge},
     ui::params::{amplifier::amplifier_module, aux_envelope, filter::filter_module},
 };
 
@@ -12,7 +12,7 @@ const ATTACK: &str = "120\u{a0}ms";
 const RELEASE: &str = "140\u{a0}ms";
 const SUSTAIN: &str = "0.55";
 
-type Module = fn(&mut egui::Ui, &mut LayerPatch, &SynthEngineControl);
+type Module = fn(&mut egui::Ui, &mut LayerPatch, &SynthControl);
 type Times = fn(&LayerPatch) -> [f32; 4];
 
 const ENVELOPES: [(Module, Times); 3] = [
@@ -132,7 +132,7 @@ struct Panel {
     ctx: egui::Context,
     module: Module,
     layer: LayerPatch,
-    control: SynthEngineControl,
+    control: SynthControl,
     texts: Vec<(String, egui::Pos2)>,
     time: f64,
 }

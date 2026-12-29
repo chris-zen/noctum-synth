@@ -33,7 +33,7 @@ use crate::instrument::{
     LayerPatch, LayerTarget, ModRoute, ModulationParam, MultiMode, ParamId, Patch, ProgramPatterns,
     RecordedKey, ReverbAlgorithm, TransportCommand,
     engine::layer_setup::LayerSetup,
-    layer::{ActiveNotes, LayerEngine, VoicePool},
+    layer::{ActiveNotes, Layer, VoicePool},
     voice::SourceEngineKind,
 };
 
@@ -48,8 +48,8 @@ pub mod phases;
 const MIX_BUS_GAIN: f32 = 0.55;
 
 /// Synthesis engine with inline effects storage.
-pub type SynthEngine<const PACKS: usize = VOICE_PACKS, const FX_SAMPLES: usize = 48_000> =
-    SynthEngineWithMemory<[f32; FX_SAMPLES], PACKS>;
+pub type Synth<const PACKS: usize = VOICE_PACKS, const FX_SAMPLES: usize = 48_000> =
+    SynthWithMemory<[f32; FX_SAMPLES], PACKS>;
 
 /// Lowest sample rate the DSP is built for. Filter and smoothing coefficients
 /// are not defined below it.
@@ -85,9 +85,9 @@ pub struct LayerPlaybackStatus {
 
 /// Owns all voices and renders stereo audio from [`ControlMessage`] input.
 ///
-/// Construct with [`SynthEngine::new`], apply control messages with
-/// [`SynthEngine::handle_control`], then call [`SynthEngine::process`] or
-/// [`SynthEngine::process_interleaved`].
+/// Construct with [`Synth::new`], apply control messages with
+/// [`Synth::handle_control`], then call [`Synth::process`] or
+/// [`Synth::process_interleaved`].
 ///
 /// Control and rendering both take `&mut self`, so they run on one thread. A
 /// host with a separate control thread sends its messages through a queue of
@@ -95,7 +95,7 @@ pub struct LayerPlaybackStatus {
 ///
 /// `Patterns` is how the host hands over [`ProgramPatterns`]: a reference to
 /// memory of its own, or a `Box`.
-pub struct SynthEngineWithMemory<
+pub struct SynthWithMemory<
     Memory,
     const PACKS: usize,
     const LAYERS: usize = 1,
@@ -103,7 +103,7 @@ pub struct SynthEngineWithMemory<
 > {
     effects_memory: Memory,
     voice_pool: VoicePool<PACKS>,
-    layers: [LayerEngine<PACKS>; LAYERS],
+    layers: [Layer<PACKS>; LAYERS],
     patch: Patch,
     /// The patterns that the layers play, if the program has any, and those of a
     /// program that waits for the fade, while `fade.loads_program()`.
@@ -158,9 +158,9 @@ unsafe fn write_voice_pool<const PACKS: usize>(dst: *mut VoicePool<PACKS>, sampl
 ///
 /// `dst` must be valid for writes and aligned.
 #[inline(never)]
-unsafe fn write_layer<const PACKS: usize>(dst: *mut LayerEngine<PACKS>, sample_rate: f32) {
+unsafe fn write_layer<const PACKS: usize>(dst: *mut Layer<PACKS>, sample_rate: f32) {
     // SAFETY: the caller's contract.
-    unsafe { dst.write(LayerEngine::new(sample_rate)) }
+    unsafe { dst.write(Layer::new(sample_rate)) }
 }
 
 /// Writes empty render-phase buffers at `dst` from their own frame (see
@@ -189,9 +189,7 @@ unsafe fn write_default_patch(dst: *mut Patch) {
     unsafe { dst.write(Patch::default()) }
 }
 
-impl<const PACKS: usize, const FX_SAMPLES: usize>
-    SynthEngineWithMemory<[f32; FX_SAMPLES], PACKS, 1>
-{
+impl<const PACKS: usize, const FX_SAMPLES: usize> SynthWithMemory<[f32; FX_SAMPLES], PACKS, 1> {
     const _VALID_INLINE_MEMORY: () = assert!(
         FX_SAMPLES > 0 && FX_SAMPLES.is_multiple_of(2),
         "inline effects memory must contain equal stereo halves"
@@ -216,7 +214,7 @@ impl<const PACKS: usize, const FX_SAMPLES: usize>
 }
 
 impl<Memory, const PACKS: usize, const LAYERS: usize, Patterns>
-    SynthEngineWithMemory<Memory, PACKS, LAYERS, Patterns>
+    SynthWithMemory<Memory, PACKS, LAYERS, Patterns>
 where
     Memory: AsRef<[f32]> + AsMut<[f32]>,
     Patterns: BorrowMut<ProgramPatterns>,
@@ -298,7 +296,7 @@ where
         unsafe {
             addr_of_mut!((*this).effects_memory).write(effects_memory);
             write_voice_pool(addr_of_mut!((*this).voice_pool), internal_sample_rate);
-            let layers = addr_of_mut!((*this).layers).cast::<LayerEngine<PACKS>>();
+            let layers = addr_of_mut!((*this).layers).cast::<Layer<PACKS>>();
             for index in 0..LAYERS {
                 write_layer(layers.add(index), internal_sample_rate);
             }
@@ -996,7 +994,7 @@ where
 
     fn for_each_active_layer(
         &mut self,
-        mut f: impl FnMut(&mut LayerEngine<PACKS>, &mut VoicePool<PACKS>),
+        mut f: impl FnMut(&mut Layer<PACKS>, &mut VoicePool<PACKS>),
     ) {
         for index in 0..LAYERS {
             if self.keys.zones().is_enabled(index) {
@@ -1460,7 +1458,7 @@ where
     #[cfg(not(feature = "render-phases"))]
     #[audio_rate]
     fn render_layer<'a>(
-        layer: &mut LayerEngine<PACKS>,
+        layer: &mut Layer<PACKS>,
         voice_pool: &mut VoicePool<PACKS>,
         patterns: impl Fn() -> Option<&'a PatternBank>,
         effects_memory: &mut [f32],
@@ -1557,7 +1555,7 @@ where
             .sum()
     }
 
-    fn playing_layers(&self) -> impl Iterator<Item = &LayerEngine<PACKS>> {
+    fn playing_layers(&self) -> impl Iterator<Item = &Layer<PACKS>> {
         let zones = self.keys.zones();
         self.layers
             .iter()
@@ -1607,8 +1605,8 @@ mod tests {
         AmpParam, AuxEnvParam, ControlMessage, DedicatedModSource, EffectParam, EffectType, EnvId,
         EnvParam, FilterParam, GlobalParam, HesperParam, LayerId, LayerMode, LayerParam,
         LayerPatch, LayerTarget, LfoParam, LfoSlot, ModDestination, ModMatrixSlot, ModRoute,
-        ModSource, MultiMode, OscParam, OscSlot, ParamId, Patch, ProgramPatterns, SynthEngine,
-        SynthEngineWithMemory, TransportCommand, engine::EngineInitError,
+        ModSource, MultiMode, OscParam, OscSlot, ParamId, Patch, ProgramPatterns, Synth,
+        SynthWithMemory, TransportCommand, engine::EngineInitError,
     };
 
     extern crate std;
@@ -1634,7 +1632,7 @@ mod tests {
     }
 
     fn finish_topology_transition<Memory, const PACKS: usize, const LAYERS: usize>(
-        engine: &mut SynthEngineWithMemory<Memory, PACKS, LAYERS>,
+        engine: &mut SynthWithMemory<Memory, PACKS, LAYERS>,
     ) where
         Memory: AsRef<[f32]> + AsMut<[f32]>,
     {
@@ -1654,7 +1652,7 @@ mod tests {
             param::ParamIndex,
         };
 
-        let mut engine = SynthEngine::<{ noctum_core::VOICE_PACKS }>::new(48_000.0);
+        let mut engine = Synth::<{ noctum_core::VOICE_PACKS }>::new(48_000.0);
         let before = std::format!("{:?}", engine.patch());
         let target = LayerTarget::Edit;
         let none = LayerTarget::Explicit(LayerIndex(2));
@@ -1715,7 +1713,7 @@ mod tests {
 
     #[test]
     fn an_engine_built_in_place_renders_like_one_built_by_value() {
-        type Engine = SynthEngineWithMemory<Vec<f32>, { VOICE_PACKS }, 1>;
+        type Engine = SynthWithMemory<Vec<f32>, { VOICE_PACKS }, 1>;
         fn play(engine: &mut Engine) -> Vec<f32> {
             engine.apply_patch(&Patch::default());
             for note in [48, 55, 64, 72] {
@@ -1750,9 +1748,9 @@ mod tests {
 
     #[test]
     fn init_in_place_rejects_what_new_with_effects_memory_rejects() {
-        let mut slot = core::mem::MaybeUninit::<SynthEngineWithMemory<[f32; 0], 2, 1>>::uninit();
+        let mut slot = core::mem::MaybeUninit::<SynthWithMemory<[f32; 0], 2, 1>>::uninit();
         assert_eq!(
-            SynthEngineWithMemory::init_in_place(&mut slot, 48_000.0, []).err(),
+            SynthWithMemory::init_in_place(&mut slot, 48_000.0, []).err(),
             Some(EngineInitError::EmptyEffectsMemory)
         );
     }
@@ -1760,7 +1758,7 @@ mod tests {
     #[test]
     fn oscillator_level_scales_its_oscillator_and_comes_back() {
         fn rms_at(level: Option<f32>, restore: bool) -> f32 {
-            let mut engine = SynthEngine::<1>::new(DEFAULT_SAMPLE_RATE);
+            let mut engine = Synth::<1>::new(DEFAULT_SAMPLE_RATE);
             engine.handle_control(GlobalParam::FilterType(
                 noctum_core::dsp::FilterType::PassThrough,
             ));
@@ -1794,8 +1792,8 @@ mod tests {
 
     #[test]
     fn a_parameter_beyond_its_range_reaches_the_voices_as_the_patch_stores_it() {
-        let mut clamped = SynthEngine::<1>::new(DEFAULT_SAMPLE_RATE);
-        let mut reference = SynthEngine::<1>::new(DEFAULT_SAMPLE_RATE);
+        let mut clamped = Synth::<1>::new(DEFAULT_SAMPLE_RATE);
+        let mut reference = Synth::<1>::new(DEFAULT_SAMPLE_RATE);
         clamped.set_param(ParamId::Filter(FilterParam::Cutoff), 1.0e9);
         reference.set_param(
             ParamId::Filter(FilterParam::Cutoff),
@@ -1815,7 +1813,7 @@ mod tests {
 
     #[test]
     fn samples_outside_a_whole_frame_are_silenced() {
-        let mut engine = SynthEngine::<1>::new(DEFAULT_SAMPLE_RATE);
+        let mut engine = Synth::<1>::new(DEFAULT_SAMPLE_RATE);
         engine.note_on(57, 0.9);
         let mut buffer = [9.0; 7];
         engine.process_interleaved(&mut buffer, 3);
@@ -1833,11 +1831,11 @@ mod tests {
     fn unusable_sample_rates_are_rejected_or_replaced() {
         for bad in [0.0, -48_000.0, 10.0, f32::NAN, f32::INFINITY] {
             assert_eq!(
-                SynthEngineWithMemory::<_, 1, 1>::new_with_effects_memory(bad, [0.0; 4]).err(),
+                SynthWithMemory::<_, 1, 1>::new_with_effects_memory(bad, [0.0; 4]).err(),
                 Some(EngineInitError::InvalidSampleRate),
                 "{bad}"
             );
-            let mut engine = SynthEngine::<1>::new(bad);
+            let mut engine = Synth::<1>::new(bad);
             engine.note_on(57, 0.9);
             let mut buffer = [0.0; 2048];
             engine.process_interleaved(&mut buffer, 2);
@@ -1849,8 +1847,8 @@ mod tests {
     #[test]
     fn nan_control_values_are_ignored() {
         let nan = f32::NAN;
-        let mut engine = SynthEngine::<1>::new(DEFAULT_SAMPLE_RATE);
-        let mut reference = SynthEngine::<1>::new(DEFAULT_SAMPLE_RATE);
+        let mut engine = Synth::<1>::new(DEFAULT_SAMPLE_RATE);
+        let mut reference = Synth::<1>::new(DEFAULT_SAMPLE_RATE);
         for engine in [&mut engine, &mut reference] {
             engine.note_on(57, 0.9);
         }
@@ -1898,7 +1896,7 @@ mod tests {
         for param in ParamId::ALL {
             poisoned.layer_a.set_param(param, f32::NAN);
         }
-        let mut engine = SynthEngine::<1>::new(DEFAULT_SAMPLE_RATE);
+        let mut engine = Synth::<1>::new(DEFAULT_SAMPLE_RATE);
         let mut buffer = [0.0; 4096];
         engine.note_on(57, 0.9);
         engine.process_interleaved(&mut buffer, 2);
@@ -1917,34 +1915,33 @@ mod tests {
     #[test]
     fn invalid_effects_memory_layouts_are_rejected_before_rendering() {
         assert!(matches!(
-            SynthEngineWithMemory::<[f32; 8], 2, 3>::new_with_effects_memory(48_000.0, [0.0; 8]),
+            SynthWithMemory::<[f32; 8], 2, 3>::new_with_effects_memory(48_000.0, [0.0; 8]),
             Err(EngineInitError::UnsupportedLayerCount)
         ));
         assert!(matches!(
-            SynthEngineWithMemory::<[f32; 0], 2, 2>::new_with_effects_memory(48_000.0, []),
+            SynthWithMemory::<[f32; 0], 2, 2>::new_with_effects_memory(48_000.0, []),
             Err(EngineInitError::EmptyEffectsMemory)
         ));
         assert!(matches!(
-            SynthEngineWithMemory::<[f32; 5], 2, 2>::new_with_effects_memory(48_000.0, [0.0; 5]),
+            SynthWithMemory::<[f32; 5], 2, 2>::new_with_effects_memory(48_000.0, [0.0; 5]),
             Err(EngineInitError::UnevenLayerMemory)
         ));
         assert!(matches!(
-            SynthEngineWithMemory::<[f32; 6], 2, 2>::new_with_effects_memory(48_000.0, [0.0; 6]),
+            SynthWithMemory::<[f32; 6], 2, 2>::new_with_effects_memory(48_000.0, [0.0; 6]),
             Err(EngineInitError::InvalidStereoMemory)
         ));
         assert!(matches!(
-            SynthEngineWithMemory::<[f32; 8], 3, 2>::new_with_effects_memory(48_000.0, [0.0; 8]),
+            SynthWithMemory::<[f32; 8], 3, 2>::new_with_effects_memory(48_000.0, [0.0; 8]),
             Err(EngineInitError::UnevenVoiceRegions)
         ));
     }
 
     #[test]
     fn normal_a_and_b_each_own_the_complete_voice_pool() {
-        let mut engine =
-            SynthEngineWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
-                48_000.0, [0.0; 64],
-            )
-            .unwrap();
+        let mut engine = SynthWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
+            48_000.0, [0.0; 64],
+        )
+        .unwrap();
         for note in 48..64 {
             engine.note_on(note, 1.0);
         }
@@ -1966,11 +1963,10 @@ mod tests {
         };
         patch.layer_a.program_volume = 0.2;
         patch.layer_b.program_volume = 0.8;
-        let mut engine =
-            SynthEngineWithMemory::<[f32; 64], { VOICE_PACKS }, 1>::new_with_effects_memory(
-                48_000.0, [0.0; 64],
-            )
-            .unwrap();
+        let mut engine = SynthWithMemory::<[f32; 64], { VOICE_PACKS }, 1>::new_with_effects_memory(
+            48_000.0, [0.0; 64],
+        )
+        .unwrap();
         engine.apply_patch(&patch);
 
         let status = engine.playback_status();
@@ -2009,11 +2005,10 @@ mod tests {
 
     #[test]
     fn constrained_mode_metadata_change_does_not_reset_running_audio() {
-        let mut engine =
-            SynthEngineWithMemory::<[f32; 64], { VOICE_PACKS }, 1>::new_with_effects_memory(
-                48_000.0, [0.0; 64],
-            )
-            .unwrap();
+        let mut engine = SynthWithMemory::<[f32; 64], { VOICE_PACKS }, 1>::new_with_effects_memory(
+            48_000.0, [0.0; 64],
+        )
+        .unwrap();
         engine.note_on(60, 1.0);
         engine.process(&mut [0.0; 512]);
         let voice_count = engine.active_voice_count();
@@ -2029,11 +2024,10 @@ mod tests {
 
     #[test]
     fn constrained_program_and_midi_control_soak_clears_all_held_state() {
-        let mut engine =
-            SynthEngineWithMemory::<[f32; 64], { VOICE_PACKS }, 1>::new_with_effects_memory(
-                48_000.0, [0.0; 64],
-            )
-            .unwrap();
+        let mut engine = SynthWithMemory::<[f32; 64], { VOICE_PACKS }, 1>::new_with_effects_memory(
+            48_000.0, [0.0; 64],
+        )
+        .unwrap();
         let mut output = [0.0; 192];
 
         for index in 0..64 {
@@ -2088,11 +2082,10 @@ mod tests {
             mode: LayerMode::Stack,
             ..Default::default()
         };
-        let mut stack =
-            SynthEngineWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
-                48_000.0, [0.0; 64],
-            )
-            .unwrap();
+        let mut stack = SynthWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
+            48_000.0, [0.0; 64],
+        )
+        .unwrap();
         stack.apply_patch(&stack_patch);
         for note in 48..56 {
             stack.note_on(note, 1.0);
@@ -2106,11 +2099,10 @@ mod tests {
             split_point: 60,
             ..Default::default()
         };
-        let mut split =
-            SynthEngineWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
-                48_000.0, [0.0; 64],
-            )
-            .unwrap();
+        let mut split = SynthWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
+            48_000.0, [0.0; 64],
+        )
+        .unwrap();
         split.apply_patch(&split_patch);
         for note in 40..48 {
             split.note_on(note, 1.0);
@@ -2142,12 +2134,12 @@ mod tests {
                 .set_param(ParamId::Effect(EffectParam::Enabled), 1.0);
 
             let mut reference =
-                SynthEngineWithMemory::<[f32; 128], { VOICE_PACKS }, 2>::new_with_effects_memory(
+                SynthWithMemory::<[f32; 128], { VOICE_PACKS }, 2>::new_with_effects_memory(
                     48_000.0, [0.0; 128],
                 )
                 .unwrap();
             let mut switched =
-                SynthEngineWithMemory::<[f32; 128], { VOICE_PACKS }, 2>::new_with_effects_memory(
+                SynthWithMemory::<[f32; 128], { VOICE_PACKS }, 2>::new_with_effects_memory(
                     48_000.0, [0.0; 128],
                 )
                 .unwrap();
@@ -2195,11 +2187,10 @@ mod tests {
             split_point: 60,
             ..Default::default()
         };
-        let mut engine =
-            SynthEngineWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
-                48_000.0, [0.0; 64],
-            )
-            .unwrap();
+        let mut engine = SynthWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
+            48_000.0, [0.0; 64],
+        )
+        .unwrap();
         engine.apply_patch(&patch);
         engine.note_on(59, 1.0);
         assert!(engine.layers[0].has_pressed_key(59));
@@ -2213,7 +2204,7 @@ mod tests {
     #[test]
     fn layer_effects_memory_regions_are_disjoint() {
         let mut engine =
-            SynthEngineWithMemory::<[f32; 128], { VOICE_PACKS }, 2>::new_with_effects_memory(
+            SynthWithMemory::<[f32; 128], { VOICE_PACKS }, 2>::new_with_effects_memory(
                 48_000.0, [0.0; 128],
             )
             .unwrap();
@@ -2262,11 +2253,10 @@ mod tests {
 
     #[test]
     fn topology_change_repartitions_and_retriggers_physically_held_notes() {
-        let mut engine =
-            SynthEngineWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
-                48_000.0, [0.0; 64],
-            )
-            .unwrap();
+        let mut engine = SynthWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
+            48_000.0, [0.0; 64],
+        )
+        .unwrap();
         engine.set_filter_oversampling(FilterOversampling::X2);
         #[cfg(feature = "filter-all")]
         engine.set_filter_type(FilterType::OtaLite);
@@ -2295,7 +2285,7 @@ mod tests {
     fn single_layer_engine_applies_another_split_point_without_a_rebuild() {
         let render = |patch: &Patch| {
             let mut engine =
-                SynthEngineWithMemory::<[f32; 64], { VOICE_PACKS }, 1>::new_with_effects_memory(
+                SynthWithMemory::<[f32; 64], { VOICE_PACKS }, 1>::new_with_effects_memory(
                     48_000.0, [0.0; 64],
                 )
                 .unwrap();
@@ -2322,7 +2312,7 @@ mod tests {
     #[test]
     fn a_split_point_outside_split_does_not_disturb_the_sound() {
         for mode in [LayerMode::Normal, LayerMode::Stack] {
-            let render = |change: fn(&mut SynthEngineWithMemory<[f32; 64], VOICE_PACKS, 2>)| {
+            let render = |change: fn(&mut SynthWithMemory<[f32; 64], VOICE_PACKS, 2>)| {
                 let mut engine = playing_two_layer_engine(mode);
                 change(&mut engine);
                 assert!(engine.fade.is_idle(), "{mode:?}");
@@ -2397,7 +2387,7 @@ mod tests {
     const CHANNEL_A: MidiChannel = MidiChannel::from_index(4);
     const CHANNEL_B: MidiChannel = MidiChannel::from_index(5);
 
-    fn multi_mode_engine() -> SynthEngineWithMemory<[f32; 64], VOICE_PACKS, 2> {
+    fn multi_mode_engine() -> SynthWithMemory<[f32; 64], VOICE_PACKS, 2> {
         let mut engine = playing_two_layer_engine(LayerMode::Normal);
         engine.handle_control(GlobalParam::MultiMode(Some(MultiMode::new(CHANNEL_A))));
         finish_topology_transition(&mut engine);
@@ -2405,7 +2395,7 @@ mod tests {
         engine
     }
 
-    fn voices(engine: &SynthEngineWithMemory<[f32; 64], VOICE_PACKS, 2>) -> [usize; 2] {
+    fn voices(engine: &SynthWithMemory<[f32; 64], VOICE_PACKS, 2>) -> [usize; 2] {
         [LayerId::A, LayerId::B].map(|layer| engine.layer_active_voice_count(layer))
     }
 
@@ -2448,7 +2438,7 @@ mod tests {
     fn wheels_and_pedals_reach_only_the_layer_of_their_channel() {
         let mut engine = multi_mode_engine();
         engine.handle_channel_control(CHANNEL_B, ControlMessage::PitchBend { value: 0.5 });
-        let bend = |engine: &SynthEngineWithMemory<[f32; 64], VOICE_PACKS, 2>, layer: usize| {
+        let bend = |engine: &SynthWithMemory<[f32; 64], VOICE_PACKS, 2>, layer: usize| {
             engine.layers[layer].pitch_bend()
         };
         assert_eq!([bend(&engine, 0), bend(&engine, 1)], [0.0, 0.5]);
@@ -2531,11 +2521,8 @@ mod tests {
         }
     }
 
-    fn playing_two_layer_engine(
-        mode: LayerMode,
-    ) -> SynthEngineWithMemory<[f32; 64], VOICE_PACKS, 2> {
-        let mut engine =
-            SynthEngineWithMemory::new_with_effects_memory(48_000.0, [0.0; 64]).unwrap();
+    fn playing_two_layer_engine(mode: LayerMode) -> SynthWithMemory<[f32; 64], VOICE_PACKS, 2> {
+        let mut engine = SynthWithMemory::new_with_effects_memory(48_000.0, [0.0; 64]).unwrap();
         engine.apply_patch(&Patch {
             mode,
             ..Patch::default()
@@ -2549,7 +2536,7 @@ mod tests {
     fn staged_commit_takes_two_silent_blocks_and_ends_like_one() {
         let engine = || {
             let mut engine =
-                SynthEngineWithMemory::<[f32; 64], { VOICE_PACKS }, 1>::new_with_effects_memory(
+                SynthWithMemory::<[f32; 64], { VOICE_PACKS }, 1>::new_with_effects_memory(
                     48_000.0, [0.0; 64],
                 )
                 .unwrap();
@@ -2600,7 +2587,7 @@ mod tests {
         ] {
             let engine = |staged| {
                 let mut engine =
-                    SynthEngineWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
+                    SynthWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
                         48_000.0, [0.0; 64],
                     )
                     .unwrap();
@@ -2641,11 +2628,10 @@ mod tests {
 
     #[test]
     fn live_patch_topology_change_uses_a_silent_apply_block() {
-        let mut engine =
-            SynthEngineWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
-                48_000.0, [0.0; 64],
-            )
-            .unwrap();
+        let mut engine = SynthWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
+            48_000.0, [0.0; 64],
+        )
+        .unwrap();
         engine.note_on(60, 1.0);
         engine.process(&mut [0.0; 2]);
 
@@ -2671,11 +2657,10 @@ mod tests {
 
     #[test]
     fn restoring_applied_topology_reverses_pending_fade_without_committing() {
-        let mut engine =
-            SynthEngineWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
-                48_000.0, [0.0; 64],
-            )
-            .unwrap();
+        let mut engine = SynthWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
+            48_000.0, [0.0; 64],
+        )
+        .unwrap();
         engine.note_on(60, 1.0);
         engine.process(&mut [0.0; 2]);
         engine.handle_control(GlobalParam::LayerMode(LayerMode::Stack));
@@ -2700,11 +2685,10 @@ mod tests {
         };
         patch.layer_a.program_volume = 0.2;
         patch.layer_b.program_volume = 0.8;
-        let mut engine =
-            SynthEngineWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
-                48_000.0, [0.0; 64],
-            )
-            .unwrap();
+        let mut engine = SynthWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
+            48_000.0, [0.0; 64],
+        )
+        .unwrap();
         engine.apply_patch(&patch);
         assert_eq!(engine.layers[0].program_volume(), 0.2);
         assert_eq!(engine.layers[1].program_volume(), 0.8);
@@ -2736,7 +2720,7 @@ mod tests {
 
     #[test]
     fn live_program_volume_smooths_while_patch_recall_snaps() {
-        let mut engine = SynthEngine::<1, 64>::new(48_000.0);
+        let mut engine = Synth::<1, 64>::new(48_000.0);
         engine.handle_control(ControlMessage::edit_param(
             ParamId::Layer(LayerParam::ProgramVolume),
             1.0,
@@ -2775,7 +2759,7 @@ mod tests {
 
     #[test]
     fn global_master_volume_scales_output_without_changing_program_volume() {
-        let mut engine = SynthEngine::<1, 64>::new(48_000.0);
+        let mut engine = Synth::<1, 64>::new(48_000.0);
         engine.handle_control(ControlMessage::edit_param(
             ParamId::Layer(LayerParam::ProgramVolume),
             1.0,
@@ -2835,11 +2819,10 @@ mod tests {
         patch.layer_a.unison_enabled = true;
         patch.layer_a.unison_mode = crate::instrument::UnisonMode::V4;
         patch.layer_b.unison_enabled = false;
-        let mut engine =
-            SynthEngineWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
-                48_000.0, [0.0; 64],
-            )
-            .unwrap();
+        let mut engine = SynthWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
+            48_000.0, [0.0; 64],
+        )
+        .unwrap();
         engine.apply_patch(&patch);
         engine.note_on(60, 1.0);
         assert_eq!(engine.layer_active_voice_count(LayerId::A), 4);
@@ -2862,11 +2845,10 @@ mod tests {
         patch.layer_b.bpm = 120.0;
         patch.layer_a.clock_divide = ClockDivision::Quarter;
         patch.layer_b.clock_divide = ClockDivision::Sixteenth;
-        let mut engine =
-            SynthEngineWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
-                48_000.0, [0.0; 64],
-            )
-            .unwrap();
+        let mut engine = SynthWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
+            48_000.0, [0.0; 64],
+        )
+        .unwrap();
         engine.apply_patch(&patch);
         assert_eq!(engine.layers[0].tempo_bpm(), 80.0);
         assert_eq!(engine.layers[1].tempo_bpm(), 120.0);
@@ -2885,7 +2867,7 @@ mod tests {
 
     #[test]
     fn tempo_control_updates_and_clamps_the_engine_parameter() {
-        let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         assert_eq!(engine.tempo_bpm(), DEFAULT_TEMPO_BPM);
 
         engine.handle_control(ControlMessage::edit_param(
@@ -2899,7 +2881,7 @@ mod tests {
 
     #[test]
     fn external_clock_overrides_but_does_not_replace_local_tempo() {
-        let mut engine = SynthEngine::<1, 64>::new(48_000.0);
+        let mut engine = Synth::<1, 64>::new(48_000.0);
         engine.set_tempo_bpm(90.0);
         engine.set_midi_clock_mode(MidiClockMode::Slave);
         for timestamp in [0, 25_000, 50_000, 75_000, 100_000, 125_000] {
@@ -2926,7 +2908,7 @@ mod tests {
 
     #[test]
     fn slave_transport_tracks_start_and_stop() {
-        let mut engine = SynthEngine::<1, 64>::new(48_000.0);
+        let mut engine = Synth::<1, 64>::new(48_000.0);
         engine.set_midi_clock_mode(MidiClockMode::Slave);
         engine.handle_midi_realtime(MidiRealtimeEvent::Start);
         engine.handle_midi_realtime(MidiRealtimeEvent::TimingClock {
@@ -2948,7 +2930,7 @@ mod tests {
     fn a_program_change_keeps_the_patterns_playing_from_the_first_step() {
         let mut engine = pattern_engine();
         let mut audio = [0.0; 4096];
-        let first_step = |engine: &SynthEngineWithMemory<[f32; 64], 2, 2>| {
+        let first_step = |engine: &SynthWithMemory<[f32; 64], 2, 2>| {
             engine.pattern_position(LayerId::A).unwrap().steps[0] == Some(0)
         };
         // Programs without patterns are passed over.
@@ -2984,7 +2966,7 @@ mod tests {
 
     #[test]
     fn pattern_edits_reach_the_program_and_the_layer_that_plays() {
-        let mut engine = SynthEngine::<1, 64>::new(48_000.0);
+        let mut engine = Synth::<1, 64>::new(48_000.0);
         engine.apply_patch_with_patterns(Patch::default(), patterns(&[]));
         engine.set_midi_clock_mode(MidiClockMode::Slave);
         for edit in [
@@ -3172,7 +3154,7 @@ mod tests {
             (MidiClockMode::Slave, true),
             (MidiClockMode::SlaveNoStartStop, false),
         ] {
-            let mut engine = SynthEngine::<1, 64>::new(48_000.0);
+            let mut engine = Synth::<1, 64>::new(48_000.0);
             engine.set_midi_clock_mode(mode);
             engine.handle_midi_realtime(MidiRealtimeEvent::Start);
             assert_eq!(engine.sequencer_running(LayerId::A), follows);
@@ -3208,7 +3190,7 @@ mod tests {
 
     #[test]
     fn clock_division_control_and_patch_application_update_engine_state() {
-        let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         assert_eq!(engine.clock_division(), ClockDivision::Quarter);
 
         engine.set_param(
@@ -3245,7 +3227,7 @@ mod tests {
                 ..Patch::default()
             }
         };
-        let play = |engine: &mut SynthEngine<{ VOICE_PACKS }>| {
+        let play = |engine: &mut Synth<{ VOICE_PACKS }>| {
             let mut out = Vec::new();
             let mut buffer = [0.0; 512];
             engine.process_interleaved(&mut buffer, 2);
@@ -3259,12 +3241,12 @@ mod tests {
             out
         };
 
-        let mut from_program = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let mut from_program = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         from_program.apply_patch(&arp_program(ClockDivision::Sixteenth));
-        let mut from_panel = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let mut from_panel = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         from_panel.apply_patch(&arp_program(ClockDivision::Quarter));
         from_panel.set_clock_division(ClockDivision::Sixteenth);
-        let mut at_quarter = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let mut at_quarter = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         at_quarter.apply_patch(&arp_program(ClockDivision::Quarter));
 
         let from_program = play(&mut from_program);
@@ -3308,7 +3290,7 @@ mod tests {
             }
         }
 
-        let mut engine = SynthEngine::<{ VOICE_PACKS }, 64>::new(DEFAULT_SAMPLE_RATE);
+        let mut engine = Synth::<{ VOICE_PACKS }, 64>::new(DEFAULT_SAMPLE_RATE);
         engine.handle_control(ControlMessage::edit_param(
             ParamId::Effect(EffectParam::Enabled),
             1.0,
@@ -3368,7 +3350,7 @@ mod tests {
         }
     }
 
-    fn rendered_note_rms(mut engine: SynthEngine, note: u8, velocity: f32, frames: usize) -> f32 {
+    fn rendered_note_rms(mut engine: Synth, note: u8, velocity: f32, frames: usize) -> f32 {
         engine.handle_control(ControlMessage::NoteOn { note, velocity });
         let mut buffer = std::vec![0.0; frames * 2];
         engine.process(&mut buffer);
@@ -3383,7 +3365,7 @@ mod tests {
         any(feature = "wide-4", feature = "wide-8")
     ))]
     fn default_note_on_renders_oscillator_without_noise() {
-        let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         engine.handle_control(ControlMessage::edit_param(
             ParamId::hesper(HesperParam::NoiseLevel),
             0.0,
@@ -3410,7 +3392,7 @@ mod tests {
 
     #[test]
     fn vca_initial_level_drone_produces_audio_without_amp_envelope() {
-        let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         engine.handle_control(ControlMessage::edit_param(
             ParamId::Amp(AmpParam::Level),
             1.0,
@@ -3444,7 +3426,7 @@ mod tests {
 
     #[test]
     fn note_off_decays_instead_of_cutting_to_silence() {
-        let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         engine.handle_control(ControlMessage::edit_param(
             ParamId::Env(EnvId::Amp, EnvParam::Attack),
             0.002,
@@ -3484,7 +3466,7 @@ mod tests {
     #[test]
     fn amp_release_param_controls_release_tail() {
         fn release_rms(release_seconds: f32) -> f32 {
-            let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+            let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
             engine.handle_control(ControlMessage::edit_param(
                 ParamId::Env(EnvId::Amp, EnvParam::Release),
                 release_seconds,
@@ -3519,14 +3501,14 @@ mod tests {
 
     #[test]
     fn amp_delay_param_delays_initial_output() {
-        let mut delayed = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let mut delayed = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         delayed.handle_control(ControlMessage::edit_param(
             ParamId::Env(EnvId::Amp, EnvParam::Delay),
             0.05,
         ));
         let delayed_rms = rendered_note_rms(delayed, 60, 1.0, 512);
 
-        let immediate = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let immediate = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         let immediate_rms = rendered_note_rms(immediate, 60, 1.0, 512);
 
         assert!(
@@ -3537,7 +3519,7 @@ mod tests {
 
     #[test]
     fn amp_env_amount_controls_output_level() {
-        let mut full = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let mut full = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         full.handle_control(ControlMessage::edit_param(
             ParamId::Env(EnvId::Amp, EnvParam::Velocity),
             0.0,
@@ -3548,7 +3530,7 @@ mod tests {
         ));
         let full_rms = rendered_note_rms(full, 60, 1.0, 4096);
 
-        let mut reduced = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let mut reduced = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         reduced.handle_control(ControlMessage::edit_param(
             ParamId::Env(EnvId::Amp, EnvParam::Velocity),
             0.0,
@@ -3568,7 +3550,7 @@ mod tests {
     #[test]
     fn amp_velocity_param_controls_velocity_sensitivity() {
         fn render(env_amount: f32, velocity_amount: f32, note_velocity: f32) -> f32 {
-            let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+            let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
             engine.handle_control(ControlMessage::edit_param(
                 ParamId::Env(EnvId::Amp, EnvParam::Amount),
                 env_amount,
@@ -3598,7 +3580,7 @@ mod tests {
     #[test]
     fn amp_velocity_adds_to_envelope_amount_and_clamps_at_full_level() {
         fn render(env_amount: f32, velocity_amount: f32) -> f32 {
-            let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+            let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
             engine.handle_control(ControlMessage::edit_param(
                 ParamId::Env(EnvId::Amp, EnvParam::Amount),
                 env_amount,
@@ -3622,7 +3604,7 @@ mod tests {
     #[test]
     fn filter_envelope_params_shape_filter_modulation() {
         fn filtered_attack_rms(filter_attack_seconds: f32) -> f32 {
-            let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+            let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
             engine.handle_control(ControlMessage::edit_param(
                 ParamId::hesper(HesperParam::Mix),
                 0.0,
@@ -3693,7 +3675,7 @@ mod tests {
     #[test]
     fn filter_delay_param_delays_filter_envelope_modulation() {
         fn filtered_delay_rms(delay_seconds: f32) -> f32 {
-            let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+            let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
             engine.handle_control(ControlMessage::edit_param(
                 ParamId::hesper(HesperParam::Mix),
                 0.0,
@@ -3761,7 +3743,7 @@ mod tests {
     #[test]
     fn filter_velocity_param_controls_filter_envelope_depth() {
         fn filtered_velocity_rms(filter_velocity: f32, note_velocity: f32) -> f32 {
-            let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+            let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
             engine.handle_control(ControlMessage::edit_param(
                 ParamId::Env(EnvId::Amp, EnvParam::Velocity),
                 0.0,
@@ -3827,7 +3809,7 @@ mod tests {
     #[test]
     fn filter_velocity_offsets_inverted_filter_envelope_depth() {
         fn filtered_velocity_rms(note_velocity: f32) -> f32 {
-            let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+            let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
             engine.handle_control(ControlMessage::edit_param(
                 ParamId::Env(EnvId::Amp, EnvParam::Velocity),
                 0.0,
@@ -3886,7 +3868,7 @@ mod tests {
 
     #[test]
     fn filter_control_params_remain_wired_and_stable() {
-        let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         engine.handle_control(ControlMessage::edit_param(
             ParamId::hesper(HesperParam::Mix),
             0.0,
@@ -3952,7 +3934,7 @@ mod tests {
     fn two_pole_self_oscillation_setting_survives_a_layer_change() {
         let render = |enabled: bool| {
             let mut engine =
-                SynthEngineWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
+                SynthWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
                     48_000.0, [0.0; 64],
                 )
                 .unwrap();
@@ -3999,7 +3981,7 @@ mod tests {
     fn filter_output_saturation_setting_survives_a_layer_change() {
         let render = |enabled: bool| {
             let mut engine =
-                SynthEngineWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
+                SynthWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
                     48_000.0, [0.0; 64],
                 )
                 .unwrap();
@@ -4039,7 +4021,7 @@ mod tests {
 
     #[test]
     fn normal_chords_stay_below_output_clamp() {
-        let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         for note in [48, 55, 60, 64, 67, 72] {
             engine.handle_control(ControlMessage::NoteOn {
                 note,
@@ -4062,7 +4044,7 @@ mod tests {
 
     #[test]
     fn multichannel_output_advances_once_per_audio_frame() {
-        let mut stereo = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let mut stereo = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         stereo.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -4071,7 +4053,7 @@ mod tests {
         stereo.process(&mut stereo_buffer);
         let stereo_left = channel_samples(&stereo_buffer, 2, 0);
 
-        let mut multichannel = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let mut multichannel = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         multichannel.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -4103,7 +4085,7 @@ mod tests {
 
     #[test]
     fn multichannel_output_repeats_stereo_pairs() {
-        let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         engine.handle_control(ControlMessage::edit_param(
             ParamId::Amp(AmpParam::PanSpread),
             1.0,
@@ -4160,7 +4142,7 @@ mod tests {
 
     #[test]
     fn polyphonic_mix_is_not_divided_by_active_voice_count() {
-        let mut single = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let mut single = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         single.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -4169,7 +4151,7 @@ mod tests {
         single.process(&mut single_buffer);
         let single_rms = left_rms(&single_buffer);
 
-        let mut chord = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let mut chord = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         chord.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -4190,7 +4172,7 @@ mod tests {
 
     #[test]
     fn hard_sync_keeps_osc1_audible_with_osc1_only_mix() {
-        let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         engine.handle_control(ControlMessage::edit_param(
             ParamId::hesper(HesperParam::Mix),
             0.0,
@@ -4230,7 +4212,7 @@ mod tests {
         any(feature = "wide-4", feature = "wide-8")
     ))]
     fn enabling_hard_sync_on_active_note_keeps_osc1_audible() {
-        let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         engine.handle_control(ControlMessage::edit_param(
             ParamId::hesper(HesperParam::Mix),
             0.0,
@@ -4263,7 +4245,7 @@ mod tests {
 
     #[test]
     fn hard_sync_with_osc2_off_does_not_mute_or_reset_osc1() {
-        let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         engine.handle_control(ControlMessage::edit_param(
             ParamId::hesper(HesperParam::Mix),
             0.0,
@@ -4298,7 +4280,7 @@ mod tests {
     #[test]
     fn lfo_to_filter_cutoff_opens_filter() {
         fn render_with_lfo(enabled: bool) -> f32 {
-            let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+            let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
             engine.handle_control(ControlMessage::edit_param(
                 ParamId::hesper(HesperParam::Mix),
                 0.0,
@@ -4351,7 +4333,7 @@ mod tests {
     #[test]
     fn aux_envelope_to_filter_cutoff_opens_filter() {
         fn render_with_aux(enabled: bool) -> f32 {
-            let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+            let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
             engine.handle_control(ControlMessage::edit_param(
                 ParamId::Env(EnvId::Amp, EnvParam::Velocity),
                 0.0,
@@ -4416,7 +4398,7 @@ mod tests {
     #[test]
     fn aux_envelope_amount_can_invert_filter_modulation() {
         fn render_with_aux_amount(amount: f32) -> f32 {
-            let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+            let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
             engine.handle_control(ControlMessage::edit_param(
                 ParamId::Env(EnvId::Amp, EnvParam::Velocity),
                 0.0,
@@ -4479,7 +4461,7 @@ mod tests {
     #[test]
     fn aux_velocity_param_controls_modulation_depth() {
         fn render_with_velocity(note_velocity: f32) -> f32 {
-            let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+            let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
             engine.handle_control(ControlMessage::edit_param(
                 ParamId::Env(EnvId::Amp, EnvParam::Velocity),
                 0.0,
@@ -4546,7 +4528,7 @@ mod tests {
     #[test]
     fn mod_matrix_lfo_to_filter_cutoff_opens_filter() {
         fn render_with_matrix(enabled: bool) -> f32 {
-            let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+            let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
             engine.handle_control(ControlMessage::edit_param(
                 ParamId::hesper(HesperParam::Mix),
                 0.0,
@@ -4604,7 +4586,7 @@ mod tests {
     #[test]
     fn dedicated_mod_wheel_to_filter_cutoff_uses_controller_value() {
         fn render_with_wheel(value: f32) -> f32 {
-            let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+            let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
             engine.handle_control(ControlMessage::edit_param(
                 ParamId::Env(EnvId::Amp, EnvParam::Velocity),
                 0.0,
@@ -4659,7 +4641,7 @@ mod tests {
     #[test]
     fn disabled_mod_matrix_route_has_no_effect() {
         fn render_with_route(enabled: bool) -> f32 {
-            let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+            let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
             engine.handle_control(ControlMessage::edit_param(
                 ParamId::Env(EnvId::Amp, EnvParam::Amount),
                 0.25,
@@ -4692,7 +4674,7 @@ mod tests {
 
     #[test]
     fn lfo_to_vca_changes_output_level_over_time() {
-        let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         engine.handle_control(ControlMessage::edit_param(
             ParamId::Env(EnvId::Amp, EnvParam::Amount),
             0.0,
@@ -4734,7 +4716,7 @@ mod tests {
 
     #[test]
     fn filter_oversampling_control_message_can_change_while_rendering() {
-        let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         engine.handle_control(ControlMessage::edit_param(
             ParamId::hesper(HesperParam::Mix),
             0.0,
@@ -4777,7 +4759,7 @@ mod tests {
 
     #[test]
     fn changing_only_the_effect_type_keeps_the_patch_knobs() {
-        let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         for (param, value) in [
             (EffectParam::Param1, 0.7),
             (EffectParam::Param2, 0.2),
@@ -4798,7 +4780,7 @@ mod tests {
     #[test]
     fn disabled_effects_preserve_dry_output() {
         fn render(enabled: bool) -> Vec<f32> {
-            let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+            let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
             engine.handle_control(ControlMessage::edit_param(
                 ParamId::Effect(EffectParam::Enabled),
                 if enabled { 1.0 } else { 0.0 },
@@ -4840,7 +4822,7 @@ mod tests {
 
     #[test]
     fn mono_delay_produces_tail_after_note_release() {
-        let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         engine.handle_control(ControlMessage::edit_param(
             ParamId::Env(EnvId::Amp, EnvParam::Release),
             0.0005,
@@ -4885,7 +4867,7 @@ mod tests {
     #[test]
     fn high_pass_effect_reduces_low_notes_more_than_high_notes() {
         fn render_note(note: u8) -> f32 {
-            let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+            let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
             engine.handle_control(ControlMessage::edit_param(
                 ParamId::Effect(EffectParam::Enabled),
                 1.0,
@@ -4919,7 +4901,7 @@ mod tests {
 
     #[test]
     fn distortion_effect_stays_finite_and_bounded() {
-        let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         engine.handle_control(ControlMessage::edit_param(
             ParamId::Effect(EffectParam::Enabled),
             1.0,
@@ -4957,7 +4939,7 @@ mod tests {
 
     #[test]
     fn reverb_effect_produces_decay_tail() {
-        let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         engine.handle_control(ControlMessage::edit_param(
             ParamId::Env(EnvId::Amp, EnvParam::Release),
             0.0005,
@@ -5002,7 +4984,7 @@ mod tests {
     #[test]
     fn modulation_matrix_can_control_fx_mix() {
         fn render_with_fx_mix_mod(enabled: bool) -> f32 {
-            let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+            let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
             engine.handle_control(ControlMessage::edit_param(
                 ParamId::Effect(EffectParam::Enabled),
                 1.0,
@@ -5044,7 +5026,7 @@ mod tests {
     #[test]
     fn fx_modulation_depth_does_not_depend_on_voice_count() {
         fn fx_mix_modulation(notes: &[u8]) -> f32 {
-            let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+            let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
             engine.handle_control(ControlMessage::SetModulation {
                 target: LayerTarget::Edit,
                 slot: ModRoute::Free(0).slot(),
@@ -5081,7 +5063,7 @@ mod tests {
 
     #[test]
     fn apply_patch_updates_engine_owned_parameters() {
-        let mut engine = SynthEngine::<1, 64>::new(48_000.0);
+        let mut engine = Synth::<1, 64>::new(48_000.0);
         let mut patch = LayerPatch {
             program_volume: 0.25,
             ..Default::default()
@@ -5100,7 +5082,7 @@ mod tests {
     #[cfg(feature = "filter-all")]
     #[test]
     fn wide_pulse_sustain_settles_to_near_zero_dc() {
-        let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        let mut engine = Synth::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         engine.handle_control(ControlMessage::edit_param(
             ParamId::hesper_osc(OscSlot::Osc1, OscParam::Waveform),
             3.0,
@@ -5182,7 +5164,7 @@ mod tests {
     #[test]
     fn warmed_wide_pulse_does_not_emit_a_note_on_dc_transient() {
         let sample_rate = 48_000.0;
-        let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(sample_rate);
+        let mut engine = Synth::<{ VOICE_PACKS }>::new(sample_rate);
         engine.handle_control(ControlMessage::edit_param(
             ParamId::hesper_osc(OscSlot::Osc1, OscParam::Waveform),
             3.0,
@@ -5267,15 +5249,15 @@ mod tests {
     }
 
     /// An engine that plays note 60 from a pattern on layer A.
-    fn pattern_engine() -> SynthEngineWithMemory<[f32; 64], 2, 2> {
-        let mut engine = SynthEngineWithMemory::new_with_effects_memory(48_000.0, [0.0; 64])
-            .expect("a valid layout");
+    fn pattern_engine() -> SynthWithMemory<[f32; 64], 2, 2> {
+        let mut engine =
+            SynthWithMemory::new_with_effects_memory(48_000.0, [0.0; 64]).expect("a valid layout");
         engine.apply_patch_with_patterns(Patch::default(), patterns(&[60]));
         run(&mut engine, TransportCommand::Start);
         engine
     }
 
-    fn run(engine: &mut SynthEngineWithMemory<[f32; 64], 2, 2>, command: TransportCommand) {
+    fn run(engine: &mut SynthWithMemory<[f32; 64], 2, 2>, command: TransportCommand) {
         engine.handle_control(ControlMessage::RunSequencer {
             target: LayerTarget::Edit,
             command,
