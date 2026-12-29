@@ -284,7 +284,7 @@ pub static FACTORY_KITS: [FactoryKit; 8] = [
             voices: [
                 sound(Model::Kick, 1, 0.54, 0.0),
                 sends(0.0, 0.20, sound(Model::Clap, 0, 0.91, 0.0)),
-                sends(0.0, 0.15, sound(Model::Snare, 0, 0.68, -0.05)),
+                sends(0.0, 0.15, sound(Model::Snare, 0, 0.89, -0.05)),
                 choked(sound(Model::Hat, 0, 0.40, 0.20)),
                 on_note(46, choked(sound(Model::Hat, 1, 0.31, 0.20))),
                 sends(0.25, 0.10, sound(Model::Bell, 0, 0.32, -0.35)),

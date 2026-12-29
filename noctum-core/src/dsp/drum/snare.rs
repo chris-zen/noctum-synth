@@ -12,13 +12,15 @@ use crate::{
 
 /// Pitch of the second sine over the first.
 const SECOND_RATIO: f32 = 1.83;
+/// How long the two sines ring, as shares of the time of the wires.
+const SKIN_RINGS: [f32; 2] = [0.8, 0.51];
 const BEND_SECONDS: f32 = 0.014;
 const SNAP_SECONDS: f32 = 0.008;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SnareSettings {
     pub frequency_hz: f32,
-    /// Of the wires. The skins fall about twice as fast.
+    /// Of the wires. The skins fall a little faster.
     pub decay_seconds: f32,
     /// How far the pitch starts above `frequency_hz`, as a share of it.
     pub bend: f32,
@@ -59,8 +61,8 @@ impl Snare {
             phases: [Phase::new(sample_rate); 2],
             bend: decay(settings.bend, BEND_SECONDS),
             skins: [
-                decay(skin_level, 0.55 * decay_seconds),
-                decay(0.5 * skin_level, 0.35 * decay_seconds),
+                decay(skin_level, SKIN_RINGS[0] * decay_seconds),
+                decay(0.5 * skin_level, SKIN_RINGS[1] * decay_seconds),
             ],
             wires: [
                 decay(wire_level, decay_seconds),

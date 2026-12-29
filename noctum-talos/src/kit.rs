@@ -54,7 +54,7 @@ impl Default for Kit {
             reverb: ReverbSettings::DEFAULT,
             voices: [
                 voice(Model::Kick, 0.95, 0.0),
-                voice(Model::Snare, 0.62, -0.05),
+                voice(Model::Snare, 0.81, -0.05),
                 voice(Model::Clap, 0.45, 0.1),
                 hat(0.22, 42),
                 hat(0.68, 46),

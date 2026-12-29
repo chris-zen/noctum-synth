@@ -43,17 +43,17 @@ pub const FACTORY_SOUNDS: [FactorySound; 3 * Model::ALL.len()] = [
     FactorySound::new(
         Model::Snare,
         "Classic",
-        Knobs::new(0.45, 0.45, 0.60, 0.50, [0.40, 0.35]),
+        Knobs::new(0.45, 0.15, 0.60, 0.50, [0.40, 0.35]),
     ),
     FactorySound::new(
         Model::Snare,
         "Deep and round",
-        Knobs::new(0.12, 0.60, 0.35, 0.25, [0.20, 0.70]),
+        Knobs::new(0.12, 0.60, 0.35, 0.51, [0.20, 0.70]),
     ),
     FactorySound::new(
         Model::Snare,
         "Noise crack",
-        Knobs::new(0.65, 0.30, 0.85, 0.92, [0.95, 0.20]),
+        Knobs::new(0.65, 0.30, 0.85, 1.00, [0.95, 0.20]),
     ),
     FactorySound::new(
         Model::Clap,

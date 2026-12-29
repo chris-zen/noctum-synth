@@ -404,7 +404,6 @@ mod tests {
                 root: 1,
                 kind: ScaleKind::Major,
             }),
-            fit: true,
         };
         let mut engine = engine(vec![pattern]);
         engine.edit_pattern(BankEdit::Pattern {

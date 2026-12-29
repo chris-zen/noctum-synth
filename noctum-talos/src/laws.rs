@@ -14,6 +14,9 @@ const VELOCITY_EXPONENT: f32 = 1.3;
 /// Speed of the hardest blow on a body.
 const FULL_SPEED: f32 = 1.1;
 
+/// Wires over skins of a snare with Shape all the way up.
+const WIRES_AT_END: f32 = 2.2;
+
 const SHORTEST_DELAY_SECONDS: f32 = 0.02;
 pub(crate) const LONGEST_DELAY_SECONDS: f32 = 2.0;
 
@@ -59,16 +62,19 @@ impl Hit {
                 click_hz: between(1_200.0, 6_000.0, bright),
                 lowpass_hz: between(500.0, 14_000.0, bright),
             }),
-            Model::Snare => Drum::Snare(SnareSettings {
-                frequency_hz: pitch(110.0, 330.0),
-                decay_seconds: between(0.05, 0.5, decay),
-                bend: 1.6 * second * velocity,
-                skin_level: 0.8 * libm::sqrtf(1.0 - shape),
-                wire_level: 0.8 * libm::sqrtf(shape),
-                snap: 1.8 * first,
-                highpass_hz: between(300.0, 2_500.0, bright),
-                lowpass_hz: between(3_500.0, 16_000.0, bright),
-            }),
+            Model::Snare => {
+                let [skin_level, wire_level] = snare_levels(shape);
+                Drum::Snare(SnareSettings {
+                    frequency_hz: pitch(110.0, 330.0),
+                    decay_seconds: between(0.05, 0.5, decay),
+                    bend: 1.6 * second * velocity,
+                    skin_level,
+                    wire_level,
+                    snap: 1.8 * first,
+                    highpass_hz: between(300.0, 2_500.0, bright),
+                    lowpass_hz: between(3_500.0, 16_000.0, bright),
+                })
+            }
             Model::Clap => Drum::Clap(ClapSettings {
                 frequency_hz: pitch(650.0, 2_600.0),
                 width: between(0.35, 1.0, shape),
@@ -296,6 +302,15 @@ impl Hit {
     }
 }
 
+/// Levels of the skins and the wires of a snare, of the same power at every `shape`.
+/// The ear finds the wires louder than the skins, so they come in slowly, and the
+/// skins stay to be heard at the end.
+fn snare_levels(shape: f32) -> [f32; 2] {
+    let (skins, wires) = (3.0 - 2.0 * shape, WIRES_AT_END * shape);
+    let scale = 0.8 / libm::hypotf(skins, wires);
+    [scale * skins, scale * wires]
+}
+
 fn body(velocity: f32, settings: BodySettings) -> Drum {
     Drum::Body {
         settings,
@@ -367,6 +382,20 @@ mod tests {
             };
             assert!(force(0.5) < 0.6 * force(1.0), "{model:?}");
         }
+    }
+
+    #[test]
+    fn the_wires_of_a_snare_come_in_slowly() {
+        let share = |shape| {
+            let [skins, wires] = snare_levels(shape);
+            assert!((libm::hypotf(skins, wires) - 0.8).abs() < 1e-5, "{shape}");
+            wires / skins
+        };
+        assert_eq!(snare_levels(0.0)[1], 0.0);
+        assert!(share(0.1) < 0.09);
+        assert!(share(0.3) < 0.3);
+        assert!((share(0.5) - 0.55).abs() < 1e-5);
+        assert!((share(1.0) - WIRES_AT_END).abs() < 1e-5);
     }
 
     fn pitch_of(drum: &Drum) -> f32 {
