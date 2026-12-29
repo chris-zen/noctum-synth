@@ -96,6 +96,13 @@ The Makefile sets `RUST_MIN_STACK` and runs thirteen feature configurations
 Mini's shape and a Daisy shape rendered in phases). The host shapes render in
 phases and the Daisy shapes one sample at a time, as their builds do.
 
+`param_positions` pins what a stored program means: the parameters in the
+order of `PARAM_POSITIONS` with their ranges, defaults and choices, and the
+modulation sources and destinations, against
+[`tests/golden/params-v1.txt`](tests/golden/params-v1.txt). A new parameter,
+choice, source or destination goes at the end of its list, in the code and in
+that file.
+
 `render_golden` checks the engine's output bit for bit: the worst-case patch
 (`rev2::stress`) in every layer mode at each filter oversampling value, and the
 sequencers, against checksums in

@@ -15,6 +15,7 @@
 //! - [`patch`], [`program`] — one layer's sound ([`LayerPatch`]), the two-layer
 //!   [`Patch`], modulation sources, destinations and matrix
 //! - [`patch_storage`] — compact patch records for non-volatile storage
+//! - [`positions`] — the place of each parameter in a stored program
 //! - [`units`] — conversions between Prophet panel values and engine units,
 //!   and SysEx packing; also used by [`crate::prophet_08`]
 //! - [`midi`] — CC and NRPN codec, program SysEx to and from [`Patch`], bank
@@ -54,6 +55,7 @@ pub mod param_spec;
 pub mod patch;
 pub mod patch_storage;
 mod patterns;
+pub mod positions;
 pub mod program;
 pub mod sequencer;
 pub mod stress;
@@ -92,6 +94,7 @@ pub use patch::{
 };
 pub use patch_storage::{PATCH_RECORD_SIZE, PatchRecord, PatchRecordError};
 pub use patterns::{ProgramPatterns, RecordedKey};
+pub use positions::PARAM_POSITIONS;
 pub use program::{LayerId, LayerMode, MAX_SPLIT_POINT, Patch, Program, StoredProgram};
 #[cfg(feature = "serde")]
 pub use program::{PATCH_SCHEMA_VERSION, PatchFile};

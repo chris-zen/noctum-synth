@@ -1,0 +1,189 @@
+0	osc1_waveform	Choice[Saw|Saw+Tri|Triangle|Pulse]	0..3	default 0
+1	osc1_enabled	Toggle	0..1	default 1
+2	osc1_frequency	NoteIndex	0..120	default 24
+3	osc1_fine_tune	Cents	-50..50	default 0
+4	osc1_shape_mod	Amount	0..0.99	default 0.5
+5	osc1_level	Amount	0..1	default 1
+6	osc1_note_reset	Toggle	0..1	default 1
+7	osc1_keyboard_on	Toggle	0..1	default 1
+8	osc1_glide	Amount	0..1	default 0
+9	osc2_waveform	Choice[Saw|Saw+Tri|Triangle|Pulse]	0..3	default 0
+10	osc2_enabled	Toggle	0..1	default 0
+11	osc2_frequency	NoteIndex	0..120	default 24
+12	osc2_fine_tune	Cents	-50..50	default 0
+13	osc2_shape_mod	Amount	0..0.99	default 0.5
+14	osc2_level	Amount	0..1	default 1
+15	osc2_note_reset	Toggle	0..1	default 1
+16	osc2_keyboard_on	Toggle	0..1	default 1
+17	osc2_glide	Amount	0..1	default 0
+18	osc_mix	Amount	0..1	default 0
+19	sub_osc_level	Amount	0..1	default 0
+20	noise_level	Amount	0..1	default 0
+21	hard_sync	Toggle	0..1	default 0
+22	osc_slop	Amount	0..1	default 0
+23	glide_mode	Choice[Fixed Rate|Fixed Rate Auto|Fixed Time|Fixed Time Auto]	0..3	default 0
+24	glide_enabled	Toggle	0..1	default 0
+25	pitch_bend_range	Semitones	0..12	default 2
+26	key_mode	Choice[Low Note|Low / Retrig|High Note|High / Retrig|Last Note|Last / Retrig]	0..5	default 0
+27	unison_enabled	Toggle	0..1	default 0
+28	unison_mode	Choice[1 Voice|2 Voices|3 Voices|4 Voices|5 Voices|6 Voices|7 Voices|8 Voices|9 Voices|10 Voices|11 Voices|12 Voices|13 Voices|14 Voices|15 Voices|16 Voices|Chord]	0..16	default 0
+29	unison_detune	Cents	0..16	default 0
+30	bpm	Bpm	30..250	default 120
+31	clock_divide	Choice[1/2|1/4|1/8|1/8 Half|1/8 Swing|1/8 Trip|1/16|1/16 Half|1/16 Swing|1/16 Trip|1/32|1/32 Trip|1/64 Trip]	0..12	default 1
+32	filter_cutoff	Hz	2..26600	default 26579.498
+33	filter_resonance	Amount	0..1	default 0
+34	filter_poles	Choice[2 Pole|4 Pole]	0..1	default 1
+35	filter_key_track	Multiplier	0..1.984375	default 0
+36	filter_env_amount	Bipolar	-1..1	default 0
+37	filter_velocity	Amount	0..1	default 0
+38	filter_audio_mod	Amount	0..1	default 0
+39	filter_eg_delay	Seconds	0..5	default 0
+40	filter_eg_attack	Seconds	0.0005..24.66	default 0.25
+41	filter_eg_decay	Seconds	0.0005..24.66	default 1
+42	filter_eg_sustain	Amount	0..1	default 0.707
+43	filter_eg_release	Seconds	0.0005..40	default 3
+44	pan_spread	Amount	0..1	default 0
+45	pan_mod_mode	Choice[Alternate|Fixed]	0..1	default 0
+46	vca_initial_level	Amount	0..1	default 0
+47	amp_env_amount	Amount	0..1	default 1
+48	amp_velocity	Amount	0..1	default 1
+49	amp_eg_delay	Seconds	0..5	default 0
+50	amp_eg_attack	Seconds	0.0005..24.66	default 0.25
+51	amp_eg_decay	Seconds	0.0005..24.66	default 1
+52	amp_eg_sustain	Amount	0..1	default 0.707
+53	amp_eg_release	Seconds	0.0005..40	default 3
+54	aux_eg_destination	Choice[Off|Osc 1 Freq|Osc 2 Freq|Osc All Freq|Osc Mix|Noise Level|Sub Osc Level|Osc 1 Shape Mod|Osc 2 Shape Mod|Osc All Shape Mod|Filter Cutoff|Filter Resonance|Filter Audio Mod|VCA|Pan|LFO 1 Freq|LFO 2 Freq|LFO 3 Freq|LFO 4 Freq|LFO All Freq|LFO 1 Amount|LFO 2 Amount|LFO 3 Amount|LFO 4 Amount|LFO All Amount|LP Filter Env Amount|Amp Env Amount|Env 3 Amount|Env All Amount|LPF Attack|VCA Attack|Env 3 Attack|Env All Attack|LPF Decay|VCA Decay|Env 3 Decay|Env All Decay|LPF Release|VCA Release|Env 3 Release|Env All Release|Mod 1 Amount|Mod 2 Amount|Mod 3 Amount|Mod 4 Amount|Mod 5 Amount|Mod 6 Amount|Mod 7 Amount|Mod 8 Amount|Osc Slop|FX Mix|FX Param 1|FX Param 2]	0..52	default 0
+55	aux_eg_amount	Bipolar	-1..1	default 0
+56	aux_eg_velocity	Amount	0..1	default 0
+57	aux_eg_delay	Seconds	0..5	default 0
+58	aux_eg_attack	Seconds	0.0005..24.66	default 0.25
+59	aux_eg_decay	Seconds	0.0005..24.66	default 1
+60	aux_eg_sustain	Amount	0..1	default 0.707
+61	aux_eg_release	Seconds	0.0005..40	default 3
+62	aux_eg_loop	Toggle	0..1	default 0
+63	lfo1_rate	Hz	0.022..500	default 0.022
+64	lfo1_depth	Amount	0..1	default 0
+65	lfo1_waveform	Choice[Triangle|Saw|Reverse Saw|Square|Sample & Hold]	0..4	default 0
+66	lfo1_destination	Choice[Off|Osc 1 Freq|Osc 2 Freq|Osc All Freq|Osc Mix|Noise Level|Sub Osc Level|Osc 1 Shape Mod|Osc 2 Shape Mod|Osc All Shape Mod|Filter Cutoff|Filter Resonance|Filter Audio Mod|VCA|Pan|LFO 1 Freq|LFO 2 Freq|LFO 3 Freq|LFO 4 Freq|LFO All Freq|LFO 1 Amount|LFO 2 Amount|LFO 3 Amount|LFO 4 Amount|LFO All Amount|LP Filter Env Amount|Amp Env Amount|Env 3 Amount|Env All Amount|LPF Attack|VCA Attack|Env 3 Attack|Env All Attack|LPF Decay|VCA Decay|Env 3 Decay|Env All Decay|LPF Release|VCA Release|Env 3 Release|Env All Release|Mod 1 Amount|Mod 2 Amount|Mod 3 Amount|Mod 4 Amount|Mod 5 Amount|Mod 6 Amount|Mod 7 Amount|Mod 8 Amount|Osc Slop|FX Mix|FX Param 1|FX Param 2]	0..52	default 0
+67	lfo1_clock_sync	Toggle	0..1	default 0
+68	lfo1_sync_division	Choice[32 Steps|16 Steps|8 Steps|6 Steps|4 Steps|3 Steps|2 Steps|1.5 Steps|1 Step|2/3 Step|1/2 Step|1/3 Step|1/4 Step|1/6 Step|1/8 Step|1/16 Step]	0..15	default 8
+69	lfo1_key_sync	Toggle	0..1	default 1
+70	lfo2_rate	Hz	0.022..500	default 0.022
+71	lfo2_depth	Amount	0..1	default 0
+72	lfo2_waveform	Choice[Triangle|Saw|Reverse Saw|Square|Sample & Hold]	0..4	default 0
+73	lfo2_destination	Choice[Off|Osc 1 Freq|Osc 2 Freq|Osc All Freq|Osc Mix|Noise Level|Sub Osc Level|Osc 1 Shape Mod|Osc 2 Shape Mod|Osc All Shape Mod|Filter Cutoff|Filter Resonance|Filter Audio Mod|VCA|Pan|LFO 1 Freq|LFO 2 Freq|LFO 3 Freq|LFO 4 Freq|LFO All Freq|LFO 1 Amount|LFO 2 Amount|LFO 3 Amount|LFO 4 Amount|LFO All Amount|LP Filter Env Amount|Amp Env Amount|Env 3 Amount|Env All Amount|LPF Attack|VCA Attack|Env 3 Attack|Env All Attack|LPF Decay|VCA Decay|Env 3 Decay|Env All Decay|LPF Release|VCA Release|Env 3 Release|Env All Release|Mod 1 Amount|Mod 2 Amount|Mod 3 Amount|Mod 4 Amount|Mod 5 Amount|Mod 6 Amount|Mod 7 Amount|Mod 8 Amount|Osc Slop|FX Mix|FX Param 1|FX Param 2]	0..52	default 0
+74	lfo2_clock_sync	Toggle	0..1	default 0
+75	lfo2_sync_division	Choice[32 Steps|16 Steps|8 Steps|6 Steps|4 Steps|3 Steps|2 Steps|1.5 Steps|1 Step|2/3 Step|1/2 Step|1/3 Step|1/4 Step|1/6 Step|1/8 Step|1/16 Step]	0..15	default 8
+76	lfo2_key_sync	Toggle	0..1	default 1
+77	lfo3_rate	Hz	0.022..500	default 0.022
+78	lfo3_depth	Amount	0..1	default 0
+79	lfo3_waveform	Choice[Triangle|Saw|Reverse Saw|Square|Sample & Hold]	0..4	default 0
+80	lfo3_destination	Choice[Off|Osc 1 Freq|Osc 2 Freq|Osc All Freq|Osc Mix|Noise Level|Sub Osc Level|Osc 1 Shape Mod|Osc 2 Shape Mod|Osc All Shape Mod|Filter Cutoff|Filter Resonance|Filter Audio Mod|VCA|Pan|LFO 1 Freq|LFO 2 Freq|LFO 3 Freq|LFO 4 Freq|LFO All Freq|LFO 1 Amount|LFO 2 Amount|LFO 3 Amount|LFO 4 Amount|LFO All Amount|LP Filter Env Amount|Amp Env Amount|Env 3 Amount|Env All Amount|LPF Attack|VCA Attack|Env 3 Attack|Env All Attack|LPF Decay|VCA Decay|Env 3 Decay|Env All Decay|LPF Release|VCA Release|Env 3 Release|Env All Release|Mod 1 Amount|Mod 2 Amount|Mod 3 Amount|Mod 4 Amount|Mod 5 Amount|Mod 6 Amount|Mod 7 Amount|Mod 8 Amount|Osc Slop|FX Mix|FX Param 1|FX Param 2]	0..52	default 0
+81	lfo3_clock_sync	Toggle	0..1	default 0
+82	lfo3_sync_division	Choice[32 Steps|16 Steps|8 Steps|6 Steps|4 Steps|3 Steps|2 Steps|1.5 Steps|1 Step|2/3 Step|1/2 Step|1/3 Step|1/4 Step|1/6 Step|1/8 Step|1/16 Step]	0..15	default 8
+83	lfo3_key_sync	Toggle	0..1	default 1
+84	lfo4_rate	Hz	0.022..500	default 0.022
+85	lfo4_depth	Amount	0..1	default 0
+86	lfo4_waveform	Choice[Triangle|Saw|Reverse Saw|Square|Sample & Hold]	0..4	default 0
+87	lfo4_destination	Choice[Off|Osc 1 Freq|Osc 2 Freq|Osc All Freq|Osc Mix|Noise Level|Sub Osc Level|Osc 1 Shape Mod|Osc 2 Shape Mod|Osc All Shape Mod|Filter Cutoff|Filter Resonance|Filter Audio Mod|VCA|Pan|LFO 1 Freq|LFO 2 Freq|LFO 3 Freq|LFO 4 Freq|LFO All Freq|LFO 1 Amount|LFO 2 Amount|LFO 3 Amount|LFO 4 Amount|LFO All Amount|LP Filter Env Amount|Amp Env Amount|Env 3 Amount|Env All Amount|LPF Attack|VCA Attack|Env 3 Attack|Env All Attack|LPF Decay|VCA Decay|Env 3 Decay|Env All Decay|LPF Release|VCA Release|Env 3 Release|Env All Release|Mod 1 Amount|Mod 2 Amount|Mod 3 Amount|Mod 4 Amount|Mod 5 Amount|Mod 6 Amount|Mod 7 Amount|Mod 8 Amount|Osc Slop|FX Mix|FX Param 1|FX Param 2]	0..52	default 0
+88	lfo4_clock_sync	Toggle	0..1	default 0
+89	lfo4_sync_division	Choice[32 Steps|16 Steps|8 Steps|6 Steps|4 Steps|3 Steps|2 Steps|1.5 Steps|1 Step|2/3 Step|1/2 Step|1/3 Step|1/4 Step|1/6 Step|1/8 Step|1/16 Step]	0..15	default 8
+90	lfo4_key_sync	Toggle	0..1	default 1
+91	effect_enabled	Toggle	0..1	default 0
+92	effect_type	Choice[Delay Mono|DDL Stereo|BBD|Chorus|Phaser High|Phaser Low|Phaser Mst|Flanger 1|Flanger 2|Reverb|Ring Mod|Distortion|HP Filter]	0..12	default 0
+93	effect_mix	Amount	0..1	default 0
+94	effect_clock_sync	Toggle	0..1	default 0
+95	effect_param1	Amount	0..1	default 0.25
+96	effect_param2	Amount	0..1	default 0.25
+97	arp_enabled	Toggle	0..1	default 0
+98	arp_mode	Choice[Up|Down|Up/Down|Assign|Random]	0..4	default 0
+99	arp_range	Choice[1 Octave|2 Octaves|3 Octaves]	0..2	default 0
+100	arp_repeats	Choice[1|2|3]	0..2	default 0
+101	arp_relatch	Toggle	0..1	default 0
+102	arp_hold	Toggle	0..1	default 0
+103	arp_beat_sync	Toggle	0..1	default 0
+104	arp_sustain_mode	Choice[Arp Hold|Sustain|Arp Hold Momentary]	0..2	default 1
+mod sources
+0	Off
+1	Seq 1
+2	Seq 2
+3	Seq 3
+4	Seq 4
+5	LFO 1
+6	LFO 2
+7	LFO 3
+8	LFO 4
+9	Env LPF
+10	Env VCA
+11	Env 3
+12	Pitch Bend
+13	Mod Wheel
+14	Pressure
+15	Breath
+16	Foot Pedal
+17	Expression Pedal
+18	Velocity
+19	Note Number
+20	Noise
+21	DC
+22	Audio Out
+mod destinations
+0	Off
+1	Osc 1 Freq
+2	Osc 2 Freq
+3	Osc All Freq
+4	Osc Mix
+5	Noise Level
+6	Sub Osc Level
+7	Osc 1 Shape Mod
+8	Osc 2 Shape Mod
+9	Osc All Shape Mod
+10	Filter Cutoff
+11	Filter Resonance
+12	Filter Audio Mod
+13	VCA
+14	Pan
+15	LFO 1 Freq
+16	LFO 2 Freq
+17	LFO 3 Freq
+18	LFO 4 Freq
+19	LFO All Freq
+20	LFO 1 Amount
+21	LFO 2 Amount
+22	LFO 3 Amount
+23	LFO 4 Amount
+24	LFO All Amount
+25	LP Filter Env Amount
+26	Amp Env Amount
+27	Env 3 Amount
+28	Env All Amount
+29	LPF Attack
+30	VCA Attack
+31	Env 3 Attack
+32	Env All Attack
+33	LPF Decay
+34	VCA Decay
+35	Env 3 Decay
+36	Env All Decay
+37	LPF Release
+38	VCA Release
+39	Env 3 Release
+40	Env All Release
+41	Mod 1 Amount
+42	Mod 2 Amount
+43	Mod 3 Amount
+44	Mod 4 Amount
+45	Mod 5 Amount
+46	Mod 6 Amount
+47	Mod 7 Amount
+48	Mod 8 Amount
+49	Osc Slop
+50	FX Mix
+51	FX Param 1
+52	FX Param 2
+dedicated mod sources
+0	Mod Wheel
+1	Pressure
+2	Breath
+3	Velocity
+4	MIDI Footswitch
