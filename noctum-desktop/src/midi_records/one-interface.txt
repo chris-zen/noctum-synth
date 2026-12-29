@@ -1,11 +1,10 @@
 the app is made
   engine: SetGlobalParam { param: GlobalParamIndex(2), value: 1.0 }
   engine: SetGlobalParam { param: GlobalParamIndex(3), value: 0.0 }
-  engine: SetGlobalParam { param: GlobalParamIndex(13), value: 0.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(12), value: 0.0 }
   engine: program Normal A "" cutoff 26579.5 resonance 0.000 bpm 120, B "" cutoff 26579.5 resonance 0.000 bpm 120, rows [0, 0]
   engine: SetGlobalParam { param: GlobalParamIndex(4), value: 0.0 }
   engine: SetGlobalParam { param: GlobalParamIndex(11), value: 0.0 }
-  engine: SetGlobalParam { param: GlobalParamIndex(12), value: 0.0 }
   engine: SetGlobalParam { param: GlobalParamIndex(10), value: 0.0 }
   open input Interface
   open output Interface
@@ -35,9 +34,8 @@ Settings are open
   engine: SetGlobalParam { param: GlobalParamIndex(5), value: 1.0 }
   engine: SetGlobalParam { param: GlobalParamIndex(10), value: 0.0 }
   engine: SetGlobalParam { param: GlobalParamIndex(11), value: 0.0 }
-  engine: SetGlobalParam { param: GlobalParamIndex(12), value: 0.0 }
   engine: SetGlobalParam { param: GlobalParamIndex(3), value: 0.0 }
-  engine: SetGlobalParam { param: GlobalParamIndex(13), value: 0.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(12), value: 0.0 }
 < Interface [90, 3c, 64]
   engine: channel 1: NoteOn { note: 60, velocity: 0.78740156 }
   Interface gets [90, 3c, 64]

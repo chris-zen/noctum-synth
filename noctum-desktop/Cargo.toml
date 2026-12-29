@@ -9,8 +9,7 @@ description = "Noctum, the desktop app: one window for every instrument, with it
 [features]
 default = ["engine-all"]
 engine-analog = ["noctum-desktop-hesper/engine-analog"]
-engine-measured = ["noctum-desktop-hesper/engine-measured"]
-engine-all = ["engine-analog", "engine-measured"]
+engine-all = ["engine-analog"]
 
 [dependencies]
 noctum-analysis = { path = "../noctum-analysis", version = "0.1.0" }

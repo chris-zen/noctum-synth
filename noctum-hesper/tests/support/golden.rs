@@ -21,7 +21,7 @@ pub const BLESS_VAR: &str = "NOCTUM_BLESS_RENDER_GOLDEN";
 
 /// Features that change what the engine renders. The file name lists the
 /// enabled ones, so each build shape has its own checksums.
-const SHAPE_FEATURES: [(&str, bool); 40] = [
+const SHAPE_FEATURES: [(&str, bool); 39] = [
     ("wide-1", cfg!(feature = "wide-1")),
     ("wide-2", cfg!(feature = "wide-2")),
     ("wide-3", cfg!(feature = "wide-3")),
@@ -67,7 +67,6 @@ const SHAPE_FEATURES: [(&str, bool); 40] = [
     ("reverb-spring", cfg!(feature = "reverb-spring")),
     ("reverb-convolution", cfg!(feature = "reverb-convolution")),
     ("engine-analog", cfg!(feature = "engine-analog")),
-    ("engine-measured", cfg!(feature = "engine-measured")),
     ("engine-analog-fast", cfg!(feature = "engine-analog-fast")),
 ];
 

@@ -9,8 +9,7 @@ description = "Hesper instrument for the desktop app: its engine as the audio re
 [features]
 default = ["engine-all"]
 engine-analog = ["noctum-hesper/engine-analog"]
-engine-measured = ["noctum-hesper/engine-measured"]
-engine-all = ["engine-analog", "engine-measured"]
+engine-all = ["engine-analog"]
 # Lets the tests of the app read the queues (src/test_support.rs). For
 # dev-dependencies.
 test-support = []

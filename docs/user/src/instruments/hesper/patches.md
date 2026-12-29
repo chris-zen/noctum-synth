@@ -1,10 +1,33 @@
-# Factory Presets
+# Patches and Preset Import
 
-This page explains how to load Sequential's official Prophet Rev2 and
-Prophet '08 factory sound banks into hardware program memory over MIDI. For the
-desktop development harness, see [Application: Development Harness](../../apps/desktop.md).
+A patch holds both layers, the keyboard mode, the split point and each layer's
+[patterns](../../features/sequencer.md).
 
-## Downloading the Presets
+## Desktop
+
+Patches are files in the library (see
+[Patches bar and browser](../../apps/desktop.md#patches-bar-and-browser)). To
+import programs, turn on **Patches** for a MIDI input in Settings and send it a
+Rev2 or Prophet '08 `.syx` file. Rev2 factory banks land in
+`Factory/Prophet-Rev2`, Prophet '08 banks in `Factory/Prophet-08`, both
+read-only, and everything else in `Imports/`.
+
+## Micro
+
+The Micro keeps 8 banks of 128 programs. Bank Select (CC 0 or CC 32) and Program
+Change load one. A program dump sent to it is saved in the slot that it names.
+The last program is loaded at power-up.
+
+## Mini
+
+The Mini keeps 8 banks of 128 programs, and continues where it was left. In the
+**Patches** view the second key saves the sound that plays over the program under
+the cursor, the third starts from the init sound, and the fourth plays or stops
+the sequencer. Program dumps and Bank Select work as on the Micro.
+
+## Sending factory presets
+
+### Downloading the Presets
 
 Sequential publishes the factory sound banks on their support site:
 
@@ -24,7 +47,7 @@ Hardware program storage accepts both **Prophet Rev2** (`F0 01 2F 02 … F7`) an
 matching hardware bank. P08 bank 0 saves to hardware bank 4, P08 bank 1 to
 hardware bank 5.
 
-## Sending Presets
+### Sending Presets
 
 1. Connect the synthesizer so its MIDI input is available to the host.
 2. Open a SysEx utility and set the destination to that MIDI port.
@@ -43,7 +66,7 @@ Send at a moderate rate so the device can accept each dump (SysEx Librarian
 and MIDI-OX defaults are fine). Do not power-cycle mid-transfer: a full bank
 set writes many flash sectors.
 
-### Mac OS — SysEx Librarian
+#### Mac OS — SysEx Librarian
 
 [SysEx Librarian](https://www.snoize.com/SysExLibrarian/) is free software for
 sending SysEx files on macOS.
@@ -54,7 +77,7 @@ sending SysEx files on macOS.
 4. Drag the `.syx` file onto the SysEx Librarian window.
 5. Click **Play**.
 
-### Windows — MIDI-OX
+#### Windows — MIDI-OX
 
 [MIDI-OX](http://www.midiox.com/) is free software for sending SysEx files on
 Windows.
@@ -68,7 +91,7 @@ Windows.
 5. From the Command Window menu, choose **Load File** and open the `.syx` file.
 6. From the Command Window menu, choose **Send SysEx**.
 
-### Linux
+#### Linux
 
 Use `amidi` to send SysEx to the synthesizer's ALSA MIDI port:
 
@@ -77,21 +100,3 @@ amidi -p <port_name> -s path/to/file.syx
 ```
 
 List ports with `amidi -l`.
-
-## What Gets Stored
-
-- Both layers, their names and supported parameters, Normal/Stack/Split mode,
-  split point, arpeggiator, effects, modulation, and sequences are stored.
-  Global settings remain unsupported, as does the Prophet '08 arpeggiator.
-- [Micro 6](../../products/micro-6.md) and [Micro 4](../../products/micro-4.md)
-  play both layers.
-- Micro 1 keeps the complete program but renders one selected layer through its
-  single voice/effects pipeline. Recall selects A. NRPN 4190 can select B;
-  Stack/Split status is reported as degraded because simultaneous two-layer
-  playback is not attempted on it.
-- There is no factory/user bank split on the device: banks 0–7 are ordinary
-  persistent slots. Rev2 factory files typically use banks 0–3 (F1–F4) and
-  4–7 (U1–U4). P08 programs map to banks 4 (P08 bank 0) and 5 (P08 bank 1).
-- Empty or freshly formatted slots recall the default patch until overwritten.
-- See the [MIDI Spec](midi-spec.md) for Program Data framing, Bank Select /
-  Program Change behavior, and the Rev2 and Prophet '08 program image layouts.

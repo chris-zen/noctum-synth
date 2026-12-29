@@ -6,23 +6,34 @@
 
 - [Hesper](instruments/hesper/overview.md)
   - [Sound Architecture](instruments/hesper/sound-architecture.md)
-  - [Parameter Guide](instruments/hesper/parameters.md)
+  - [Parameters](instruments/hesper/parameters.md)
   - [Modulation and Effects](instruments/hesper/modulation-effects.md)
-  - [Sequencers](instruments/hesper/sequencers.md)
-  - [Factory Presets](instruments/hesper/factory-presets.md)
-  - [MIDI Spec](instruments/hesper/midi-spec.md)
+  - [On the Panel](instruments/hesper/panel.md)
+  - [On the Desktop](instruments/hesper/desktop.md)
+  - [Patches and Preset Import](instruments/hesper/patches.md)
+  - [MIDI](instruments/hesper/midi-spec.md)
 - [Selkie](instruments/selkie/overview.md)
+  - [Exciters and Resonators](instruments/selkie/engines.md)
+  - [Modulation and Effects](instruments/selkie/modulation-effects.md)
+  - [On the Panel](instruments/selkie/panel.md)
+  - [On the Desktop](instruments/selkie/desktop.md)
+  - [Patches](instruments/selkie/patches.md)
+  - [MIDI](instruments/selkie/midi.md)
 
 # Playing Noctum
 
-- [Desktop Application](apps/desktop.md)
-  - [Selkie in the App](apps/selkie.md)
+- [The Front Panel](playing/front-panel.md)
+- [The Desktop App](apps/desktop.md)
+
+# Shared Features
+
+- [Arpeggiator](features/arpeggiator.md)
+- [Sequencer and Patterns](features/sequencer.md)
+- [MIDI and Clock](features/midi.md)
 - [AI Sound Design (MCP)](apps/mcp.md)
 
 # Hardware
 
-- [Which Instrument Runs Where](products/overview.md)
-- [Micro 6](products/micro-6.md)
-- [Micro 4](products/micro-4.md)
-- [Micro 1](products/micro-1.md)
-- [Mini](products/mini.md)
+- [Which Instrument Runs Where](hardware/overview.md)
+- [Micro](hardware/micro.md)
+- [Mini](hardware/mini.md)

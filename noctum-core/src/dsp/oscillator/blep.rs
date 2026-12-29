@@ -374,7 +374,6 @@ pub fn table_points_per_side_lane(phase_inc: f32) -> u32 {
 /// Returns the causal, post-edge half of the table BLEP for an arbitrary
 /// amplitude step. `samples_since_edge` may include a fractional sample so
 /// hard-sync events retain their sub-sample timing.
-#[cfg(feature = "measured-oscillator")]
 pub fn table_blep_post_step_correction_lane(
     samples_since_edge: f32,
     step: f32,

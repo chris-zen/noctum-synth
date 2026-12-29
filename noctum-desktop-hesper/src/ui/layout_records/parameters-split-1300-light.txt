@@ -76,9 +76,9 @@ path [656.6 212.9 9.8 6.3] n 3 from 656.6 212.9 to 661.5 219.2 mean 661.5 215.0 
 text [536.5 208.5 37.2 15.0] #3c3c3cff@13.0 "Empty"
 rect [8.0 245.0 1288.0 237.0] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
 text [19.0 255.5 61.0 15.0] #000000ff@13.0 "Oscillators"
-rect [1092.2 254.0 192.8 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+rect [1111.3 254.0 173.8 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
 path [1269.1 259.9 9.8 6.3] n 3 from 1269.1 259.9 to 1274.0 266.2 mean 1274.0 261.9 closed true fill #3c3c3cff stroke 0.0 #00000000
-text [1096.2 255.5 166.8 15.0] #3c3c3cff@13.0 "Measured Rev2 (Monologue)"
+text [1115.3 255.5 147.8 15.0] #3c3c3cff@13.0 "Analog Rev2 (Table BLEP)"
 line [9.0 282.0 1286.0 0.0] n 2 from 9.0 282.0 to 1295.0 282.0 mean 652.0 282.0 stroke 1.0 #bebebeff
 text [19.0 315.5 35.0 15.0] #000000ff@13.0 "OSC 1"
 circle 90.0 323.0 r 15.0 fill #09090926 stroke 0.0 #00000000

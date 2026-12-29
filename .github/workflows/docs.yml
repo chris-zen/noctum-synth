@@ -7,11 +7,25 @@ on:
     branches: [main]
     paths:
       - "docs/**"
+      - "noctum-core/**"
+      - "noctum-panel/**"
+      - "noctum-hesper/**"
+      - "noctum-hesper-panel/**"
+      - "noctum-selkie/**"
+      - "noctum-selkie-panel/**"
+      - "noctum-placement/**"
       - ".github/workflows/docs.yml"
   pull_request:
     branches: [main]
     paths:
       - "docs/**"
+      - "noctum-core/**"
+      - "noctum-panel/**"
+      - "noctum-hesper/**"
+      - "noctum-hesper-panel/**"
+      - "noctum-selkie/**"
+      - "noctum-selkie-panel/**"
+      - "noctum-placement/**"
       - ".github/workflows/docs.yml"
   workflow_dispatch:
 

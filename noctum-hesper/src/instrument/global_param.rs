@@ -6,7 +6,7 @@
 //! [`PARAMS`](crate::instrument::PARAMS) does the parameters of a layer.
 
 use noctum_core::{
-    ControlMessage, MAX_CONTROL_DIVISOR, MeasuredBankId,
+    ControlMessage, MAX_CONTROL_DIVISOR,
     control::GlobalParamIndex,
     dsp::{BandlimitingMethod, FilterOversampling, FilterType, effects::ReverbAlgorithm},
     midi::{MidiChannel, clock::MidiClockMode},
@@ -48,7 +48,6 @@ pub enum GlobalParam {
     ControlDivisor(u32),
     SourceEngine(SourceEngineKind),
     BlepMethod(BandlimitingMethod),
-    MeasuredBank(MeasuredBankId),
     /// Plays each layer from a MIDI channel of its own, or `None` for the
     /// keyboard mode of the program.
     MultiMode(Option<MultiMode>),
@@ -104,8 +103,7 @@ impl GlobalParam {
             Self::ControlDivisor(_) => 9,
             Self::SourceEngine(_) => 10,
             Self::BlepMethod(_) => 11,
-            Self::MeasuredBank(_) => 12,
-            Self::MultiMode(_) => 13,
+            Self::MultiMode(_) => 12,
         })
     }
 
@@ -128,7 +126,6 @@ impl GlobalParam {
             Self::ControlDivisor(divisor) => divisor as f32,
             Self::SourceEngine(engine) => engine.index() as f32,
             Self::BlepMethod(method) => position(BandlimitingMethod::ALL, method),
-            Self::MeasuredBank(bank) => position(&MEASURED_BANKS, bank),
             Self::MultiMode(multi_mode) => {
                 multi_mode.map_or(0.0, |multi_mode| f32::from(multi_mode.base().number()))
             }
@@ -166,8 +163,7 @@ impl GlobalParam {
             9 => Self::ControlDivisor(whole as u32),
             10 => Self::SourceEngine(SourceEngineKind::from_index(whole)?),
             11 => Self::BlepMethod(BandlimitingMethod::ALL[whole]),
-            12 => Self::MeasuredBank(MEASURED_BANKS[whole]),
-            13 => Self::MultiMode(
+            12 => Self::MultiMode(
                 whole
                     .checked_sub(1)
                     .map(|index| MultiMode::new(MidiChannel::from_index(index as u8))),
@@ -200,8 +196,6 @@ impl From<GlobalParam> for ControlMessage {
 }
 
 const LAYER_MODES: [LayerMode; 3] = [LayerMode::Normal, LayerMode::Stack, LayerMode::Split];
-const MEASURED_BANKS: [MeasuredBankId; 2] = [MeasuredBankId::Monologue, MeasuredBankId::Prophet5];
-
 fn position<T: Copy + PartialEq>(all: &[T], value: T) -> f32 {
     all.iter()
         .position(|candidate| *candidate == value)
@@ -211,7 +205,7 @@ fn position<T: Copy + PartialEq>(all: &[T], value: T) -> f32 {
 /// Every global parameter, at the position of its [`GlobalParam::index`].
 pub static GLOBAL_PARAMS: ParamTable = ParamTable::new(&SPECS);
 
-const GLOBAL_PARAM_COUNT: usize = 14;
+const GLOBAL_PARAM_COUNT: usize = 13;
 
 const fn row(
     index: u16,
@@ -290,8 +284,7 @@ static SPECS: [ParamSpec; GLOBAL_PARAM_COUNT] = [
     row(9, "control_interval", "Control Interval", "quality", ParamKind::Continuous(ParamUnit::Samples), (1.0, MAX_CONTROL_DIVISOR as f32), "Samples between two modulation updates."),
     choice(10, "source_engine", "Source Engine", "oscillators", SourceEngineKind::KIND_COUNT, SourceEngineKind::name_of_index, "How the oscillators make their sound. An engine this build leaves out is ignored."),
     choice(11, "blep_method", "BLEP Method", "oscillators", BandlimitingMethod::ALL.len(), |index| BandlimitingMethod::ALL[index].name(), "How the analog engines keep aliasing down."),
-    choice(12, "measured_bank", "Measured Bank", "oscillators", MEASURED_BANKS.len(), |index| MEASURED_BANKS[index].name(), "The instrument whose waveforms the measured engine plays."),
-    choice(13, "multi_mode", "Multi Mode", "keyboard", MULTI_MODE_LABELS.len(), |index| MULTI_MODE_LABELS[index], "Plays layer A from the chosen MIDI channel and layer B from the next, each with half the voices, instead of the layer mode."),
+    choice(12, "multi_mode", "Multi Mode", "keyboard", MULTI_MODE_LABELS.len(), |index| MULTI_MODE_LABELS[index], "Plays layer A from the chosen MIDI channel and layer B from the next, each with half the voices, instead of the layer mode."),
 ];
 
 const MULTI_MODE_LABELS: [&str; 1 + MidiChannel::COUNT as usize] = [
@@ -336,7 +329,6 @@ mod tests {
                 .copied()
                 .map(GlobalParam::BlepMethod),
         );
-        all.extend(MEASURED_BANKS.map(GlobalParam::MeasuredBank));
         all.push(GlobalParam::MultiMode(None));
         all.extend((0..16).map(|index| {
             GlobalParam::MultiMode(Some(MultiMode::new(MidiChannel::from_index(index))))
@@ -367,7 +359,6 @@ mod tests {
                 GlobalParam::FilterOversampling(oversampling) => Some(oversampling.name()),
                 GlobalParam::SourceEngine(engine) => Some(engine.name()),
                 GlobalParam::BlepMethod(method) => Some(method.name()),
-                GlobalParam::MeasuredBank(bank) => Some(bank.name()),
                 // Has its own test.
                 GlobalParam::MultiMode(_) => continue,
                 _ => None,

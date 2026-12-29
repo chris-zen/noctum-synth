@@ -64,29 +64,28 @@ pub static FACTORY_PATCHES: [FactoryPatch; 33] = [
     FactoryPatch {
         path: "Arp/001-ARP-Comb Pulse",
         patch: Patch {
-            exciter: exciter(ExciterEngine::Noise, 0.75, 0.8, 0.2, 1.0),
-            resonator: resonator(ResonatorEngine::Comb, 0.75, 0.55, 0.4, 1.0),
-            play: glide(0.0, 0.7),
-            lfo: synced(LfoSyncDivision::Steps16, LfoWaveform::Saw, false),
-            lfo2: lfo(0.209, LfoWaveform::Triangle, false),
-            envelope2: envelope(0.0, 0.52, 0.0, 0.5),
-            modulation: routes(&[
-                route(ModSource::Lfo, ModDestination::ResonatorStructure, 0.5),
-                route(ModSource::Lfo2, ModDestination::ExciterColour, 0.4),
-                route(
-                    ModSource::Envelope2,
-                    ModDestination::ResonatorBrightness,
-                    0.3,
-                ),
-                route(
-                    ModSource::Velocity,
-                    ModDestination::ResonatorBrightness,
-                    0.2,
-                ),
-            ]),
-            arp: arp(ArpMode::Assign, 1),
-            clock: clock(124.0, ClockDivision::Sixteenth),
-            delay: delay(0.2, DelaySync::EighthDotted, 0.35, 0.5),
+            exciter: exciter(ExciterEngine::Additive, 0.75, 0.8, 0.2, 0.95),
+            resonator: resonator(ResonatorEngine::Comb, 0.75, 0.991_523_44, 0.4, 1.0),
+            play: PlayPatch {
+                legato: true,
+                ..glide(0.0, 1.0)
+            },
+            lfo: lfo(0.270_644_37, LfoWaveform::Triangle, false),
+            envelope: envelope(0.0, 0.6, 0.0, 0.5),
+            lfo2: lfo(0.7, LfoWaveform::Triangle, true),
+            envelope2: envelope(0.0, 0.6, 0.0, 0.5),
+            modulation: routes(&[route(
+                ModSource::Lfo,
+                ModDestination::ResonatorBrightness,
+                0.2,
+            )]),
+            arp: arp(ArpMode::Up, 2),
+            clock: clock(124.0, ClockDivision::Eighth),
+            delay: DelayPatch {
+                time: 0.636_191_25,
+                ..delay(0.784_238_3, DelaySync::EighthDotted, 0.35, 0.617_773_6)
+            },
+            reverb: reverb(0.204_277_74, 0.5, 0.56),
             ..Patch::DEFAULT
         },
         sequence: Sequence {

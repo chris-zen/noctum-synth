@@ -38,7 +38,6 @@
 //! - [`tuning`], [`fixed_index_list`]: small helpers
 
 #![no_std]
-#![cfg_attr(feature = "measured-oscillator", allow(long_running_const_eval))]
 
 #[cfg(feature = "large-patterns")]
 extern crate alloc;
@@ -90,11 +89,7 @@ pub mod voice;
 pub use arp::{ArpMode, ArpParams, ArpSustainMode};
 pub use control::ControlMessage;
 pub use control_clock::{ControlClock, MAX_CONTROL_DIVISOR};
-#[cfg(feature = "measured-oscillator")]
-pub use dsp::{MONOLOGUE_MEASURED_PROFILE, PROPHET5_MEASURED_PROFILE};
-pub use dsp::{
-    MeasuredBankId, MeasuredSupportStatus, oscillator::analog_oscillator::REV2_SHAPE_MOD_CENTER,
-};
+pub use dsp::oscillator::analog_oscillator::REV2_SHAPE_MOD_CENTER;
 pub use pressed_keys::KeyMode;
 pub use profiling::{RenderProfiler, RenderStage};
 pub use tempo::{ClockDivision, DEFAULT_TEMPO_BPM};

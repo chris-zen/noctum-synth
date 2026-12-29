@@ -16,7 +16,7 @@ use eframe::egui;
 use tempfile::TempDir;
 
 use noctum_core::{
-    MeasuredBankId, VOICE_COUNT,
+    VOICE_COUNT,
     dsp::{FilterType, LfoWaveform},
     midi::MidiChannel,
     sequencer::{
@@ -288,8 +288,6 @@ impl ParamsPage {
         use_mod_routes(layer);
         self.state.selected_lfo = 2;
         self.state.selected_mod_route = 9;
-        self.state.source_engine = source_engine("measured");
-        self.state.measured_bank = MeasuredBankId::ALL[0].1;
         self.filter_type = FilterType::OtaLite;
         self.output_port = Some("Fixture Out");
         self.sequencer[1] = SequencerPlaybackStatus {

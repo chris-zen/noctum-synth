@@ -68,8 +68,6 @@ pub use modulation::PatchModulation;
 pub use source::AnalogEngine;
 #[cfg(feature = "engine-analog-fast")]
 pub use source::AnalogFastEngine;
-#[cfg(feature = "engine-measured")]
-pub use source::MeasuredEngine;
 pub use source::{
     HesperEngine, HesperParam, OscParam, OscSlot, OscillatorModulation, OscillatorParams,
     OscillatorPreview, SourceEngine, SourceEngineKind, SourceEngineSlot, SourceOutput, SourceParam,
@@ -1145,10 +1143,6 @@ impl VoiceDriver {
 
     pub fn set_blep_method(&mut self, method: noctum_core::dsp::BandlimitingMethod) {
         self.source.set_blep_method(method);
-    }
-
-    pub fn set_measured_bank(&mut self, bank: noctum_core::MeasuredBankId) {
-        self.source.set_measured_bank(bank);
     }
 
     pub fn set_filter_cutoff(&mut self, cutoff: f32) {

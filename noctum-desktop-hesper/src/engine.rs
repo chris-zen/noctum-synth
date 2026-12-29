@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 
 use noctum_core::{
-    MeasuredBankId, VOICE_COUNT,
+    VOICE_COUNT,
     dsp::{BandlimitingMethod, FilterOversampling, FilterType},
     midi::{
         MidiChannel,
@@ -579,10 +579,6 @@ impl SynthControl {
 
     pub fn set_blep_method(&self, method: BandlimitingMethod) {
         self.send(GlobalParam::BlepMethod(method));
-    }
-
-    pub fn set_measured_bank(&self, bank: MeasuredBankId) {
-        self.send(GlobalParam::MeasuredBank(bank));
     }
 
     pub fn set_midi_clock_mode(&self, mode: MidiClockMode) {

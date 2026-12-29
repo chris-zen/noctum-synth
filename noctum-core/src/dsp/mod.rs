@@ -28,15 +28,6 @@ pub use filter::{FilterBank, FilterBankModulation, FilterBankTerms, FilterSettin
 pub use lfo::{LfoWaveform, MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ};
 pub use linear_ramp::LinearRamp;
 pub use noise::WhiteNoise;
-pub use oscillator::{
-    AnalogOscillator, BandlimitingMethod, DEFAULT_BANDLIMITING_METHOD, MeasuredBankId,
-    MeasuredSupportStatus, Waveform,
-};
-#[cfg(feature = "measured-oscillator")]
-pub use oscillator::{
-    MEASURED_MAX_HARMONIC, MEASURED_MIP_COUNT, MEASURED_MIP_HARMONIC_LIMITS, MEASURED_WAVEFORMS,
-    MONOLOGUE_MEASURED_PROFILE, MeasuredBank, MeasuredBankError, MeasuredBankReport,
-    MeasuredOscillator, MeasuredProfile, PROPHET5_MEASURED_PROFILE,
-};
+pub use oscillator::{AnalogOscillator, BandlimitingMethod, DEFAULT_BANDLIMITING_METHOD, Waveform};
 pub use parameter_smoother::DEFAULT_PARAMETER_SMOOTHING_SECONDS;
 pub use soft_limit::{SOFT_LIMIT_CEILING, soft_limit};

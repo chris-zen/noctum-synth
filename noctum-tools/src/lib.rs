@@ -1,4 +1,3 @@
-pub mod measured_bank;
 pub mod midi_io;
 pub mod rev2_banks;
 pub mod rev2_retrieve;

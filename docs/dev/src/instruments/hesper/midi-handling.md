@@ -2,7 +2,7 @@
 
 How Hesper's engine and the desktop app treat MIDI input and output. The
 message tables themselves are in the [MIDI Spec](../../../guide/instruments/hesper/midi-spec.html); loading banks
-into hardware is in [Factory Presets](../../../guide/instruments/hesper/factory-presets.html). The app is described
+into hardware is in [Factory Presets](../../../guide/instruments/hesper/patches.html). The app is described
 in [Desktop Application](../../../guide/apps/desktop.html).
 
 ## MIDI parameters
@@ -16,7 +16,7 @@ app's existing units, such as hertz and seconds.
 NRPN selection and Data Entry state is tracked independently for each MIDI
 channel. Data Increment, Data Decrement, and the null RPN reset are supported.
 Program Edit Buffer SysEx dumps are decoded into a `StoredProgram`: a `Patch` and the
-Rev2's sequences, which become [patterns](../../../guide/instruments/hesper/sequencers.html#rev2-sequences). The
+Rev2's sequences, which become [patterns](../../../guide/features/sequencer.html#rev2-sequences). The
 app imports both layers independently, including names, key mode, unison,
 arpeggiator, Glide, effects, modulation, both sequencers, mode, split point, and
 per-oscillator rates. Global device settings remain unsupported. Stored and
@@ -61,7 +61,7 @@ Imported patches are saved in the `patches` folder
 
 If the MIDI program import queue fills up, a message is printed to the console.
 Send SysEx at a reasonable speed. Hardware program memory accepts both Rev2 and
-Prophet '08 Program Data; see [Factory Presets](../../../guide/instruments/hesper/factory-presets.html).
+Prophet '08 Program Data; see [Factory Presets](../../../guide/instruments/hesper/patches.html).
 
 Whole patch loads and initial device synchronization use one Rev2 Program Edit
 Buffer SysEx message. The layer bar selects Normal, Stack, or Split playback,

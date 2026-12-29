@@ -1,7 +1,7 @@
 # noctum-tools
 
-Host-only binaries for performance checks, DSP measurements, and measured-bank
-prototyping against [`noctum-core`](../noctum-core) and
+Host-only binaries for performance checks, DSP measurements, and prototyping
+against [`noctum-core`](../noctum-core) and
 [`noctum-hesper`](../noctum-hesper). Not published; keeps both free of Cargo
 examples and host CLIs.
 *Layer: host tooling. See the [workspace map](../docs/dev/src/sdk/workspace.md).*
@@ -21,11 +21,8 @@ cargo run --release -p noctum-tools --bin <name> [-- args...]
 | [`sample_rate_quality`](src/bin/sample_rate_quality.rs) | Offline spectral CSV for candidate sample rates (oscillator / filter / effects) |
 | [`analog_osc_research`](src/bin/analog_osc_research.rs) | Registered oscillator renderer, metrics/artifacts, and Plan 12 diagnostic CSV |
 | [`generate_wavetable_bank`](src/bin/generate_wavetable_bank.rs) | Write retained **ideal** f32 (and Q15 comparison) wavetable bank files |
-| [`measured_bank`](src/bin/measured_bank.rs) | Build **measured** pitch-conditioned bank from `noctum-capture` NPZs |
 | [`wavetable_listening_samples`](src/bin/wavetable_listening_samples.rs) | Short WAV listening samples for the wavetable prototype report |
 | [`factory_corpus_acceptance`](src/bin/factory_corpus_acceptance.rs) | Full 512-program, two-layer topology/filter acceptance with per-program CSV |
-| [`analog_osc_dynamic`](src/bin/analog_osc_dynamic.rs) | Dynamic characterisation of the measured oscillator candidate |
-| [`measured_multirate_benchmark`](src/bin/measured_multirate_benchmark.rs) | Measured-bank timing and soak across sample rates |
 | [`sequencer_perf`](src/bin/sequencer_perf.rs) | Callback timing with patterns running |
 | [`export_rev2_patches`](src/bin/export_rev2_patches.rs) | Decode Rev2 Program Data SysEx into schema v1 two-layer patch JSON |
 | [`retrieve_rev2_program`](src/bin/retrieve_rev2_program.rs) | Request Rev2 program(s) over MIDI (single or bulk banks) into `.syx`; optional byte compare |
@@ -150,7 +147,6 @@ Plan 13 metrics, limits, and disposition are documented in
 Uses the ideal reference implementation in `noctum-research::ideal_wavetable`.
 `noctum-tools` depends directly on `noctum-research` for experimental models and
 comparison infrastructure.
-This is separate from the live measured engine.
 
 ```bash
 cargo run --release -p noctum-tools --bin generate_wavetable_bank
@@ -159,32 +155,6 @@ cargo run --release -p noctum-tools --bin generate_wavetable_bank -- <output-dir
 
 Default output directory: `target/wavetable-prototype`.
 
-### `measured_bank`
-
-Builds schema-v2 Monologue or Prophet measured banks from extract NPZs. Every
-pitch knot receives the universal 33-level harmonic mip hierarchy; capture
-sample rate is provenance, while runtime safety uses the 0.45 guard and actual
-phase increment. The tool rejects incoherent adjacent training cycles and
-reconstructs every mip directly from the original complex spectrum. Tables use
-a 256-sample interpolation floor and bounded mid-mip margin so cubic runtime
-resampling does not reintroduce material images. End-to-end
-capture→bank runbook:
-[`../noctum-capture/docs/characterise-a-synth.md`](../noctum-capture/docs/characterise-a-synth.md).
-
-```bash
-cargo run --release -p noctum-tools --locked --bin measured_bank -- \
-  --bank prophet5
-
-cargo run --release -p noctum-tools --locked --bin measured_bank -- \
-  --bank monologue
-```
-
-Writes the ignored reproducible `{profile-id}.f32le`, committed v2 manifest,
-and generated Rust profile metadata (disable the latter with
-`--no-rust-output`). Defaults select `prophet5-wavetable-bank-v2`; use
-`--bank monologue` for `korg-monologue-measured-wavetable-v2`. This is distinct from
-`generate_wavetable_bank`, which synthesizes ideal (non-measured) tables.
-
 ### `wavetable_listening_samples`
 
 ```bash
@@ -192,24 +162,6 @@ cargo run --release -p noctum-tools --bin wavetable_listening_samples
 ```
 
 Writes WAVs under `plans/wavetable-listening/`.
-
-### `measured_multirate_benchmark`
-
-Benchmarks compiled measured banks through the full Pass Through synth
-engine with 1, 4, and 16 active voices at 44.1, 48, 96, and 192 kHz, then runs
-the 48 kHz sixteen-voice mip/slop soak for each selected bank.
-
-```bash
-cargo run --release -p noctum-tools --bin measured_multirate_benchmark -- --bank all
-```
-
-`--bank` accepts `all` (default), `monologue`, or `prophet5`. Use `--output
-<file>` to change the JSON path or `--soak-seconds <seconds>` for a shorter
-diagnostic run. The qualification default is 60 seconds. Schema version 2
-reports one entry per bank under `banks`. The soak uses paced real-time blocks
-and macOS user-interactive QoS when available. Qualification requires finite
-output and p99 below 50% of the block deadline; maximum render time and overrun
-counts remain scheduler-noise diagnostics.
 
 ### `factory_corpus_acceptance`
 

@@ -58,7 +58,7 @@ The build shapes are chosen through features: `wide-1` to `wide-4` or `wide-8`
 (exactly one; `wide-2` and `wide-3` need `fast-math`), `voice-block-1` to
 `voice-block-4`, `voice-packs-*`, the `filter-*` models,
 the `reverb-*` algorithms of `SelectableReverb`, `fast-math`, `downsampling`, `oscillator-polyblep`, `serde` and `profiling`.
-`measured-oscillator` compiles the measured oscillator banks in `dsp`. Which
+Which
 source engines an instrument compiles is that instrument's own choice; see
 [`noctum-hesper`](../noctum-hesper/README.md#cargo-features).
 
@@ -69,15 +69,12 @@ the other one then stays the voice filter.
 ## Oscillator implementations
 
 Reusable oscillator DSP lives in [`dsp::oscillator`](src/dsp/oscillator),
-including analog and sub oscillators, BLEP helpers, and measured-bank playback.
+including analog and sub oscillators and BLEP helpers.
 Common types remain re-exported from `dsp`.
 
-The oscillators `dsp::AnalogOscillator` (with selectable table BLEP and
+The oscillator `dsp::AnalogOscillator` (with selectable table BLEP and
 PolyBLEP methods; `dsp::DEFAULT_BANDLIMITING_METHOD` follows the
-`oscillator-polyblep` feature) and `dsp::MeasuredOscillator` (measured,
-pitch-conditioned banks from `dsp::oscillator::measured`, with a procedural
-fallback; behind `measured-oscillator`) are the production oscillators. A
-source engine is everything that produces a voice's signal before the filter;
+`oscillator-polyblep` feature) is the production oscillator. A
 the Rev2's is in
 [`noctum-hesper`](../noctum-hesper/src/instrument/voice/source/mod.rs).
 
@@ -99,7 +96,7 @@ applied settings, and audio state together. Their contract is:
 3. `render_audio(...)` advances audio state using applied parameters.
 
 Parameter edits take effect on the next explicit control update. Effective pitch
-and measured support diagnostics report applied state. Phase resets and hard
+diagnostics report applied state. Phase resets and hard
 sync remain immediate events operating on that state.
 
 ```rust

@@ -80,7 +80,6 @@ fn renders_are_repeatable() {
 #[cfg(all(
     feature = "filter-all",
     feature = "engine-analog",
-    not(feature = "engine-measured"),
     not(feature = "oscillator-polyblep"),
     not(feature = "downsampling"),
     not(feature = "downsampling-3-2"),

@@ -6,7 +6,6 @@ use eframe::egui;
 use parking_lot::Mutex;
 
 use noctum_core::{
-    MeasuredBankId,
     dsp::{BandlimitingMethod, FilterType},
     midi::clock::MidiClockMode,
 };
@@ -108,10 +107,9 @@ impl Hesper {
             Program::default(),
         );
         let mut params_state = ParamsState::default();
-        let (source_engine, blep_method, measured_bank) = restore_oscillator_selection(&config);
+        let (source_engine, blep_method) = restore_oscillator_selection(&config);
         params_state.source_engine = source_engine;
         params_state.blep_method = blep_method;
-        params_state.measured_bank = measured_bank;
 
         Self {
             deck,
@@ -166,7 +164,6 @@ impl Hesper {
         control.load_program_respecting_mute(&self.deck.patch, host.synth_muted());
         control.set_reverb_algorithm(settings.reverb_algorithm);
         control.set_blep_method(self.params_state.blep_method);
-        control.set_measured_bank(self.params_state.measured_bank);
         control.set_source_engine(self.params_state.source_engine);
         if self.edit_layer != LayerId::A {
             control.midi_output().send_edit_layer(self.edit_layer);
@@ -220,7 +217,6 @@ impl Hesper {
         control.set_filter_type(*self.filter_type.lock());
         control.set_source_engine(self.params_state.source_engine);
         control.set_blep_method(self.params_state.blep_method);
-        control.set_measured_bank(self.params_state.measured_bank);
         control.set_midi_clock_mode(host.desktop.midi.clock_mode);
         control.set_multi_mode(settings.multi_mode());
     }
@@ -515,7 +511,6 @@ impl Hesper {
         self.config.browser = self.deck.browser_settings().clone();
         let settings = &mut self.config.settings;
         settings.source_engine_id = self.params_state.source_engine.id().to_owned();
-        settings.measured_bank_id = self.params_state.measured_bank.id().to_owned();
         settings.blep_method_id = Some(self.params_state.blep_method.id().to_owned());
         self.config.save();
         self.deck.persist();
@@ -687,9 +682,7 @@ impl Hesper {
     }
 }
 
-fn restore_oscillator_selection(
-    config: &HesperConfig,
-) -> (SourceEngineKind, BandlimitingMethod, MeasuredBankId) {
+fn restore_oscillator_selection(config: &HesperConfig) -> (SourceEngineKind, BandlimitingMethod) {
     let engine =
         SourceEngineKind::from_id(&config.settings.source_engine_id).unwrap_or_else(|| {
             let fallback = SourceEngineKind::default_engine();
@@ -700,15 +693,6 @@ fn restore_oscillator_selection(
             );
             fallback
         });
-    let bank = MeasuredBankId::from_id(&config.settings.measured_bank_id).unwrap_or_else(|| {
-        let fallback = MeasuredBankId::ALL[0].1;
-        eprintln!(
-            "Unknown measured bank {:?}; using {}",
-            config.settings.measured_bank_id,
-            fallback.id()
-        );
-        fallback
-    });
     let blep_method = config
         .settings
         .blep_method_id
@@ -723,7 +707,7 @@ fn restore_oscillator_selection(
             }
             BandlimitingMethod::ALL[0]
         });
-    (engine, blep_method, bank)
+    (engine, blep_method)
 }
 
 #[cfg(test)]

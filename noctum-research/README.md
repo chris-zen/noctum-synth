@@ -13,7 +13,7 @@ noctum-tools ─► noctum-research ────► noctum-core
 (`noctum-research` uses `noctum-hesper` in its tests only.)
 
 `noctum-core` must never depend on this crate, including optional or development
-dependencies. It owns live BLEP and measured sources and their shared
+dependencies. It owns the live BLEP sources and their shared
 DSP primitives. This crate consumes those public APIs to compare experiments
 against the actual production implementations.
 
@@ -51,5 +51,5 @@ python3 noctum-research/scripts/analyze_wavetable_bank.py target/wavetable-proto
 ```
 
 Production-source adapters explicitly call `update_control` before
-`render_audio`. Effective pitch and measured-support queries must follow the
-control update. Experimental models retain their own scalar/reference APIs.
+`render_audio`. Effective pitch queries must follow the control
+update. Experimental models retain their own scalar/reference APIs.

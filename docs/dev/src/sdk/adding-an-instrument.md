@@ -77,12 +77,10 @@ modulation types throughout, and that is why it depends on `instrument`.
 
 ## Cargo features
 
-`engine-analog` and `engine-measured` are features of `noctum-hesper`.
+`engine-analog` and `engine-analog-fast` are features of `noctum-hesper`.
 They select which source engines (the oscillator section of a voice) are
 compiled into `instrument`; at least one is required and `engine-all` enables both.
-`engine-measured` turns on `noctum-core`'s `measured-oscillator`, which
-compiles the shared measured oscillator banks. They do not select an
-instrument: `instrument` and `prophet_08` are always compiled.
+They do not select an instrument: `instrument` and `prophet_08` are always compiled.
 
 The build-shape features are listed in [Shared Parts](shared-parts.md#build-features).
 

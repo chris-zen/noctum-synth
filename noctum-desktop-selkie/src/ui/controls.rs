@@ -164,7 +164,6 @@ impl<'a> Controls<'a> {
         });
         if let Some(buttons) = buttons {
             drawn(ui, id, &buttons);
-            buttons.on_hover_text(id.spec().description);
         }
     }
 
@@ -181,7 +180,6 @@ impl<'a> Controls<'a> {
             self.send(id, index as f32);
         }
         drawn(ui, id, &combo.response);
-        combo.response.on_hover_text(spec.description);
     }
 
     /// A list in a cell as high as a knob, with its name where a knob has it.
@@ -203,7 +201,6 @@ impl<'a> Controls<'a> {
             self.send(id, index as f32);
         }
         drawn(ui, id, &shapes.response);
-        shapes.response.on_hover_text(id.spec().description);
     }
 
     /// A button that carries its name, lit while the parameter is on.
@@ -214,7 +211,6 @@ impl<'a> Controls<'a> {
             self.send(id, f32::from(u8::from(!on)));
         }
         drawn(ui, id, &button);
-        button.on_hover_text(id.spec().description);
     }
 
     /// The numbered button that switches a route: filled while the route is on
@@ -232,11 +228,6 @@ impl<'a> Controls<'a> {
             self.send(id, f32::from(u8::from(!on)));
         }
         drawn(ui, id, &button);
-        button.on_hover_text(match (on, has_source) {
-            (false, _) => "Off: click to switch it on",
-            (true, false) => "On: choose a source",
-            (true, true) => "On: click to switch it off",
-        });
     }
 
     /// The amount of a route.
@@ -247,17 +238,12 @@ impl<'a> Controls<'a> {
             self.send(id, value);
         }
         drawn(ui, id, &number);
-        number.on_hover_text(id.spec().description);
     }
 
-    /// The hover text and the menu of a control that a controller can turn.
+    /// The menu of a control that a controller can turn.
     fn learnable(&mut self, ui: &mut egui::Ui, id: ParamId, control: egui::Response) {
         self.learnable.push(id);
         drawn(ui, id, &control);
-        let mut control = control.on_hover_text(id.spec().description);
-        if id == ParamId::DelayTime {
-            control = control.on_disabled_hover_text("Set Sync to Off to turn it");
-        }
         match knob_menu(ui, &control, self.midi.learning_of(id)) {
             Some(KnobAction::Reset) => self.send(id, Patch::default().param(id)),
             Some(KnobAction::Learn) => self.midi.learn(Some(id)),

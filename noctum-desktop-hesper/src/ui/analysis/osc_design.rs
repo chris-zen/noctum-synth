@@ -3,10 +3,7 @@ use rustfft::{FftPlanner, num_complex::Complex32};
 use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
 
-use noctum_core::{
-    MeasuredBankId, MeasuredSupportStatus,
-    dsp::{BandlimitingMethod, Waveform},
-};
+use noctum_core::dsp::{BandlimitingMethod, Waveform};
 use noctum_hesper::instrument::{OscillatorPreview, SourceEngineKind};
 
 use noctum_desktop_core::{
@@ -21,7 +18,6 @@ pub struct OscillatorViewState {
     pub waveform: usize,
     pub bandlimiting_method: BandlimitingMethod,
     pub source_engine: SourceEngineKind,
-    pub measured_bank: MeasuredBankId,
     pub shape: f32,
 
     pub note: f32,
@@ -43,8 +39,6 @@ pub struct OscillatorViewState {
     pub rendered_waveform: usize,
     pub rendered_method: BandlimitingMethod,
     pub rendered_engine: SourceEngineKind,
-    pub rendered_bank: MeasuredBankId,
-    pub measured_support_status: MeasuredSupportStatus,
 
     pub zoom_ms: f32,
     pub offset_ms: f32,
@@ -64,7 +58,6 @@ impl Default for OscillatorViewState {
             waveform: 0,
             bandlimiting_method: BandlimitingMethod::Blep,
             source_engine: SourceEngineKind::default_engine(),
-            measured_bank: MeasuredBankId::Monologue,
             shape: 0.5,
             note: 60.0,
             sample_rate: 44100.0,
@@ -83,8 +76,6 @@ impl Default for OscillatorViewState {
             rendered_waveform: 0,
             rendered_method: BandlimitingMethod::PolyBlep,
             rendered_engine: SourceEngineKind::default_engine(),
-            rendered_bank: MeasuredBankId::Monologue,
-            measured_support_status: MeasuredSupportStatus::Measured,
             zoom_ms: 7.0,
             offset_ms: 0.0,
             show_dots: true,
@@ -130,8 +121,6 @@ pub struct OscDesignViewConfig {
     pub source_engine_id: Option<String>,
     #[serde(default)]
     pub blep_method_id: Option<String>,
-    #[serde(default, alias = "wavetable_bank_id")]
-    pub measured_bank_id: Option<String>,
     #[serde(default, skip_serializing, rename = "oscillator_model")]
     legacy_oscillator_model: Option<String>,
     pub shape: f32,
@@ -163,7 +152,6 @@ impl OscDesignViewConfig {
             bandlimiting_method: state.bandlimiting_method.into(),
             source_engine_id: Some(state.source_engine.id().to_owned()),
             blep_method_id: Some(state.bandlimiting_method.id().to_owned()),
-            measured_bank_id: Some(state.measured_bank.id().to_owned()),
             legacy_oscillator_model: None,
             shape: state.shape,
             note: state.note,
@@ -185,35 +173,20 @@ impl OscDesignViewConfig {
     pub fn apply_to(&self, state: &mut OscillatorViewState) {
         state.waveform = self.waveform;
         let legacy = self.legacy_oscillator_model.as_deref();
-        let legacy_engine_id = match legacy {
-            Some("wavetable" | "wavetable_monologue" | "wavetable_prophet5") => "measured",
-            _ => "analog",
-        };
         let legacy_method = match legacy {
             Some("poly_blep") => BandlimitingMethod::PolyBlep,
             _ => self.bandlimiting_method.into(),
-        };
-        let legacy_bank_id = match legacy {
-            Some("wavetable_prophet5") => "prophet5",
-            _ => "monologue",
         };
         state.source_engine = self
             .source_engine_id
             .as_deref()
             .and_then(SourceEngineKind::from_id)
-            .or_else(|| SourceEngineKind::from_id(legacy_engine_id))
             .unwrap_or_else(SourceEngineKind::default_engine);
         state.bandlimiting_method = self
             .blep_method_id
             .as_deref()
             .and_then(BandlimitingMethod::from_id)
             .unwrap_or(legacy_method);
-        state.measured_bank = self
-            .measured_bank_id
-            .as_deref()
-            .and_then(MeasuredBankId::from_id)
-            .or_else(|| MeasuredBankId::from_id(legacy_bank_id))
-            .unwrap_or(MeasuredBankId::Monologue);
         state.shape = self.shape;
         state.note = self.note;
         state.sample_rate = self.sample_rate;
@@ -300,8 +273,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut OscillatorViewState) {
     let params_changed = current_hash != state.last_params_hash;
     let waveform_changed = state.waveform != state.rendered_waveform
         || state.bandlimiting_method != state.rendered_method
-        || state.source_engine != state.rendered_engine
-        || state.measured_bank != state.rendered_bank;
+        || state.source_engine != state.rendered_engine;
 
     let should_render = if state.samples.is_empty() || waveform_changed || state.needs_render {
         // First render, waveform/method switch, or an explicit request: render now.
@@ -318,27 +290,6 @@ pub fn show(ui: &mut egui::Ui, state: &mut OscillatorViewState) {
         render_oscillator(state);
         state.needs_render = false;
         state.last_params_hash = current_hash;
-    }
-
-    #[cfg(feature = "engine-measured")]
-    {
-        if state.source_engine == SourceEngineKind::Measured {
-            match state.measured_support_status {
-                MeasuredSupportStatus::TransitionToFallback => {
-                    ui.colored_label(
-                        ui.visuals().warn_fg_color,
-                        "Measured range ending: crossfading to BLEP over this semitone.",
-                    );
-                }
-                MeasuredSupportStatus::AboveCapturedRange => {
-                    ui.colored_label(
-                        ui.visuals().warn_fg_color,
-                        "Current note is above this bank's captured range; rendering BLEP.",
-                    );
-                }
-                _ => {}
-            }
-        }
     }
 
     ui.add_space(8.0);
@@ -444,16 +395,12 @@ pub fn show(ui: &mut egui::Ui, state: &mut OscillatorViewState) {
 }
 
 fn oscillator_model_combo(ui: &mut egui::Ui, state: &mut OscillatorViewState) {
-    let previous = (
-        state.source_engine,
-        state.bandlimiting_method,
-        state.measured_bank,
-    );
+    let previous = (state.source_engine, state.bandlimiting_method);
     egui::ComboBox::from_id_salt("osc_design_oscillator_model")
         .selected_text(
             state
                 .source_engine
-                .selection_name(state.bandlimiting_method, state.measured_bank),
+                .selection_name(state.bandlimiting_method),
         )
         .show_ui(ui, |ui| {
             for &(_, engine) in SourceEngineKind::ALL {
@@ -461,38 +408,16 @@ fn oscillator_model_combo(ui: &mut egui::Ui, state: &mut OscillatorViewState) {
                     let selected =
                         state.source_engine == engine && state.bandlimiting_method == method;
                     if ui
-                        .selectable_label(
-                            selected,
-                            engine.selection_name(method, state.measured_bank),
-                        )
+                        .selectable_label(selected, engine.selection_name(method))
                         .clicked()
                     {
                         state.source_engine = engine;
                         state.bandlimiting_method = method;
                     }
                 }
-                for &(_, bank) in engine.measured_banks() {
-                    let selected = state.source_engine == engine && state.measured_bank == bank;
-                    if ui
-                        .selectable_label(
-                            selected,
-                            engine.selection_name(state.bandlimiting_method, bank),
-                        )
-                        .clicked()
-                    {
-                        state.source_engine = engine;
-                        state.measured_bank = bank;
-                    }
-                }
             }
         });
-    if previous
-        != (
-            state.source_engine,
-            state.bandlimiting_method,
-            state.measured_bank,
-        )
-    {
+    if previous != (state.source_engine, state.bandlimiting_method) {
         state.needs_render = true;
     }
 }
@@ -503,7 +428,6 @@ fn param_hash(state: &OscillatorViewState) -> u64 {
     state.waveform.hash(&mut hasher);
     state.bandlimiting_method.hash(&mut hasher);
     state.source_engine.id().hash(&mut hasher);
-    state.measured_bank.id().hash(&mut hasher);
     state.shape.to_bits().hash(&mut hasher);
     state.note.to_bits().hash(&mut hasher);
     state.sample_rate.to_bits().hash(&mut hasher);
@@ -517,7 +441,6 @@ fn render_oscillator(state: &mut OscillatorViewState) {
     state.rendered_waveform = state.waveform;
     state.rendered_method = state.bandlimiting_method;
     state.rendered_engine = state.source_engine;
-    state.rendered_bank = state.measured_bank;
     let freq = midi_to_hz(state.note);
     let sr = state.sample_rate;
     let samples_per_cycle = (sr / freq).round() as usize;
@@ -525,13 +448,9 @@ fn render_oscillator(state: &mut OscillatorViewState) {
     let length_changed = total_samples != state.samples.len();
     let fft_total = total_samples.max(state.fft_size);
 
-    let (fft_samples, support_status) = {
-        let mut oscillator = OscillatorPreview::new(
-            sr,
-            state.source_engine,
-            state.bandlimiting_method,
-            state.measured_bank,
-        );
+    let fft_samples = {
+        let mut oscillator =
+            OscillatorPreview::new(sr, state.source_engine, state.bandlimiting_method);
         oscillator.set_waveform(int_to_waveform(state.waveform));
         oscillator.set_shape(state.shape);
         oscillator.set_frequency(freq);
@@ -542,9 +461,8 @@ fn render_oscillator(state: &mut OscillatorViewState) {
         for _ in 0..fft_total {
             samples.push(oscillator.next_sample(&mut context));
         }
-        (samples, oscillator.measured_support_status())
+        samples
     };
-    state.measured_support_status = support_status;
 
     state.samples.clear();
     state.samples.reserve(total_samples);
@@ -933,10 +851,7 @@ fn int_to_waveform(value: usize) -> Waveform {
 }
 
 fn save_wav(state: &OscillatorViewState) {
-    let model_id = match state.source_engine.id() {
-        "analog" => state.bandlimiting_method.id(),
-        _ => state.measured_bank.id(),
-    };
+    let model_id = state.bandlimiting_method.id();
     let path = format!(
         "osc_{}_{}hz_{}pt_{:.0}cyc.wav",
         match state.waveform {
@@ -996,7 +911,6 @@ mod tests {
         let object = value.as_object_mut().unwrap();
         object.remove("source_engine_id");
         object.remove("blep_method_id");
-        object.remove("measured_bank_id");
 
         let decoded: OscDesignViewConfig = serde_json::from_value(value).unwrap();
         let mut state = OscillatorViewState::default();
@@ -1004,10 +918,9 @@ mod tests {
 
         assert_eq!(state.source_engine, SourceEngineKind::default_engine());
         assert_eq!(state.bandlimiting_method, BandlimitingMethod::Blep);
-        assert_eq!(state.measured_bank, MeasuredBankId::Monologue);
     }
 
-    #[cfg(all(feature = "engine-analog", feature = "engine-measured"))]
+    #[cfg(feature = "engine-analog")]
     #[test]
     fn render_oscillator_changes_samples_when_model_changes() {
         let mut state = OscillatorViewState {
@@ -1022,16 +935,6 @@ mod tests {
         state.bandlimiting_method = BandlimitingMethod::PolyBlep;
         render_oscillator(&mut state);
         let poly = state.samples.clone();
-
-        state.source_engine = SourceEngineKind::from_id("measured").unwrap();
-        state.measured_bank = MeasuredBankId::Monologue;
-        render_oscillator(&mut state);
-        let mono = state.samples.clone();
-
-        state.measured_bank = MeasuredBankId::Prophet5;
-        render_oscillator(&mut state);
-        let art = state.samples.clone();
-
         let max_diff = |a: &[f32], b: &[f32]| {
             a.iter()
                 .zip(b)
@@ -1039,40 +942,10 @@ mod tests {
                 .fold(0.0_f32, f32::max)
         };
         assert!(max_diff(&baseline, &poly) > 1e-3, "poly should differ");
-        assert!(max_diff(&baseline, &mono) > 0.05, "monologue should differ");
-        assert!(max_diff(&baseline, &art) > 0.05, "prophet5 should differ");
-        assert!(max_diff(&mono, &art) > 0.05, "measured banks should differ");
     }
 
-    #[cfg(feature = "engine-measured")]
     #[test]
-    fn render_records_the_measured_range_warning_status() {
-        let mut state = OscillatorViewState {
-            sample_rate: 48_000.0,
-            ..Default::default()
-        };
-        state.source_engine = SourceEngineKind::Measured;
-        state.measured_bank = MeasuredBankId::Monologue;
-        state.waveform = 3;
-        let transition_hz = 1_263.157_8 * 2.0_f32.powf(0.5 / 12.0);
-        state.note = 69.0 + 12.0 * (transition_hz / 440.0).log2();
-        render_oscillator(&mut state);
-        assert_eq!(
-            state.measured_support_status,
-            MeasuredSupportStatus::TransitionToFallback
-        );
-
-        state.note += 1.0;
-        render_oscillator(&mut state);
-        assert_eq!(
-            state.measured_support_status,
-            MeasuredSupportStatus::AboveCapturedRange
-        );
-    }
-
-    #[cfg(feature = "engine-measured")]
-    #[test]
-    fn legacy_wavetable_alias_maps_to_monologue() {
+    fn a_config_naming_a_removed_engine_takes_the_default() {
         let value = serde_json::json!({
             "waveform": 0,
             "saw_method": "Blep",
@@ -1095,7 +968,6 @@ mod tests {
         let decoded: OscDesignViewConfig = serde_json::from_value(value).unwrap();
         let mut state = OscillatorViewState::default();
         decoded.apply_to(&mut state);
-        assert_eq!(state.source_engine.id(), "measured");
-        assert_eq!(state.measured_bank, MeasuredBankId::Monologue);
+        assert_eq!(state.source_engine, SourceEngineKind::default_engine());
     }
 }
