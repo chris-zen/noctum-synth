@@ -9,18 +9,18 @@ alwaysApply: true
 `Synth` on the stack. The default Rust thread stack is too small and
 aborts with a stack overflow / out-of-memory-for-stack failure.
 
-Whenever you run `cargo test` that includes `noctum-hesper` integration tests
+Whenever you run `cargo test` or `cargo nextest run` that includes `noctum-hesper` integration tests
 (`--tests`, `--test engine_regression`, or `--workspace`), set:
 
 ```bash
 RUST_MIN_STACK=16777216
 ```
 
-Example:
+Example (add the quiet flags from `test-scope.mdc`):
 
 ```bash
-RUST_MIN_STACK=16777216 cargo test --quiet -p noctum-hesper --tests
-RUST_MIN_STACK=16777216 cargo test --quiet --workspace
+RUST_MIN_STACK=16777216 cargo nextest run -p noctum-hesper --tests
+RUST_MIN_STACK=16777216 cargo nextest run --workspace
 ```
 
 `noctum-core` tests do not need it.
