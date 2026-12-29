@@ -6,14 +6,17 @@
 // A message has private fields, so it cannot be written as a literal.
 #![allow(clippy::field_reassign_with_default)]
 
+use noctum_core::VOICE_PACKS;
 use noctum_core::sequencer::{
     NoteStep, ParamSettings, ParamStep, ParamTarget, Pattern, PatternBank, PatternName, PatternRow,
     Percent, RowKind, RowSettings, StepLength, StepOffset,
 };
 use noctum_hesper::instrument::{
     ChordMemory, LayerId, LayerMode, ModDestination, ModSource, PARAM_POSITIONS, Patch,
-    ProgramPatterns, preset,
+    ProgramPatterns, SynthWithMemory, preset,
 };
+#[cfg(feature = "json")]
+use noctum_hesper::instrument::{Program, preset::json};
 use noctum_protocol::format::{Error, Omissions};
 use rand_core::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
@@ -103,6 +106,8 @@ fn random_program(seed: u64) -> (Patch, ProgramPatterns) {
             layer.set_param(param, spec.min + unit(&mut rng) * (spec.max - spec.min));
         }
         layer.program_volume = unit(&mut rng);
+        layer.pan = unit(&mut rng) * 2.0 - 1.0;
+        layer.transpose = ((rng.next_u32() % 49) as i16 - 24) as i8;
         for slot in &mut layer.mod_matrix.free_slots {
             slot.enabled = rng.next_u32().is_multiple_of(2);
             slot.source = ModSource::ALL[rng.next_u32() as usize % ModSource::ALL.len()];
@@ -167,5 +172,44 @@ fn damaged_records_never_panic() {
         }
         bad.truncate(rng.next_u32() as usize % bad.len() + 1);
         let _ = decode(&bad);
+    }
+}
+
+#[test]
+fn a_panned_layer_is_quieter_on_the_other_side() {
+    let peaks = |pan: f32| {
+        let mut engine = SynthWithMemory::<Vec<f32>, VOICE_PACKS, 1, Box<ProgramPatterns>>::new_with_effects_memory(48_000.0, vec![0.0; 9_600]).unwrap();
+        let mut patch = Patch::default();
+        patch.layer_a.pan = pan;
+        engine.apply_patch(&patch);
+        engine.note_on(60, 1.0);
+        let mut buffer = vec![0.0; 2 * 4800];
+        engine.process_interleaved(&mut buffer, 2);
+        let peak = |side: usize| {
+            buffer
+                .iter()
+                .skip(side)
+                .step_by(2)
+                .fold(0.0_f32, |peak, sample| peak.max(f32::abs(*sample)))
+        };
+        (peak(0), peak(1))
+    };
+    let (left, right) = peaks(1.0);
+    assert!(left < 1e-6 && right > 0.01, "{left} {right}");
+    let (left, right) = peaks(-1.0);
+    assert!(right < 1e-6 && left > 0.01, "{left} {right}");
+}
+
+#[cfg(feature = "json")]
+#[test]
+fn programs_come_back_from_json() {
+    let programs = (0..60).map(random_program).chain([Default::default()]);
+    for (patch, patterns) in programs {
+        let program = Program { patch, patterns };
+        let text = serde_json::to_string_pretty(&json::to_file(&program)).unwrap();
+        let (read, omissions) = json::from_file(serde_json::from_str(&text).unwrap()).unwrap();
+        assert_eq!(omissions, Omissions::default(), "{text}");
+        assert_eq!(format!("{:?}", read.patch), format!("{:?}", program.patch));
+        assert_eq!(read.patterns, program.patterns);
     }
 }

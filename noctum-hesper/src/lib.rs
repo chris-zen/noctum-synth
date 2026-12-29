@@ -23,6 +23,9 @@
 
 #![no_std]
 
+#[cfg(feature = "json")]
+extern crate alloc;
+
 #[cfg(not(any(feature = "engine-analog", feature = "engine-analog-fast")))]
 compile_error!(
     "At least one source engine is required; enable `engine-analog`, `engine-analog-fast`, or `engine-all`."

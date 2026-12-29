@@ -112,7 +112,6 @@ mod tests {
     use tempfile::TempDir;
 
     use noctum_desktop_core::{
-        config::Entries,
         library::ui::BrowserSettings,
         patches::{PatchPlayer, bar::patch_bar},
     };
@@ -234,7 +233,7 @@ mod tests {
 
     fn deck(dir: &TempDir) -> PatchDeck {
         PatchDeck::new(
-            patch_store::open(dir.path(), &Entries::new()),
+            patch_store::open(dir.path()),
             History::load(dir.path()),
             BrowserSettings::default(),
             Multi::default(),

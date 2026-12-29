@@ -882,6 +882,12 @@ pub struct LayerPatch {
     pub arp: ArpParams,
     #[cfg_attr(feature = "serde", serde(alias = "master_volume"))]
     pub program_volume: f32,
+    /// Where the layer sits between left (-1) and right (1).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub pan: f32,
+    /// Semitones added to the keys that reach the layer.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub transpose: i8,
     pub name: PatchName,
 }
 
@@ -1376,6 +1382,8 @@ impl Default for LayerPatch {
             effects: EffectParams::default(),
             arp: ArpParams::default(),
             program_volume: 0.8,
+            pan: 0.0,
+            transpose: 0,
             name: PatchName::new(),
         }
     }

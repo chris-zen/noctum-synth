@@ -29,6 +29,7 @@ pub(crate) struct LayerVoices<'a, const PACKS: usize> {
 pub(crate) struct EffectsSection<'a> {
     pub effects: &'a mut EffectsState,
     pub program_volume: &'a mut ParameterSmoother,
+    pub pan: &'a mut ParameterSmoother,
     last_modulation: &'a mut EffectModulation,
 }
 
@@ -54,6 +55,7 @@ impl<const PACKS: usize> Layer<PACKS> {
             EffectsSection {
                 effects: &mut self.effects,
                 program_volume: &mut self.program_volume,
+                pan: &mut self.pan,
                 last_modulation: &mut self.last_effect_modulation,
             },
         )

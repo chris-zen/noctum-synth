@@ -5,7 +5,7 @@ use noctum_core::sequencer::BankEdit;
 use noctum_desktop_core::patches::{PatchPlayer, deck};
 use noctum_hesper::instrument::{
     ControlMessage, GlobalParam, LayerId, LayerMode, LayerPatch, LayerTarget, ModMatrixSlot,
-    PatchFile, Program, midi::ProgramTarget,
+    Program, midi::ProgramTarget, preset::json,
 };
 
 use crate::{
@@ -159,7 +159,7 @@ fn changes(from: &Program, to: &Program) -> Option<Changes> {
         return None;
     }
 
-    let json = |patch: &Program| serde_json::to_string(&PatchFile::from(patch)).ok();
+    let json = |patch: &Program| serde_json::to_string(&json::to_file(patch)).ok();
     let mut reached = from.clone();
     reached.patterns.clone_from(&to.patterns);
     if json(&reached)? == json(to)? {

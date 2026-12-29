@@ -4,6 +4,9 @@
 // A message has private fields, so it cannot be written as a literal.
 #![allow(clippy::field_reassign_with_default)]
 
+#[cfg(feature = "json")]
+pub mod json;
+
 use alloc::vec::Vec;
 
 use noctum_core::sequencer::PatternBank;

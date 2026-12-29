@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use clap::Parser;
 use noctum_hesper::{
-    instrument::PatchFile,
     instrument::midi::{self as rev2, REQUEST_PROGRAM_SYSEX_LEN},
+    instrument::preset::json as preset_json,
 };
 use noctum_tools::{
     midi_io::{MidiInputHandle, MidiOutputHandle, list_input_names, list_output_names},
@@ -272,7 +272,7 @@ fn retrieve_single(
                 .map_err(|error| format!("failed to decode program data: {error:?}"))?
                 .stored
         };
-        let json = serde_json::to_string_pretty(&PatchFile::from(&stored.into_program()))
+        let json = serde_json::to_string_pretty(&preset_json::to_file(&stored.into_program()))
             .map_err(|error| format!("failed to serialize json: {error}"))?;
         write_output_file(json_path, json.as_bytes())?;
     }

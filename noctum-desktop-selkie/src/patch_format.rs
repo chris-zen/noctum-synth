@@ -1,8 +1,11 @@
-//! What a Selkie patch is to the desktop host: a [`Multi`], kept as a
-//! [`PatchFile`].
+//! What a Selkie patch is to the desktop host: a [`Multi`], kept in the
+//! JSON form of the preset format.
 
 use noctum_desktop_core::patches::{PatchFormat, history, store};
-use noctum_selkie::{Multi, PatchFile, TIMBRES_SCHEMA_VERSION};
+use noctum_selkie::{
+    Multi,
+    preset::json::{self, File},
+};
 
 /// The history of the live patch.
 pub type History = history::History<SelkiePatches>;
@@ -15,17 +18,22 @@ pub enum SelkiePatches {}
 
 impl PatchFormat for SelkiePatches {
     type Patch = Multi;
-    type File = PatchFile;
+    type File = File;
 
     const EXTENSION: &'static str = "selkie";
-    const SCHEMA_VERSION: u8 = TIMBRES_SCHEMA_VERSION;
+    // Above those of the files from before the preset format.
+    const SCHEMA_VERSION: u8 = 5;
 
-    fn to_file(patch: &Multi) -> PatchFile {
-        PatchFile::from(patch)
+    /// Without a name: a patch has none but that of its file.
+    fn to_file(patch: &Multi) -> File {
+        json::to_file(patch, "")
     }
 
-    fn from_file(file: PatchFile) -> Option<Multi> {
-        file.into_multi()
+    /// Not a program that this build cannot play whole, so that it never saves
+    /// over one.
+    fn from_file(file: File) -> Option<Multi> {
+        let (setup, _, omissions) = json::from_file(file).ok()?;
+        (!omissions.any()).then_some(setup)
     }
 
     fn same(a: &Multi, b: &Multi) -> bool {
@@ -37,8 +45,21 @@ impl PatchFormat for SelkiePatches {
         ""
     }
 
+    /// `layers[0].params.resonator_damping` as `resonator_damping`, and the
+    /// same of another timbre with its number before it.
     fn value_name(path: &str) -> String {
-        path.to_owned()
+        let layer = path
+            .strip_prefix("layers[")
+            .and_then(|rest| rest.split_once("]."))
+            .and_then(|(index, tail)| Some((index.parse::<usize>().ok()?, tail)));
+        let Some((index, tail)) = layer else {
+            return path.to_owned();
+        };
+        let name = tail.strip_prefix("params.").unwrap_or(tail);
+        match index {
+            0 => name.to_owned(),
+            _ => format!("timbre {} {name}", index + 1),
+        }
     }
 }
 
@@ -59,7 +80,7 @@ mod tests {
         history.observe(&patch, "", Source::User);
         assert_eq!(
             history.entries()[1].label,
-            format!("resonator.damping: {before} -> 0.75")
+            format!("resonator_damping: {before} -> 0.75")
         );
         assert_eq!(
             history
@@ -75,19 +96,10 @@ mod tests {
     }
 
     #[test]
-    fn an_old_file_with_a_missing_field_still_loads() {
-        for resonator in ["resonator", "body"] {
-            let text = format!(r#"{{"schema_version": 1, "{resonator}": {{"engine": "modal"}}}}"#);
-            let loaded = SelkiePatches::parse(&text).unwrap();
-            let mut expected = Program::default();
-            expected.resonator.engine = noctum_selkie::ResonatorEngine::Modal;
-            assert_eq!(loaded, Multi::from(expected));
-        }
-    }
-
-    #[test]
-    fn a_file_of_a_newer_version_is_refused() {
-        assert!(SelkiePatches::parse(r#"{"schema_version": 200}"#).is_err());
+    fn a_file_that_this_build_cannot_play_whole_is_refused() {
+        let mut file = serde_json::to_value(SelkiePatches::to_file(&Multi::default())).unwrap();
+        file["layers"][0]["params"]["a_later_value"] = 0.5.into();
+        assert!(SelkiePatches::parse(&file.to_string()).is_err());
         assert!(SelkiePatches::parse("{").is_err());
     }
 

@@ -188,8 +188,7 @@ Daisy builds, it has up to 8 rows of 64 steps in 5 KB: room for a full Rev2
 sequence of six notes by 64 steps. A layer then has up to 2 patterns instead of
 16. A patch file with more patterns, rows or steps than fit is an error, and so
 is a pattern with fields that this version does not know: loaded without them, the
-next save would lose them. A file with patterns has schema version 3, which builds
-from before patterns refuse; other programs keep version 2.
+next save would lose them.
 
 Patterns are not part of a `Patch`. The host keeps them in memory of its own and
 hands them to the engine with the program: see
@@ -197,8 +196,7 @@ hands them to the engine with the program: see
 
 Patch files (JSON) store them under `patterns` in each layer: which one is
 `selected`, and their `list`, with only the steps and settings that were changed.
-Patches without any have no such field. The `sequence` from before
-patterns is still read.
+Layers without any have no such field.
 
 The Daisy keeps programs as a Rev2 does, with sequences, and makes patterns of them
 when it loads one. It plays patterns but does not edit them. The Mini stores
@@ -207,8 +205,8 @@ patch files, as the desktop app does.
 ## Rev2 sequences
 
 `noctum_hesper::instrument::sequencer::convert` turns the two sequences of a layer into
-patterns and back. Programs from a Rev2 (SysEx), the factory banks, the Daisy's
-storage and old patch files all go through it.
+patterns and back. Programs from a Rev2 (SysEx), the factory banks and the Daisy's
+storage all go through it.
 
 ### From a Rev2
 

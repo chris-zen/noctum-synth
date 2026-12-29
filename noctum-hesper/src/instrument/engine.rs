@@ -1470,7 +1470,7 @@ where
         noctum_core::profiler_begin!(ctx, RenderStage::Effects);
         let left = left * MIX_BUS_GAIN;
         let right = right * MIX_BUS_GAIN;
-        let (effects, program_volume) = layer.effects_and_volume();
+        let (effects, (left_gain, right_gain)) = layer.effects_and_gains();
         let (left, right) = effects.next(
             left,
             right,
@@ -1480,7 +1480,7 @@ where
             ctx,
         );
         noctum_core::profiler_end!(ctx, RenderStage::Effects);
-        (left * program_volume, right * program_volume)
+        (left * left_gain, right * right_gain)
     }
 
     #[cfg(not(feature = "render-phases"))]

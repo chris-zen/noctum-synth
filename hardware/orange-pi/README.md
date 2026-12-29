@@ -462,7 +462,7 @@ Rev2. Its views are Patches, Parameters, the mod matrix and Settings.
 **Selkie's programs** are the factory's (bank 1 in the list and over MIDI Bank
 Select 0, read-only) and 128 user slots (Bank Select 1), in `selkie/` under the
 programs directory. A user slot is `<slot>.json`, a patch file of the desktop
-app with its `name` beside it; `edit.json` and `last` keep what plays. A save is
+app with the program's name in it; `edit.json` and `last` keep what plays. A save is
 named after the program the sound came from. An empty slot loads nothing. A
 first start plays the first factory patch. Patterns in a patch file are kept
 when it is saved again, but the Mini does not play them and has no view of them.

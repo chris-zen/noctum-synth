@@ -89,12 +89,12 @@ libc = { workspace = true }
 qrcodegen = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-noctum-selkie = { workspace = true, features = ["large-patterns", "serde"] }
+noctum-selkie = { workspace = true, features = ["large-patterns", "json"] }
 noctum-selkie-panel = { workspace = true, features = ["settings"] }
 noctum-core = { workspace = true }
 noctum-parallel = { workspace = true }
 # The parallel render needs the engine in phases, on every board.
-noctum-hesper = { workspace = true, features = ["render-phases", "large-patterns", "serde"] }
+noctum-hesper = { workspace = true, features = ["render-phases", "large-patterns", "json"] }
 noctum-hesper-panel = { workspace = true, features = ["settings"] }
 u8g2-fonts = { workspace = true }
 wmidi = { workspace = true }

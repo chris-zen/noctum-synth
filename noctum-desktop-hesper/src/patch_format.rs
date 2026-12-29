@@ -1,8 +1,11 @@
-//! What a Rev2 patch is to the desktop host: a [`Program`], kept as a
-//! [`PatchFile`].
+//! What a Hesper patch is to the desktop host: a [`Program`], kept in the JSON
+//! form of the preset format.
 
 use noctum_desktop_core::patches::{PatchFormat, history};
-use noctum_hesper::instrument::{PATCH_SCHEMA_VERSION, PatchFile, Program};
+use noctum_hesper::instrument::{
+    Program,
+    preset::json::{self, File},
+};
 
 /// The history of the live program.
 pub type History = history::History<HesperPatches>;
@@ -12,17 +15,21 @@ pub enum HesperPatches {}
 
 impl PatchFormat for HesperPatches {
     type Patch = Program;
-    type File = PatchFile;
+    type File = File;
 
     const EXTENSION: &'static str = "json";
-    const SCHEMA_VERSION: u8 = PATCH_SCHEMA_VERSION;
+    // Above those of the files from before the preset format.
+    const SCHEMA_VERSION: u8 = 4;
 
-    fn to_file(patch: &Program) -> PatchFile {
-        PatchFile::from(patch)
+    fn to_file(patch: &Program) -> File {
+        json::to_file(patch)
     }
 
-    fn from_file(file: PatchFile) -> Option<Program> {
-        file.into_program()
+    /// Not a program that this build cannot play whole, so that it never saves
+    /// over one.
+    fn from_file(file: File) -> Option<Program> {
+        let (program, omissions) = json::from_file(file).ok()?;
+        (!omissions.any()).then_some(program)
     }
 
     /// Layer A's, which names the program.
@@ -30,13 +37,16 @@ impl PatchFormat for HesperPatches {
         patch.layer_a.name.as_str()
     }
 
-    /// `layers.a.filter.cutoff` as `A filter.cutoff`.
+    /// `layers[0].params.filter_cutoff` as `A filter_cutoff`.
     fn value_name(path: &str) -> String {
-        match path.strip_prefix("layers.") {
-            Some(rest) => match rest.split_once('.') {
-                Some((layer, tail)) => format!("{} {tail}", layer.to_ascii_uppercase()),
-                None => rest.to_owned(),
-            },
+        let layer = path
+            .strip_prefix("layers[")
+            .and_then(|rest| rest.split_once("]."))
+            .and_then(|(index, tail)| Some((['A', 'B'].get(index.parse::<usize>().ok()?)?, tail)));
+        match layer {
+            Some((layer, tail)) => {
+                format!("{layer} {}", tail.strip_prefix("params.").unwrap_or(tail))
+            }
             None => path.to_owned(),
         }
     }
@@ -64,7 +74,7 @@ mod tests {
         assert_eq!(history.entries().len(), 2);
         assert_eq!(
             history.entries()[1].label,
-            format!("A filter.cutoff: {first_cutoff} -> 1000")
+            format!("A filter_cutoff: {first_cutoff} -> 1000")
         );
     }
 
@@ -84,6 +94,9 @@ mod tests {
             layer.sub_osc_level = 0.5;
             layer.noise_level = 0.2;
             layer.program_volume = 0.5;
+            layer.pan = 0.5;
+            layer.bpm = 90.0;
+            layer.unison_detune = 10.0;
             for (index, slot) in layer.mod_matrix.free_slots.iter_mut().enumerate() {
                 slot.amount = 0.1 + index as f32 * 0.05;
             }

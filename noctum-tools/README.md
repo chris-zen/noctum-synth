@@ -24,7 +24,7 @@ cargo run --release -p noctum-tools --bin <name> [-- args...]
 | [`wavetable_listening_samples`](src/bin/wavetable_listening_samples.rs) | Short WAV listening samples for the wavetable prototype report |
 | [`factory_corpus_acceptance`](src/bin/factory_corpus_acceptance.rs) | Full 512-program, two-layer topology/filter acceptance with per-program CSV |
 | [`sequencer_perf`](src/bin/sequencer_perf.rs) | Callback timing with patterns running |
-| [`export_rev2_patches`](src/bin/export_rev2_patches.rs) | Decode Rev2 Program Data SysEx into schema v1 two-layer patch JSON |
+| [`export_rev2_patches`](src/bin/export_rev2_patches.rs) | Decode Rev2 Program Data SysEx into two-layer patch JSON |
 | [`noctum_protogen`](src/bin/noctum_protogen.rs) | Regenerate the messages of `noctum-protocol` from its schema (needs `protoc`) |
 | [`retrieve_rev2_program`](src/bin/retrieve_rev2_program.rs) | Request Rev2 program(s) over MIDI (single or bulk banks) into `.syx`; optional byte compare |
 | [`reverb_lab`](src/bin/reverb_lab.rs) | WAV listening samples and impulse-response measurements of every reverb algorithm |
@@ -187,8 +187,8 @@ cargo run --release -p noctum-tools --bin export_rev2_patches -- <input.syx> [ou
 ```
 
 Reads a Rev2 Program Data `.syx` byte stream (`F0`…`F7` framing), decodes each
-Program Data message, and writes schema version 1 two-layer patch JSON
-(`mode`, `split_point`, `layers.a` / `layers.b`). Filenames follow the desktop
+Program Data message, and writes two-layer patch JSON in the form of
+[`noctum-protocol`](../noctum-protocol/README.md#json-form). Filenames follow the desktop
 MIDI import convention (`F1-001-Name.json`, `U1`–`U4` for user banks).
 
 With no `output-dir` it writes into the desktop app's patch library

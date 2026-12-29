@@ -143,23 +143,127 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3c8dda44ff03a2f238717214da50f65d5a53b45cd213a7370424ffdb6fae815"
 
 [[package]]
+name = "micropb"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "804b06097fe311511d3e76c73134c557ba225c10d89ff1a8d6f84af1f17260aa"
+dependencies = [
+ "heapless",
+ "num-traits",
+]
+
+[[package]]
 name = "noctum"
 version = "0.1.0"
 dependencies = [
  "alsa",
  "embedded-graphics",
  "libc",
+ "noctum-core",
+ "noctum-hesper",
+ "noctum-hesper-panel",
+ "noctum-parallel",
+ "noctum-selkie",
+ "noctum-selkie-panel",
  "qrcodegen",
  "serde",
  "serde_json",
- "synth-core",
- "synth-hesper",
- "synth-hesper-panel",
- "synth-parallel",
- "synth-selkie",
- "synth-selkie-panel",
  "u8g2-fonts",
  "wmidi",
+]
+
+[[package]]
+name = "noctum-core"
+version = "0.1.0"
+dependencies = [
+ "heapless",
+ "libm",
+ "micromath",
+ "noctum-placement",
+ "rand_core",
+ "rand_pcg",
+ "serde",
+ "wide",
+]
+
+[[package]]
+name = "noctum-hesper"
+version = "0.1.0"
+dependencies = [
+ "heapless",
+ "libm",
+ "noctum-core",
+ "noctum-placement",
+ "noctum-protocol",
+ "serde",
+]
+
+[[package]]
+name = "noctum-hesper-panel"
+version = "0.1.0"
+dependencies = [
+ "embedded-graphics",
+ "heapless",
+ "noctum-core",
+ "noctum-hesper",
+ "noctum-panel",
+ "u8g2-fonts",
+]
+
+[[package]]
+name = "noctum-panel"
+version = "0.1.0"
+dependencies = [
+ "embedded-graphics",
+ "heapless",
+ "noctum-core",
+ "u8g2-fonts",
+]
+
+[[package]]
+name = "noctum-parallel"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "noctum-core",
+]
+
+[[package]]
+name = "noctum-placement"
+version = "0.1.0"
+
+[[package]]
+name = "noctum-protocol"
+version = "0.1.0"
+dependencies = [
+ "heapless",
+ "libm",
+ "micropb",
+ "noctum-core",
+ "serde",
+]
+
+[[package]]
+name = "noctum-selkie"
+version = "0.1.0"
+dependencies = [
+ "heapless",
+ "libm",
+ "noctum-core",
+ "noctum-placement",
+ "noctum-protocol",
+ "serde",
+]
+
+[[package]]
+name = "noctum-selkie-panel"
+version = "0.1.0"
+dependencies = [
+ "embedded-graphics",
+ "heapless",
+ "noctum-core",
+ "noctum-panel",
+ "noctum-selkie",
 ]
 
 [[package]]
@@ -283,87 +387,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
-]
-
-[[package]]
-name = "synth-core"
-version = "0.1.0"
-dependencies = [
- "heapless",
- "libm",
- "micromath",
- "rand_core",
- "rand_pcg",
- "serde",
- "synth-placement",
- "wide",
-]
-
-[[package]]
-name = "synth-hesper"
-version = "0.1.0"
-dependencies = [
- "heapless",
- "libm",
- "serde",
- "synth-core",
- "synth-placement",
-]
-
-[[package]]
-name = "synth-hesper-panel"
-version = "0.1.0"
-dependencies = [
- "embedded-graphics",
- "heapless",
- "synth-core",
- "synth-hesper",
- "synth-panel",
- "u8g2-fonts",
-]
-
-[[package]]
-name = "synth-panel"
-version = "0.1.0"
-dependencies = [
- "embedded-graphics",
- "heapless",
- "synth-core",
- "u8g2-fonts",
-]
-
-[[package]]
-name = "synth-parallel"
-version = "0.1.0"
-dependencies = [
- "libc",
- "synth-core",
-]
-
-[[package]]
-name = "synth-placement"
-version = "0.1.0"
-
-[[package]]
-name = "synth-selkie"
-version = "0.1.0"
-dependencies = [
- "heapless",
- "libm",
- "serde",
- "synth-core",
- "synth-placement",
-]
-
-[[package]]
-name = "synth-selkie-panel"
-version = "0.1.0"
-dependencies = [
- "embedded-graphics",
- "heapless",
- "synth-core",
- "synth-panel",
- "synth-selkie",
 ]
 
 [[package]]

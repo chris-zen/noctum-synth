@@ -15,6 +15,7 @@ use noctum_core::{
     sequencer::{MAX_ROWS, PatternBank, PatternPlayer},
     voice::{self, KeyGlide, NotePlayer, UnisonVoicing, VoiceRegion, block_layout},
 };
+use noctum_placement::audio_rate;
 
 #[cfg(any(test, not(feature = "render-phases")))]
 use crate::instrument::voice::VoiceControl;
@@ -50,6 +51,19 @@ pub const MIDI_CC_FILTER_CUTOFF: u8 = 74;
 /// ```
 pub type VoicePool<const PACKS: usize = VOICE_PACKS> = voice::VoicePool<VoiceBlock, PACKS>;
 
+/// The left and right levels of a layer's output. Panning lowers one side, so
+/// a centred layer plays both as they are.
+#[audio_rate]
+#[inline]
+pub(crate) fn output_gains(
+    volume: &mut ParameterSmoother,
+    pan: &mut ParameterSmoother,
+) -> (f32, f32) {
+    let volume = volume.render_audio();
+    let pan = pan.render_audio();
+    (volume * (1.0 - pan.max(0.0)), volume * (1.0 + pan.min(0.0)))
+}
+
 /// Logical state and processing for one synth layer.
 pub struct Layer<const PACKS: usize = VOICE_PACKS> {
     /// Plays keys, arpeggiator and sequencer notes on the layer's voices.
@@ -71,6 +85,8 @@ pub struct Layer<const PACKS: usize = VOICE_PACKS> {
     tempo_bpm: f32,
     clock_division: ClockDivision,
     program_volume: ParameterSmoother,
+    pan: ParameterSmoother,
+    transpose: i8,
 }
 
 impl<const PACKS: usize> Layer<PACKS> {
@@ -110,6 +126,8 @@ impl<const PACKS: usize> Layer<PACKS> {
                 sample_rate,
                 DEFAULT_PARAMETER_SMOOTHING_SECONDS,
             ),
+            pan: ParameterSmoother::new(0.0, sample_rate, DEFAULT_PARAMETER_SMOOTHING_SECONDS),
+            transpose: 0,
         }
     }
 
@@ -160,6 +178,12 @@ impl<const PACKS: usize> Layer<PACKS> {
         self.clock_division = patch.clock_divide;
         self.program_volume
             .snap(patch.program_volume.clamp(0.0, 1.0));
+        self.pan.snap(patch.pan.clamp(-1.0, 1.0));
+        if self.transpose != patch.transpose {
+            // Held keys would be released as other notes than they started.
+            self.release_all(pool);
+            self.transpose = patch.transpose;
+        }
         self.rebuild_sounding_notes(pool);
         self.update_routing_transition(pool, was_active);
     }
@@ -197,14 +221,7 @@ impl<const PACKS: usize> Layer<PACKS> {
             ControlMessage::NoteOff { note } => {
                 self.handle_note_off(pool, note);
             }
-            ControlMessage::AllNotesOff => {
-                self.player.all_notes_off(pool);
-                self.arp.all_notes_off();
-                let _ = self.pattern.stop();
-                let _ = self.pattern.give_up_keys();
-                self.silent_keys = 0;
-                self.follow_gate(pool);
-            }
+            ControlMessage::AllNotesOff => self.release_all(pool),
             ControlMessage::SetUnisonChord { chord, .. } => {
                 self.unison_chord = chord;
                 self.update_player_settings();
@@ -281,7 +298,26 @@ impl<const PACKS: usize> Layer<PACKS> {
         }
     }
 
-    pub(crate) fn note_on(&mut self, pool: &mut VoicePool<PACKS>, note: u8, velocity: f32) {
+    fn release_all(&mut self, pool: &mut VoicePool<PACKS>) {
+        self.player.all_notes_off(pool);
+        self.arp.all_notes_off();
+        let _ = self.pattern.stop();
+        let _ = self.pattern.give_up_keys();
+        self.silent_keys = 0;
+        self.follow_gate(pool);
+    }
+
+    /// The note a key plays on this layer, if the transposition leaves it one.
+    fn transposed(&self, key: u8) -> Option<u8> {
+        u8::try_from(i16::from(key) + i16::from(self.transpose))
+            .ok()
+            .filter(|&note| note < 128)
+    }
+
+    pub(crate) fn note_on(&mut self, pool: &mut VoicePool<PACKS>, key: u8, velocity: f32) {
+        let Some(note) = self.transposed(key) else {
+            return;
+        };
         if self.pattern.has_gate_row() && !self.arp_takes_keys() {
             // The gate first: whether this key joins depends on it.
             let ended = self.pattern.press_key(note);
@@ -317,7 +353,10 @@ impl<const PACKS: usize> Layer<PACKS> {
         }
     }
 
-    fn handle_note_off(&mut self, pool: &mut VoicePool<PACKS>, note: u8) {
+    fn handle_note_off(&mut self, pool: &mut VoicePool<PACKS>, key: u8) {
+        let Some(note) = self.transposed(key) else {
+            return;
+        };
         self.handle_note_off_voice(pool, note);
         if !self.holds_keys() && !self.arp_takes_keys() {
             let ended = self.pattern.set_keys_held(false);
@@ -711,9 +750,9 @@ impl<const PACKS: usize> Layer<PACKS> {
     }
 
     #[cfg(not(feature = "render-phases"))]
-    pub(crate) fn effects_and_volume(&mut self) -> (&mut EffectsState, f32) {
-        let program_volume = self.program_volume.render_audio();
-        (&mut self.effects, program_volume)
+    pub(crate) fn effects_and_gains(&mut self) -> (&mut EffectsState, (f32, f32)) {
+        let gains = output_gains(&mut self.program_volume, &mut self.pan);
+        (&mut self.effects, gains)
     }
 
     pub(crate) fn set_program_volume(&mut self, volume: f32) {

@@ -2904,6 +2904,7 @@ dependencies = [
  "libm",
  "micropb",
  "noctum-core",
+ "serde",
 ]
 
 [[package]]

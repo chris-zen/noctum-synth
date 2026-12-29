@@ -1266,8 +1266,10 @@ mod tests {
                 assert!(engine.active_voice_count() > 0);
                 let written = |engine: &Engine| {
                     let program = Program::from(engine.patch().clone());
-                    serde_json::to_string(&noctum_hesper::instrument::PatchFile::from(&program))
-                        .unwrap()
+                    serde_json::to_string(&noctum_hesper::instrument::preset::json::to_file(
+                        &program,
+                    ))
+                    .unwrap()
                 };
                 let patch = written(&engine);
 

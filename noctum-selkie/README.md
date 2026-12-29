@@ -26,7 +26,8 @@ the Daisy.
 | [`engine/pattern.rs`](src/engine/pattern.rs), [`pattern_target.rs`](src/pattern_target.rs) | The [sequencer](#sequencer) on that voice, and the parameters that its patterns can move |
 | [`param.rs`](src/param.rs), [`global_param.rs`](src/global_param.rs) | `ParamId` and `PARAMS`, the parameters of a patch; `GlobalParam` and `GLOBAL_PARAMS`, those of the instrument |
 | [`midi.rs`](src/midi.rs) | What MIDI messages mean to it, for every host: [the table](../noctum-desktop-selkie/README.md#midi) |
-| [`patch.rs`](src/patch.rs) | `Patch`, and `PatchFile`, its versioned file form (feature `serde`) |
+| [`patch.rs`](src/patch.rs) | `Patch` |
+| [`preset.rs`](src/preset.rs) | Programs in the Noctum preset format: binary, and JSON (feature `json`) |
 | [`program.rs`](src/program.rs) | `Program`, a patch with its patterns |
 | [`models.rs`](src/models.rs) | The [settings](#settings-of-each-engine) that only one engine has, and which engine has which |
 | [`factory.rs`](src/factory.rs) | `FACTORY_PATCHES`, the [sounds that come with it](#factory-patches) |
@@ -291,10 +292,8 @@ A new count fades the sound out, then every note and pattern stops. The layer of
 `ControlMessage` is a timbre; the calls without a number of a timbre reach the edited one.
 The Daisy has one voice and so one timbre.
 
-A patch file holds them as a [`Multi`]: the first timbre as before, then `zone` and
-`timbres`, each with its sound, patterns and zone, at `schema_version` 3. One timbre that
-is played everywhere is written as before, so old files and new ones of that kind are the
-same. An older build refuses a version 3 file. The Daisy's records hold one sound.
+A patch file holds them as a [`Multi`], one layer a timbre with its zone, in the
+[preset format](../noctum-protocol/README.md). The Daisy's records hold one sound.
 
 ## Sequencer
 
@@ -318,8 +317,8 @@ its own. In Mono the last note that starts sounds, and after it a held key sound
   arpeggiator plays.
 - Steps fall on the start of a control period, as the arpeggiator's do.
 
-In a patch file the patterns are under `patterns`, only if there are any. Such a file
-has version 2, which earlier builds refuse; all others stay at version 1.
+In a patch file the patterns are under `patterns` of their layer, only if there
+are any.
 
 ## Effects
 

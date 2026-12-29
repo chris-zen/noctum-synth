@@ -6,10 +6,19 @@ Protocol Buffers. Each instrument crate turns its own sound into messages:
 `noctum_hesper::instrument::preset` and `noctum_selkie::preset`, both behind the
 `preset` feature.
 
-Nothing loads or saves programs in this format yet: the desktop and the devices
-still use their own.
+The desktop app and the Mini keep programs in its JSON form. The Micro still
+uses its own records.
 
-## Format
+## JSON form
+
+Behind the `json` feature: `json::Document`, a program with names in place of
+positions, which an instrument fills (`preset::json`). Parameters are a flat map
+by `ParamSpec::key`, with a switch as `true` or `false` and a choice as its
+label, so keys and labels are part of the format. A layer has its key range,
+transpose, level and pan, its sound and its patterns. A program that a build
+cannot play whole is not loaded, so that it is never saved over.
+
+## Records
 
 ```text
 "NCTM" · format u8 · object u8

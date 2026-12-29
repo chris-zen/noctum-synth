@@ -22,6 +22,15 @@ fn assert_round_trip(setup: &Multi, name: &str) {
     assert_eq!(&read, setup);
     assert_eq!(read_name, name);
     assert_eq!(omissions, Omissions::default());
+    #[cfg(feature = "json")]
+    {
+        let text = serde_json::to_string_pretty(&preset::json::to_file(setup, name)).unwrap();
+        let file = serde_json::from_str(&text).unwrap();
+        let (read, read_name, omissions) = preset::json::from_file(file).unwrap();
+        assert_eq!(omissions, Omissions::default(), "{text}");
+        assert_eq!(&read, setup, "{text}");
+        assert_eq!(read_name, name);
+    }
 }
 
 #[test]

@@ -1,33 +1,22 @@
-//! Where Selkie's patches come from: its library with the factory patches, and the
-//! live patch as an older build left it.
+//! Where Selkie's patches come from: its library with the factory patches.
 
 use std::path::Path;
 
-use noctum_desktop_core::{
-    config::Entries,
-    library::{FACTORY_FOLDER, LibraryError, LibraryPath, LibraryStore},
-    patches::PatchFormat as _,
+use noctum_desktop_core::library::{FACTORY_FOLDER, LibraryError, LibraryPath, LibraryStore};
+use noctum_selkie::{
+    FACTORY_PATCHES, Multi,
+    preset::json::{self, File},
 };
-use noctum_selkie::{FACTORY_PATCHES, PatchFile};
 
-use crate::patch_format::{PatchStore, SelkiePatches};
-
-const AUTOSAVE_FILE: &str = "patch.json";
+use crate::patch_format::PatchStore;
 
 /// The library in Selkie's folder `dir`, with the factory patches.
-///
-/// `older` are the entries of the config file that this build has no use for. The
-/// live patch was among them: it is copied to the autosave the first time.
-pub fn open(dir: &Path, older: &Entries) -> PatchStore {
-    let mut store = PatchStore::open(dir, |_, library| {
+pub fn open(dir: &Path) -> PatchStore {
+    PatchStore::open(dir, |_, library| {
         if let Err(error) = install_factory(library) {
             eprintln!("Could not install the factory patches: {error}");
         }
-    });
-    if !dir.as_os_str().is_empty() && !dir.join(AUTOSAVE_FILE).exists() {
-        copy_live_patch(&mut store, older);
-    }
-    store
+    })
 }
 
 /// Puts each factory patch that the library has not had yet into the factory folder.
@@ -36,32 +25,13 @@ pub fn open(dir: &Path, older: &Entries) -> PatchStore {
 fn install_factory(library: &mut LibraryStore) -> Result<(), LibraryError> {
     for factory in &FACTORY_PATCHES {
         let path = LibraryPath::parse(&format!("{FACTORY_FOLDER}/{}", factory.path))?;
-        library.install_factory(&path, &to_json(&PatchFile::from(&factory.program()))?)?;
+        let file = json::to_file(&Multi::from(factory.program()), "");
+        library.install_factory(&path, &to_json(&file)?)?;
     }
     Ok(())
 }
 
-/// The config file named the library patch that the live one came from, but not what
-/// it was then, so it is taken from the library.
-fn copy_live_patch(store: &mut PatchStore, older: &Entries) {
-    let read = |file: &serde_json::Value| serde_json::from_value::<PatchFile>(file.clone()).ok();
-    let Some(patch) = older
-        .get("patch")
-        .and_then(read)
-        .and_then(SelkiePatches::from_file)
-    else {
-        return;
-    };
-    if let Some(name) = older.get("loaded_patch").and_then(|name| name.as_str())
-        && let Ok(path) = store.resolve(name)
-        && let Ok(baseline) = store.load_patch(path.as_str())
-    {
-        store.set_loaded_patch(path.as_str(), &baseline);
-    }
-    store.save_autosave(&patch);
-}
-
-fn to_json(file: &PatchFile) -> Result<String, LibraryError> {
+fn to_json(file: &File) -> Result<String, LibraryError> {
     Ok(serde_json::to_string_pretty(file).map_err(std::io::Error::other)?)
 }
 
@@ -69,14 +39,10 @@ fn to_json(file: &PatchFile) -> Result<String, LibraryError> {
 mod tests {
     use std::fs;
 
-    use serde_json::json;
     use tempfile::TempDir;
 
-    use noctum_desktop_core::{
-        config::Entries,
-        library::{LibraryError, LibraryPath},
-    };
-    use noctum_selkie::{FACTORY_PATCHES, Multi, ParamId, PatchFile, Program};
+    use noctum_desktop_core::library::{LibraryError, LibraryPath};
+    use noctum_selkie::{FACTORY_PATCHES, Multi, ParamId, Program, preset::json};
 
     use crate::{patch_format::PatchStore, patch_store::open};
 
@@ -90,7 +56,7 @@ mod tests {
         // As the app of its own wrote it.
         assert_eq!(
             fs::read_to_string(dir.path().join("patches/Bass/Deep.selkie")).unwrap(),
-            serde_json::to_string_pretty(&PatchFile::from(&patch)).unwrap()
+            serde_json::to_string_pretty(&json::to_file(&patch, "")).unwrap()
         );
         assert!(!store.is_modified(&patch));
         assert!(store.is_modified(&Multi::default()));
@@ -145,61 +111,8 @@ mod tests {
         assert!(!removed.exists());
     }
 
-    #[test]
-    fn the_live_patch_of_an_older_build_is_copied_once() {
-        let dir = tempfile::tempdir().unwrap();
-        open_new(&dir)
-            .save(&path("Bass/Deep"), &damped(0.9))
-            .unwrap();
-        let older = older(json!({
-            "patch": PatchFile::from(&damped(0.2)),
-            "loaded_patch": "Bass/Deep",
-        }));
-
-        let store = open(dir.path(), &older);
-        let (patch, name, baseline) = store.load_autosave().unwrap();
-        assert_eq!(patch, damped(0.2));
-        assert_eq!(name, "Bass/Deep");
-        assert_eq!(baseline, Some(damped(0.9)));
-
-        // What was done since is not undone at the next start.
-        store.save_autosave(&damped(0.5));
-        let store = open(dir.path(), &older);
-        assert_eq!(store.load_autosave().unwrap().0, damped(0.5));
-    }
-
-    #[test]
-    fn a_live_patch_whose_library_patch_is_gone_is_copied_without_a_name() {
-        for loaded in [json!("Bass/Gone"), json!(null), json!(7)] {
-            let dir = tempfile::tempdir().unwrap();
-            let older = older(json!({
-                "patch": PatchFile::from(&damped(0.2)),
-                "loaded_patch": loaded,
-            }));
-            let store = open(dir.path(), &older);
-            let (patch, name, baseline) = store.load_autosave().unwrap();
-            assert_eq!((patch, name.as_str(), baseline), (damped(0.2), "", None));
-        }
-    }
-
-    #[test]
-    fn a_live_patch_that_cannot_be_read_is_left_alone() {
-        for patch in [json!(null), json!("?"), json!({ "schema_version": 200 })] {
-            let dir = tempfile::tempdir().unwrap();
-            let store = open(dir.path(), &older(json!({ "patch": patch })));
-            assert!(store.load_autosave().is_none());
-        }
-    }
-
     fn open_new(dir: &TempDir) -> PatchStore {
-        open(dir.path(), &Entries::new())
-    }
-
-    fn older(entries: serde_json::Value) -> Entries {
-        match entries {
-            serde_json::Value::Object(entries) => entries,
-            _ => unreachable!(),
-        }
+        open(dir.path())
     }
 
     fn damped(damping: f32) -> Multi {

@@ -2,8 +2,8 @@
 //! read-only (bank 0), and 128 user slots (bank 1), in `selkie/` under the
 //! Rev2's program directory.
 //!
-//! A slot is `<slot>.json`: a patch file of the desktop app with the patch's
-//! `name` beside it. A slot with no file is empty. Beside the slots, `edit.json`
+//! A slot is `<slot>.json`: a patch file of the desktop app, with the patch's
+//! name in it. A slot with no file is empty. Beside the slots, `edit.json`
 //! and `last` keep what plays, as Hesper's do.
 //!
 //! The Mini does not play Selkie's patterns. Those of the program that was
@@ -19,8 +19,10 @@ use std::{
 };
 
 use noctum_core::sequencer::PatternBank;
-use noctum_selkie::{FACTORY_PATCHES, Patch, PatchFile, PatchName, Program};
-use serde::{Deserialize, Serialize};
+use noctum_selkie::{
+    FACTORY_PATCHES, Multi, Patch, PatchName, Program,
+    preset::json::{self, File},
+};
 
 use crate::programs::PROGRAM_STACK_BYTES;
 
@@ -57,14 +59,6 @@ pub struct Restored {
     pub program: Option<(u8, u8)>,
     /// Whether it differed from that program.
     pub edited: bool,
-}
-
-#[derive(Serialize, Deserialize)]
-struct File {
-    #[serde(default)]
-    name: String,
-    #[serde(flatten)]
-    patch: PatchFile,
 }
 
 enum Job {
@@ -241,13 +235,18 @@ impl Programs {
 impl Files {
     fn read(&self, name: &str) -> io::Result<(Loaded, PatternBank)> {
         let json = fs::read(self.dir.join(name))?;
-        let file: File = serde_json::from_slice(&json)?;
-        let Program { patch, patterns } = file
-            .patch
-            .into_program()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "unsupported patch file"))?;
+        let unsupported = || io::Error::new(io::ErrorKind::InvalidData, "unsupported patch file");
+        let (setup, patch_name, omissions) =
+            json::from_file(serde_json::from_slice::<File>(&json)?).map_err(|_| unsupported())?;
+        // One that would play only in part is not loaded, so that it is never
+        // saved over.
+        if omissions.any() {
+            return Err(unsupported());
+        }
+        // The Mini plays one timbre, the first.
+        let Program { patch, patterns } = setup.layer(0).program.clone();
         let contents = Loaded {
-            name: name_of(&file.name),
+            name: name_of(&patch_name),
             patch,
         };
         Ok((contents, patterns))
@@ -258,10 +257,7 @@ impl Files {
             patch: contents.patch,
             patterns: patterns.clone(),
         };
-        let file = File {
-            name: contents.name.as_str().into(),
-            patch: PatchFile::from(&program),
-        };
+        let file = json::to_file(&Multi::from(program), &contents.name);
         self.write_file(&self.dir.join(name), &serde_json::to_vec_pretty(&file)?)
     }
 
@@ -384,8 +380,9 @@ pub(crate) mod tests {
         assert_eq!(programs.load(1, 5).unwrap(), contents);
         assert_eq!(programs.name(1, 5).as_str(), "Rubber Bass");
         let json = fs::read(dir.join("005.json")).unwrap();
-        let file: PatchFile = serde_json::from_slice(&json).unwrap();
-        assert_eq!(file.into_patch(), Some(contents.patch));
+        let (setup, name, _) = json::from_file(serde_json::from_slice(&json).unwrap()).unwrap();
+        assert_eq!(setup.layer(0).program.patch, contents.patch);
+        assert_eq!(name.as_str(), "Rubber Bass");
         assert!(!programs.save(128, contents));
         fs::remove_dir_all(dir).unwrap();
     }
@@ -401,7 +398,7 @@ pub(crate) mod tests {
             patterns: patterns.clone(),
         };
         fs::create_dir_all(&dir).unwrap();
-        let json = serde_json::to_vec(&PatchFile::from(&program)).unwrap();
+        let json = serde_json::to_vec(&json::to_file(&program.into(), "")).unwrap();
         fs::write(dir.join("000.json"), json).unwrap();
 
         let loaded = programs.load(1, 0).unwrap();

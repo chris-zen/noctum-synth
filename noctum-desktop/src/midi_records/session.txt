@@ -401,6 +401,6 @@ the app is gone
   close input Clock Box
   close input Not There
   close input Rev2
-patch.json 84dd61bc9b55462f
-patches/Factory/Prophet-Rev2/Bank 1/F1-005-Patch.json fc87a72e02422ed9
-patches/Factory/Prophet-Rev2/Bank 2/F2-007-Patch.json 04b54af66ed65af9
+patch.json 70e9868e58312673
+patches/Factory/Prophet-Rev2/Bank 1/F1-005-Patch.json 6a1c624b6885fe6e
+patches/Factory/Prophet-Rev2/Bank 2/F2-007-Patch.json 4188ca064f5feacc

@@ -75,7 +75,7 @@ impl Selkie {
     pub fn new(engine: EngineBridge, config: Config, host: &HostState) -> Self {
         let dir = config.path().parent().unwrap_or(Path::new(""));
         let deck = deck::PatchDeck::new(
-            patch_store::open(dir, &config.unused()),
+            patch_store::open(dir),
             History::load(dir),
             config.browser.clone(),
             Multi::default(),
@@ -685,7 +685,7 @@ mod tests {
         widgets::layers::LayerStripResponse,
     };
     use noctum_selkie::{
-        ModDestination, ModSlot, ModSource, Multi, ParamId, Patch, PatchFile, ResonatorEngine, Zone,
+        ModDestination, ModSlot, ModSource, Multi, ParamId, Patch, ResonatorEngine, Zone,
     };
 
     use crate::{
@@ -1008,14 +1008,12 @@ mod tests {
     /// The file of the last build that was an app of its own, each entry changed.
     #[test]
     fn an_older_build_starts_with_its_file_as_it_left_it() {
-        let mut patch = Patch::default();
-        patch.set_param(ParamId::ResonatorDamping, 0.9);
         let older = json!({
             "midi_inputs": [{ "port": "Keys", "control": true, "patches": true, "forward": false, "channel": 3 }],
             "clock_mode": "Slave",
             "clock_source": "Keys",
             "cc_map": { "body_damping": 21, "exciter_shape": 71 },
-            "patch": PatchFile::from(&patch),
+            "patch": { "schema_version": 1 },
             "master_volume": 0.25,
             "loaded_patch": "Factory/Bass/008-BASS-Round Bass",
             "browser": { "height": 300.0, "a_later_entry": 1 },
@@ -1028,10 +1026,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         write(dir.path(), &older);
         let mut fixture = Fixture::open(dir);
-        assert_eq!(fixture.selkie.deck.patch.layer(0).program.patch, patch);
-        let loaded = fixture.selkie.deck.store.loaded_name();
-        assert_eq!(loaded, "Factory/Bass/008-BASS-Round Bass");
-        assert!(fixture.selkie.deck.store.is_modified(&patch.into()));
         // The app's own settings win: nothing of these gets into them.
         let host = &fixture.host;
         assert_eq!(host.master_volume, DesktopSettings::default().master_volume);

@@ -10,6 +10,8 @@ description = "Selkie, a mono synth whose exciter engine drives a swappable reso
 default = ["preset", "wide-4", "filter-all", "serde", "large-patterns"]
 # Reading and writing programs in the Noctum preset format.
 preset = ["dep:noctum-protocol"]
+# Programs in the JSON form of that format.
+json = ["preset", "serde", "noctum-protocol/json"]
 serde = ["dep:serde", "noctum-core/serde"]
 profiling = ["noctum-core/profiling"]
 

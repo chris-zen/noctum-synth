@@ -842,4 +842,4 @@ the app is told to end
 the app is gone
   close input Keys
   close input Pads
-patch.json c587888b55f0046b
+patch.json 043cceda17fef180

@@ -46,7 +46,7 @@ use noctum_core::{
 
 use crate::instrument::{
     EffectModulation, ProgramPatterns,
-    layer::{EVENTS_PER_FRAME, EffectsSection, Layer, LayerEvent},
+    layer::{EVENTS_PER_FRAME, EffectsSection, Layer, LayerEvent, output_gains},
     voice::{PatchModulation, PerformanceModulation, VoiceBlock, VoiceControl},
 };
 
@@ -157,7 +157,8 @@ impl EffectsChain<'_> {
             noctum_core::profiler_begin!(ctx, RenderStage::Effects);
             let left = voices.left * MIX_BUS_GAIN;
             let right = voices.right * MIX_BUS_GAIN;
-            let program_volume = self.section.program_volume.render_audio();
+            let (left_gain, right_gain) =
+                output_gains(self.section.program_volume, self.section.pan);
             let (left, right) = self.section.effects.next(
                 left,
                 right,
@@ -167,7 +168,7 @@ impl EffectsChain<'_> {
                 ctx,
             );
             noctum_core::profiler_end!(ctx, RenderStage::Effects);
-            self.output[frame] = (left * program_volume, right * program_volume);
+            self.output[frame] = (left * left_gain, right * right_gain);
             self.clock.advance();
         }
         self.progress += 2;

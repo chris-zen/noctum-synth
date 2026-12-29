@@ -23,7 +23,10 @@ use std::{
 };
 
 use noctum_core::sequencer::BankEdit;
-use noctum_hesper::instrument::{LayerId, Patch, PatchFile, PatchName, Program, ProgramPatterns};
+use noctum_hesper::instrument::{
+    LayerId, Patch, PatchName, Program, ProgramPatterns,
+    preset::json::{self, File},
+};
 use serde::Deserialize;
 
 pub const BANKS: u8 = 8;
@@ -340,14 +343,23 @@ impl Files {
 
     fn read_program(&self, name: &str) -> io::Result<Program> {
         let json = fs::read(self.dir.join(name))?;
-        serde_json::from_slice::<PatchFile>(&json)?
-            .into_program()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "unsupported patch file"))
+        let unsupported = || io::Error::new(io::ErrorKind::InvalidData, "unsupported patch file");
+        let (program, omissions) =
+            json::from_file(serde_json::from_slice::<File>(&json)?).map_err(|_| unsupported())?;
+        // One that would play only in part is not loaded, so that it is never
+        // saved over.
+        if omissions.any() {
+            return Err(unsupported());
+        }
+        Ok(program)
     }
 
     fn read_name(&self, name: &str) -> io::Result<PatchName> {
         let json = fs::read(self.dir.join(name))?;
-        Ok(serde_json::from_slice::<NamedFile>(&json)?.layers.a.name)
+        let [first, ..] = &serde_json::from_slice::<NamedFile>(&json)?.layers[..] else {
+            return Ok(PatchName::new());
+        };
+        Ok(first.name.clone())
     }
 
     fn write(&self, bank: u8, program: u8, contents: &Program) -> io::Result<()> {
@@ -371,7 +383,7 @@ impl Files {
     }
 
     fn write_program(&self, name: &str, contents: &Program) -> io::Result<()> {
-        let json = serde_json::to_vec_pretty(&PatchFile::from(contents))?;
+        let json = serde_json::to_vec_pretty(&json::to_file(contents))?;
         self.write_file(&self.dir.join(name), &json)
     }
 
@@ -383,15 +395,10 @@ impl Files {
     }
 }
 
-/// The part of a patch file with the program's name.
+/// The part of a patch file with the program's name: that of its first layer.
 #[derive(Deserialize)]
 struct NamedFile {
-    layers: NamedLayers,
-}
-
-#[derive(Deserialize)]
-struct NamedLayers {
-    a: NamedLayer,
+    layers: Vec<NamedLayer>,
 }
 
 #[derive(Deserialize)]

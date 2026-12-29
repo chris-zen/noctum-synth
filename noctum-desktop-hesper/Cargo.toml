@@ -19,7 +19,7 @@ noctum-analysis = { path = "../noctum-analysis", version = "0.1.0" }
 noctum-core = { path = "../noctum-core", version = "0.1.0" }
 noctum-desktop-core = { path = "../noctum-desktop-core", version = "0.1.0" }
 noctum-parallel = { path = "../noctum-parallel", version = "0.1.0", default-features = false }
-noctum-hesper = { path = "../noctum-hesper", version = "0.1.0" }
+noctum-hesper = { path = "../noctum-hesper", version = "0.1.0", features = ["json"] }
 
 eframe = "0.34"
 egui = "0.34"
