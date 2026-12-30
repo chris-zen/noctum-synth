@@ -16,6 +16,7 @@ noctum-analysis = { path = "../noctum-analysis", version = "0.1.0" }
 noctum-desktop-selkie = { path = "../noctum-desktop-selkie", version = "0.1.0" }
 noctum-desktop-talos = { path = "../noctum-desktop-talos", version = "0.1.0" }
 noctum-desktop-core = { path = "../noctum-desktop-core", version = "0.1.0" }
+noctum-protocol = { path = "../noctum-protocol", version = "0.1.0" }
 noctum-desktop-hesper = { path = "../noctum-desktop-hesper", version = "0.1.0", default-features = false }
 
 eframe = "0.34"

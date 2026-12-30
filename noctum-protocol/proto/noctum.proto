@@ -183,6 +183,19 @@ message Entry {
   bool empty = 4;
 }
 
+// A value of the edit buffer that changed, either way.
+message Edit {
+  uint32 revision = 1;    // counts the device's reports
+  uint32 layer = 2;
+  uint32 position = 3;    // in the instrument's list of values
+  float value = 4;
+}
+
+// The device's edit buffer changed in a way that no Edit tells.
+message Changed {
+  uint32 revision = 1;
+}
+
 // A program after its 6-byte prefix, for tools that read protobuf. Field
 // numbers are the record kinds.
 message File {

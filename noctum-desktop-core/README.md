@@ -22,6 +22,7 @@ way it keeps [`noctum-core`](../noctum-core) from naming one.
 | [`sequencer`](src/sequencer) | The pattern editor with its list of patterns, and the bar with tempo, transport and, away from that list, a choice of pattern. An instrument with a sequencer implements `SequencerHost` |
 | [`widgets`](src/widgets.rs) | Knobs, toggles and framed buttons, and how knob readouts format and parse Hz, seconds, note names and dB. They return the change and leave sending it to the app |
 | [`layout`](src/layout.rs), [`icons`](src/icons.rs) | Module frames, rows of equal height, control cells, and icon buttons |
+| [`device`](src/device.rs) | The panel of a Noctum device over MIDI: send it the live patch, fetch one, back up and restore its programs |
 | [`midi_learn`](src/midi_learn.rs) | The CC map of an instrument's knobs, and the menu of a knob where a controller is learnt or forgotten |
 | [`theme`](src/theme.rs) | Colours by role, for panels and plots |
 | [`config`](src/config.rs) | Config root, per-instrument folder, `DesktopSettings` with its `MidiSettings`, and the settings file reader |

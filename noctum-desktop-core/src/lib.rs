@@ -20,6 +20,7 @@ pub mod audio;
 mod audio_workgroup;
 pub mod computer_keyboard;
 pub mod config;
+pub mod device;
 pub mod host;
 pub mod icons;
 pub mod layout;

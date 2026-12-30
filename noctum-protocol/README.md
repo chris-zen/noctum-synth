@@ -62,6 +62,12 @@ dropped. The other requests list a bank, keep the edit buffer in a slot, empty
 a slot and choose the instrument that plays. The edit buffer is that of the
 instrument that plays.
 
+A host that sends `Subscribe` hears for a few seconds, until it renews, of what
+is changed on the device: `Edit` for a value, by its place in the instrument's
+list, and `Changed` for anything else, after which it asks for the edit buffer.
+Both count a revision, and `Subscribe` answers with it, so that a lost report
+shows. A host sends `Edit` too. `link::diff` tells which of the two a change is.
+
 `link::Server` is a device's end, `link::Client` a host's, and
 `link::file` writes a program as a `.syx` file. The Mini is a device; the
 [`noctum_device`](../noctum-tools/README.md#noctum_device) tool is a host.

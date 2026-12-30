@@ -402,6 +402,16 @@ impl SynthControl {
         self.midi_output.send_param(layer, param, value);
     }
 
+    /// A value that a device turned: for the engine alone, as the MIDI output may
+    /// lead back to the device.
+    pub fn set_param_from_device(&self, layer: LayerId, param: ParamId, value: f32) {
+        self.send(ControlMessage::SetParam {
+            target: LayerTarget::Explicit(layer.into()),
+            param: param.into(),
+            value,
+        });
+    }
+
     #[cfg(test)]
     pub fn set_param_audio_only(&self, param: ParamId, value: f32) {
         self.set_target_param_audio_only(LayerTarget::Edit, param, value);

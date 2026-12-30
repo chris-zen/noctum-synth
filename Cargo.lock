@@ -2763,6 +2763,7 @@ dependencies = [
  "noctum-desktop-selkie",
  "noctum-desktop-talos",
  "noctum-hesper",
+ "noctum-protocol",
  "noctum-selkie",
  "noctum-talos",
  "parking_lot",
@@ -2792,6 +2793,7 @@ dependencies = [
  "noctum-analysis",
  "noctum-core",
  "noctum-parallel",
+ "noctum-protocol",
  "objc2-core-audio",
  "objc2-core-foundation",
  "parking_lot",
@@ -2921,6 +2923,7 @@ dependencies = [
  "heapless",
  "libm",
  "micropb",
+ "midir",
  "noctum-core",
  "serde",
 ]

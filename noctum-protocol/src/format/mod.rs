@@ -18,9 +18,9 @@ mod read;
 mod write;
 
 pub use generated::noctum_::{
-    Address, AssetRef, Bank, Begin, Capabilities, Common, End, Entry, Header, Hello, Hesper,
-    InstrumentInfo, Layer, Layer_::Sound, Mod, Mpe, Outcome, Pattern as PatternMessage, Progress,
-    Row, Selkie, Talos, TalosSound, TalosVoice,
+    Address, AssetRef, Bank, Begin, Capabilities, Changed, Common, Edit, End, Entry, Header, Hello,
+    Hesper, InstrumentInfo, Layer, Layer_::Sound, Mod, Mpe, Outcome, Pattern as PatternMessage,
+    Progress, Row, Selkie, Talos, TalosSound, TalosVoice,
 };
 pub use read::{Decoder, Omissions, Target, instrument as instrument_of, read};
 pub use write::Writer;

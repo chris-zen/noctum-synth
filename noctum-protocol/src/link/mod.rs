@@ -15,7 +15,10 @@
 #![allow(clippy::field_reassign_with_default)]
 
 mod client;
+pub mod diff;
 pub mod file;
+#[cfg(feature = "host")]
+pub mod host;
 mod server;
 pub mod transfer;
 
@@ -23,8 +26,8 @@ use alloc::vec::Vec;
 
 use micropb::{MessageDecode, MessageEncode, PbEncoder};
 
-pub use client::{Client, Failure, Port};
-pub use server::{Device, Place, Server};
+pub use client::{Client, Failure, Port, Report};
+pub use server::{Change, Device, Place, Server};
 
 pub const PROTOCOL: u8 = 1;
 /// Device number that every device answers.
@@ -55,12 +58,16 @@ pub enum Kind {
     Delete,
     /// Makes the frame's instrument the one that plays.
     Select,
+    /// Asks to be told of changes for a while.
+    Subscribe,
+    Edit,
+    Changed,
     /// One that this build does not know.
     Unknown(u8, u8),
 }
 
 impl Kind {
-    const ALL: [(Self, u8, u8); 14] = [
+    const ALL: [(Self, u8, u8); 17] = [
         (Self::Outcome, 0, 1),
         (Self::Hello, 1, 1),
         (Self::Capabilities, 1, 2),
@@ -75,6 +82,9 @@ impl Kind {
         (Self::Store, 2, 9),
         (Self::Delete, 2, 10),
         (Self::Select, 4, 1),
+        (Self::Subscribe, 3, 1),
+        (Self::Edit, 3, 2),
+        (Self::Changed, 3, 3),
     ];
 
     fn codes(self) -> (u8, u8) {

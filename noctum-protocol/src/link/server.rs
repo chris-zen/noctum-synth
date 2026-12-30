@@ -3,15 +3,19 @@
 use alloc::{string::String, vec::Vec};
 
 use crate::{
-    format::{Address, Bank, Begin, Capabilities, Entry, Hello, Outcome, Progress},
+    format::{Address, Bank, Begin, Capabilities, Changed, Edit, Entry, Hello, Outcome, Progress},
     link::{
-        ANY_DEVICE, Code, DEFAULT_BODY, Frame, Kind, MAX_BODY, PROTOCOL, body_of, message_of,
+        ANY_DEVICE, Code, DEFAULT_BODY, Frame, Kind, MAX_BODY, PROTOCOL, body_of,
+        diff::Param,
+        message_of,
         transfer::{self, Answer, INDEX_BYTES, Receiver, WINDOW},
     },
 };
 
 /// A transfer silent for this long is dropped.
 const SILENCE_MS: u64 = 1000;
+/// How long a subscription lasts unless renewed.
+const SUBSCRIPTION_MS: u64 = 5000;
 pub(crate) const EDIT_BUFFER: u32 = 1;
 pub(crate) const STORED: u32 = 2;
 
@@ -27,6 +31,15 @@ pub enum Place {
 }
 
 impl Place {
+    /// A stored program from its bank and number as people count them, from 1.
+    pub fn from_one(bank: &str, slot: &str) -> Option<Self> {
+        let from_one = |part: &str| part.parse::<u8>().ok()?.checked_sub(1);
+        Some(Self::Stored {
+            bank: from_one(bank)?,
+            slot: from_one(slot)?,
+        })
+    }
+
     pub(crate) fn of(address: Option<&Address>) -> Option<Self> {
         let address = address?;
         match address.r#place {
@@ -53,6 +66,14 @@ impl Place {
     }
 }
 
+/// A change made on the device, to tell a subscriber of.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Change {
+    Param(Param),
+    /// Anything that values do not tell: the edit buffer has to be asked for.
+    Program,
+}
+
 /// What a device does for the link. A program is bytes in the preset format.
 pub trait Device {
     /// Its name, what it plays and what it holds. The protocol and the frame
@@ -71,6 +92,11 @@ pub trait Device {
     fn store(&mut self, instrument: u8, bank: u8, slot: u8) -> Result<(), Code>;
 
     fn delete(&mut self, instrument: u8, bank: u8, slot: u8) -> Result<(), Code>;
+
+    /// Sets a value of the edit buffer, as a turned knob does.
+    fn edit(&mut self, _instrument: u8, _param: Param) -> Result<(), Code> {
+        Err(Code::Unsupported)
+    }
 
     /// Plays an instrument. A device with one only has nothing to choose.
     fn select(&mut self, _instrument: u8) -> Result<(), Code> {
@@ -103,6 +129,9 @@ pub struct Server {
     outgoing: Option<Outgoing>,
     /// The last transfer that ended, to say its outcome again if it was lost.
     done: Option<(u8, u8, Code)>,
+    /// Until when changes are told.
+    subscribed: Option<u64>,
+    revision: u32,
 }
 
 impl Server {
@@ -113,6 +142,8 @@ impl Server {
             incoming: None,
             outgoing: None,
             done: None,
+            subscribed: None,
+            revision: 0,
         }
     }
 
@@ -138,6 +169,48 @@ impl Server {
         self.drop_silent(now_ms);
         self.take(&frame, now_ms, device, out);
         true
+    }
+
+    /// Whether anyone wants to hear of changes.
+    pub fn is_watched(&self, now_ms: u64) -> bool {
+        self.subscribed.is_some_and(|until| now_ms < until)
+    }
+
+    /// Tells a subscriber of a change.
+    pub fn report(
+        &mut self,
+        instrument: u8,
+        change: Change,
+        now_ms: u64,
+        out: &mut impl FnMut(&[u8]),
+    ) {
+        if !self.is_watched(now_ms) {
+            return;
+        }
+        self.revision = self.revision.wrapping_add(1);
+        let (kind, body) = match change {
+            Change::Param(param) => {
+                let mut edit = Edit::default();
+                edit.r#revision = self.revision;
+                edit.r#layer = param.layer.into();
+                edit.r#position = param.position;
+                edit.r#value = param.value;
+                (Kind::Edit, body_of(&edit))
+            }
+            Change::Program => {
+                let mut changed = Changed::default();
+                changed.r#revision = self.revision;
+                (Kind::Changed, body_of(&changed))
+            }
+        };
+        let frame = Frame {
+            device: self.device,
+            instrument,
+            kind,
+            seq: 0,
+            body,
+        };
+        out(&frame.encode());
     }
 
     /// The reply to the standard Identity Request.
@@ -356,6 +429,31 @@ impl Server {
                 reply(Kind::Outcome, done(result));
             }
             Kind::Select => reply(Kind::Outcome, done(device.select(frame.instrument))),
+            Kind::Subscribe => {
+                self.subscribed = Some(now + SUBSCRIPTION_MS);
+                // Where the reports are, for the host to see a lost one.
+                let mut progress = Progress::default();
+                progress.r#next = self.revision;
+                reply(Kind::Ack, body_of(&progress));
+            }
+            // Not answered, unless it cannot be done.
+            Kind::Edit => {
+                let edit: Option<Edit> = message_of(&frame.body);
+                let param = edit.and_then(|edit| {
+                    Some(Param {
+                        layer: u8::try_from(edit.r#layer).ok()?,
+                        position: edit.r#position,
+                        value: edit.r#value,
+                    })
+                });
+                let result = param
+                    .ok_or(Code::Unsupported)
+                    .and_then(|param| device.edit(frame.instrument, param));
+                if let Err(code) = result {
+                    reply(Kind::Outcome, outcome(code));
+                }
+            }
+            Kind::Changed => {}
             // Answers meant for a host.
             Kind::Outcome | Kind::Capabilities | Kind::Entry => {}
             Kind::Unknown(..) => reply(Kind::Outcome, outcome(Code::Unsupported)),

@@ -3,13 +3,17 @@
 
 use std::{io, sync::mpsc, time::Duration};
 
-use noctum_core::sequencer::PatternBank;
-use noctum_hesper::instrument::{Program, preset as hesper};
+use noctum_core::{
+    ControlMessage,
+    control::{LayerIndex, LayerTarget},
+    sequencer::PatternBank,
+};
+use noctum_hesper::instrument::{PARAM_POSITIONS, Program, preset as hesper};
 use noctum_protocol::{
     format::{Capabilities, InstrumentInfo, instrument as ids},
-    link::{Code, Device, Place},
+    link::{Change, Code, Device, Place, diff::Param},
 };
-use noctum_selkie::{Multi, preset as selkie_preset};
+use noctum_selkie::{Multi, ParamId, preset as selkie_preset};
 
 use noctum::{
     instrument::{self, InstrumentKind},
@@ -18,6 +22,50 @@ use noctum::{
 };
 
 use crate::{AudioCommand, Loaded};
+
+/// What the panel changes, on its way to the MIDI thread: the instrument and
+/// the change.
+pub type Told = (u8, Change);
+
+/// What a command from the panel changes of the edit buffer of `kind`, with
+/// the layer `edit_layer` chosen. `None` for what changes nothing of it.
+pub fn told(kind: InstrumentKind, command: &ControlMessage, edit_layer: u8) -> Option<Told> {
+    let change = match *command {
+        ControlMessage::SetParam {
+            target,
+            param,
+            value,
+        } => {
+            let layer = match target {
+                LayerTarget::Edit => edit_layer,
+                LayerTarget::Explicit(layer) => layer.0,
+            };
+            let position = match kind {
+                InstrumentKind::Hesper => PARAM_POSITIONS
+                    .iter()
+                    .position(|id| id.param_index() == param),
+                InstrumentKind::Selkie => ParamId::ALL.iter().position(|&id| param == id.into()),
+            };
+            match position {
+                Some(position) => Change::Param(Param {
+                    layer,
+                    position: position as u32,
+                    value,
+                }),
+                None => Change::Program,
+            }
+        }
+        ControlMessage::SetUnisonChord { .. }
+        | ControlMessage::SetModulation { .. }
+        | ControlMessage::SetModulationSource { .. }
+        | ControlMessage::SetModulationDestination { .. }
+        | ControlMessage::SetModulationAmount { .. }
+        | ControlMessage::EditPattern { .. }
+        | ControlMessage::SetGlobalParam { .. } => Change::Program,
+        _ => return None,
+    };
+    Some((id(kind) as u8, change))
+}
 
 /// Longest wait for the audio thread to hand over the sound that plays.
 const DUMP: Duration = Duration::from_millis(1500);
@@ -214,6 +262,38 @@ impl Device for MiniDevice<'_> {
         }
     }
 
+    fn edit(&mut self, instrument: u8, param: Param) -> Result<(), Code> {
+        let kind = kind(instrument)?;
+        Self::playing(kind)?;
+        let index = match kind {
+            InstrumentKind::Hesper => PARAM_POSITIONS
+                .get(param.position as usize)
+                .map(|id| id.param_index()),
+            InstrumentKind::Selkie => ParamId::ALL
+                .get(param.position as usize)
+                .map(|&id| id.into()),
+        }
+        .ok_or(Code::NotFound)?;
+        let layers = match kind {
+            InstrumentKind::Hesper => 2,
+            InstrumentKind::Selkie => 1,
+        };
+        if param.layer >= layers {
+            return Err(Code::NotFound);
+        }
+        let control = ControlMessage::SetParam {
+            target: LayerTarget::Explicit(LayerIndex(param.layer)),
+            param: index,
+            value: param.value,
+        };
+        // A full queue loses a value rather than holding up the MIDI input.
+        let command = match kind {
+            InstrumentKind::Hesper => AudioCommand::Control(control),
+            InstrumentKind::Selkie => AudioCommand::Selkie(selkie::Command::Control(control)),
+        };
+        self.tx.try_send(command).map_err(|_| Code::Busy)
+    }
+
     fn select(&mut self, instrument: u8) -> Result<(), Code> {
         instrument::select(kind(instrument)?);
         Ok(())
@@ -230,7 +310,7 @@ impl Device for MiniDevice<'_> {
     }
 }
 
-fn id(kind: InstrumentKind) -> u32 {
+pub fn id(kind: InstrumentKind) -> u32 {
     match kind {
         InstrumentKind::Hesper => ids::HESPER,
         InstrumentKind::Selkie => ids::SELKIE,
@@ -267,6 +347,36 @@ mod tests {
     use noctum_protocol::link::Place;
 
     use super::*;
+
+    #[test]
+    fn the_panel_s_knobs_are_told_by_their_place() {
+        let param = PARAM_POSITIONS[3];
+        let turn = ControlMessage::SetParam {
+            target: LayerTarget::Edit,
+            param: param.param_index(),
+            value: 0.5,
+        };
+        let told_param = Param {
+            layer: 1,
+            position: 3,
+            value: 0.5,
+        };
+        assert_eq!(
+            told(InstrumentKind::Hesper, &turn, 1),
+            Some((1, Change::Param(told_param)))
+        );
+        let note = ControlMessage::NoteOff { note: 60 };
+        assert_eq!(told(InstrumentKind::Hesper, &note, 0), None);
+        let amount = ControlMessage::SetModulationAmount {
+            target: LayerTarget::Edit,
+            slot: 0,
+            amount: 0.5,
+        };
+        assert_eq!(
+            told(InstrumentKind::Selkie, &amount, 0),
+            Some((2, Change::Program))
+        );
+    }
 
     #[test]
     fn stored_programs_of_both_instruments_go_and_come_back() {

@@ -1,6 +1,7 @@
 //! The two ends of the link against each other, over a port that can lose and
 //! damage messages.
 
+use noctum_core::sequencer::PatternBank;
 use std::{
     collections::VecDeque,
     sync::atomic::{AtomicUsize, Ordering},
@@ -8,9 +9,10 @@ use std::{
 };
 
 use noctum_protocol::{
-    format::{Capabilities, InstrumentInfo},
+    format::{Capabilities, Header, Hesper, InstrumentInfo, Layer, Sound, Writer},
     link::{
-        Client, Code, Device, Failure, Frame, Kind, Place, Port, Server,
+        Change, Client, Code, Device, Failure, Frame, Kind, Place, Port, Server,
+        diff::{Diff, Param, diff},
         file::{from_syx, to_syx},
     },
 };
@@ -246,6 +248,37 @@ fn what_the_device_refuses_is_told() {
 }
 
 #[test]
+fn a_subscriber_is_told_of_changes_and_nobody_else() {
+    let mut client = client(|_| None);
+    let param = Param {
+        layer: 1,
+        position: 7,
+        value: 0.5,
+    };
+    let tell = |wire: &mut Wire, change| {
+        let back = &mut wire.back;
+        wire.server.report(1, change, wire.now, &mut |frame| {
+            back.push_back(frame.to_vec())
+        });
+    };
+    tell(&mut client.port, Change::Program);
+    assert!(client.reports(Duration::ZERO).is_empty());
+    assert_eq!(client.subscribe(), Ok(0));
+    tell(&mut client.port, Change::Param(param));
+    tell(&mut client.port, Change::Program);
+    let told: Vec<_> = client
+        .reports(Duration::ZERO)
+        .into_iter()
+        .map(|report| (report.revision, report.change))
+        .collect();
+    assert_eq!(told, [(1, Change::Param(param)), (2, Change::Program)]);
+    assert_eq!(client.subscribe(), Ok(2));
+    client.port.now += 10_000;
+    tell(&mut client.port, Change::Program);
+    assert!(client.reports(Duration::ZERO).is_empty());
+}
+
+#[test]
 fn a_standard_identity_request_is_answered() {
     let mut answers = Vec::new();
     let taken = Server::new(0).handle(
@@ -268,4 +301,37 @@ fn a_syx_file_holds_a_program() {
     let file = to_syx(3, place, &sent);
     assert_eq!(from_syx(&file), Some((3, place, sent)));
     assert_eq!(from_syx(&file[..file.len() - 1]), None);
+}
+
+#[test]
+fn only_turned_values_are_told_apart_from_other_changes() {
+    let program = |values: &[f32], name: &str| {
+        let mut header = Header::default();
+        header.r#instrument = 1;
+        let _ = header.r#name.push_str(name);
+        let mut bytes = Vec::new();
+        let mut writer = Writer::new(&mut bytes, &header).unwrap();
+        let mut sound = Hesper::default();
+        for &value in values {
+            sound.r#values.push(value).unwrap();
+        }
+        let mut layer = Layer::default();
+        layer.r#sound = Some(Sound::Hesper(sound));
+        writer.layer(&mut layer, &PatternBank::default()).unwrap();
+        writer.finish().unwrap();
+        bytes
+    };
+    let old = program(&[0.0, 1.0, 2.0], "a");
+    assert_eq!(diff(&old, &old), Diff::Same);
+    let turned = Param {
+        layer: 0,
+        position: 1,
+        value: 0.25,
+    };
+    assert_eq!(
+        diff(&old, &program(&[0.0, 0.25, 2.0], "a")),
+        Diff::Params(vec![turned])
+    );
+    assert_eq!(diff(&old, &program(&[0.0, 0.25, 2.0], "b")), Diff::Program);
+    assert_eq!(diff(&old, &program(&[0.0, 1.0], "a")), Diff::Program);
 }

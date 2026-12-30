@@ -17,6 +17,7 @@ test-support = []
 noctum-analysis = { path = "../noctum-analysis", version = "0.1.0" }
 noctum-core = { path = "../noctum-core", version = "0.1.0" }
 noctum-parallel = { path = "../noctum-parallel", version = "0.1.0", default-features = false }
+noctum-protocol = { path = "../noctum-protocol", version = "0.1.0", features = ["host"] }
 
 eframe = "0.34"
 egui = "0.34"

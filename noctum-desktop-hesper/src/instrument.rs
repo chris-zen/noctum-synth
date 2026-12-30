@@ -22,6 +22,7 @@ use noctum_desktop_core::{
     sequencer::{PatternKey, PatternView, play_or_stop, take_keys, take_play_key},
     settings::MidiState,
 };
+use noctum_hesper::instrument::{PARAM_POSITIONS, preset};
 
 use crate::{
     audio_render::EngineOptions,
@@ -413,6 +414,46 @@ impl Hesper {
             sequencer_playback,
             host.synth_muted(),
         );
+    }
+
+    /// The live program in the preset format, for a device.
+    pub fn device_program(&self) -> Result<Vec<u8>, String> {
+        let mut bytes = Vec::new();
+        let patch = &self.deck.patch;
+        preset::write(&patch.patch, &patch.patterns, &mut bytes)
+            .map_err(|error| format!("The patch could not be written: {error:?}"))?;
+        Ok(bytes)
+    }
+
+    /// Makes a program from a device the live one, as Init does.
+    pub fn load_device_program(&mut self, host: &HostState, bytes: &[u8]) -> Result<(), String> {
+        let mut program = Program::default();
+        let omissions = preset::read(bytes, &mut program.patch, &mut program.patterns)
+            .map_err(|error| format!("The program could not be read: {error:?}"))?;
+        if omissions.any() {
+            return Err("This app cannot play the program whole.".to_owned());
+        }
+        self.edit_layer = LayerId::A;
+        let (deck, mut player) = self.player(host);
+        deck.keep_browsed();
+        deck.receive(&mut player, program);
+        deck.record_labelled(Some("Fetched from the device"));
+        Ok(())
+    }
+
+    /// Takes a value that a device turned.
+    pub fn apply_device_param(&mut self, layer: u8, position: u32, value: f32) {
+        let layer = match layer {
+            0 => LayerId::A,
+            1 => LayerId::B,
+            _ => return,
+        };
+        let Some(&id) = PARAM_POSITIONS.get(position as usize) else {
+            return;
+        };
+        self.deck.patch.layer_mut(layer).set_param(id, value);
+        self.engine.control.set_param_from_device(layer, id, value);
+        self.deck.record();
     }
 
     /// Hesper's part of the Settings page, with lists `list_height` high.

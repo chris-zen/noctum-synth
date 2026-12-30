@@ -9,7 +9,7 @@ use noctum_core::midi::MidiChannel;
 use noctum_hesper::instrument::{
     ControlMessage, GlobalParam, LayerId, MultiMode, TransportCommand, midi as rev2,
 };
-use noctum_protocol::link::Server;
+use noctum_protocol::link::{Change, Server};
 use wmidi::MidiMessage;
 
 use noctum::{
@@ -21,12 +21,16 @@ use noctum::{
 };
 use noctum_hesper_panel::ui::nav::Input;
 
-use crate::{AudioCommand, Loaded, RUNNING, UI, link::MiniDevice};
+use crate::{
+    AudioCommand, Loaded, RUNNING, UI,
+    link::{self, MiniDevice},
+};
 use std::sync::atomic::Ordering;
 
 /// How long to wait before looking for a port again.
 const RETRY: Duration = Duration::from_millis(500);
 const ANSWER_GAP: Duration = Duration::from_millis(2);
+const TELL_EVERY: Duration = Duration::from_millis(20);
 /// The most that is read ahead of what is handled.
 const READ_AHEAD: usize = 16 * 1024;
 
@@ -43,6 +47,11 @@ struct Reader {
     selkie_programs: selkie::Programs,
     /// Where answers go, if the port can be written.
     output: Option<std::fs::File>,
+    /// What the panel changes, for a host that asked to be told.
+    panel_changes: Option<mpsc::Receiver<link::Told>>,
+    /// Changes not yet told, one for each value, and when the last went.
+    told: Vec<link::Told>,
+    told_at: Instant,
 }
 
 impl Reader {
@@ -55,6 +64,9 @@ impl Reader {
             link: Server::new(0),
             selkie_programs: selkie,
             output: None,
+            panel_changes: None,
+            told: Vec::new(),
+            told_at: Instant::now(),
         }
     }
 }
@@ -205,12 +217,14 @@ pub fn run_midi_loop(
     mut remote: Option<RemoteLink>,
     programs: &Programs,
     selkie: selkie::Programs,
+    changes: mpsc::Receiver<link::Told>,
 ) -> io::Result<()> {
     let fixed = device_override
         .filter(|device| !device.is_empty())
         .map(PathBuf::from);
     let mut last_failure = None;
     let mut reader = Reader::new(programs.last_bank(), selkie);
+    reader.panel_changes = Some(changes);
     while RUNNING.load(Ordering::Relaxed) {
         let generation = midi::generation();
         let Some((path, label)) = next_port(fixed.as_deref()) else {
@@ -313,6 +327,7 @@ fn listen(
             let link = remote.as_deref_mut().filter(|_| reading);
             drain_midi(&mut pending, reader, tx, link, programs);
         }
+        tell_changes(reader);
         if let Some(link) = remote.as_deref_mut() {
             if reading {
                 link.tick();
@@ -488,15 +503,59 @@ fn link_message(
     let output = &mut reader.output;
     reader
         .link
-        .handle(&message, now, &mut device, &mut |answer| {
-            if let Some(port) = output
-                && let Err(error) = send(port, answer)
-            {
-                eprintln!("noctum: could not answer over MIDI: {error}");
-            }
-            // Answers that follow each other closely lose bytes on the way.
-            thread::sleep(ANSWER_GAP);
+        .handle(&message, now, &mut device, &mut |frame| {
+            answer(output, frame)
         })
+}
+
+/// Sends a subscriber what the panel changed, a turned knob's last value only,
+/// at most every [`TELL_EVERY`].
+fn tell_changes(reader: &mut Reader) {
+    let Some(changes) = &reader.panel_changes else {
+        return;
+    };
+    let now = reader.started.elapsed().as_millis() as u64;
+    let watched = reader.link.is_watched(now);
+    for (instrument, change) in changes.try_iter() {
+        if watched {
+            coalesce(&mut reader.told, (instrument, change));
+        }
+    }
+    if reader.told.is_empty() || reader.told_at.elapsed() < TELL_EVERY {
+        return;
+    }
+    reader.told_at = Instant::now();
+    let output = &mut reader.output;
+    for (instrument, change) in reader.told.drain(..) {
+        reader.link.report(instrument, change, now, &mut |frame| {
+            answer(output, frame);
+        });
+    }
+}
+
+fn coalesce(told: &mut Vec<link::Told>, new: link::Told) {
+    let same = |old: &link::Told| match (old.1, new.1) {
+        (Change::Param(a), Change::Param(b)) => {
+            (old.0, a.layer, a.position) == (new.0, b.layer, b.position)
+        }
+        (a, b) => (old.0, a) == (new.0, b),
+    };
+    match told.iter_mut().find(|old| same(old)) {
+        Some(old) => *old = new,
+        None => told.push(new),
+    }
+}
+
+/// Sends one message of the link, if the port can be written.
+fn answer(output: &mut Option<std::fs::File>, message: &[u8]) {
+    let Some(port) = output else {
+        return;
+    };
+    if let Err(error) = send(port, message) {
+        eprintln!("noctum: could not answer over MIDI: {error}");
+    }
+    // Messages that follow each other closely lose bytes on the way.
+    thread::sleep(ANSWER_GAP);
 }
 
 /// Writes all of `bytes` to a port that does not block.

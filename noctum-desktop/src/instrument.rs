@@ -21,6 +21,7 @@ use eframe::egui;
 use noctum_desktop_core::{
     computer_keyboard::KeyboardNote,
     config::MidiSettings,
+    device::DeviceInstrument,
     host::{EngineStatus, HostState, InstrumentInfo, NewSession},
     mcp::op::McpOp,
     midi::InputChanges,
@@ -29,6 +30,7 @@ use noctum_desktop_core::{
 use noctum_desktop_hesper::{self as hesper, Hesper};
 use noctum_desktop_selkie::Selkie;
 use noctum_desktop_talos::Talos;
+use noctum_protocol::format;
 
 use crate::{
     engine::RenderOptions,
@@ -189,6 +191,48 @@ impl Instrument {
             Self::Hesper(hesper) => hesper.folder(),
             Self::Selkie(selkie) => selkie.folder(),
             Self::Talos(talos) => talos.folder(),
+        }
+    }
+
+    /// What a Noctum device calls it, if devices play it.
+    pub fn device(&self) -> Option<DeviceInstrument> {
+        match self {
+            Self::Hesper(_) => Some(DeviceInstrument {
+                id: format::instrument::HESPER as u8,
+                banks: 8,
+            }),
+            Self::Selkie(_) => Some(DeviceInstrument {
+                id: format::instrument::SELKIE as u8,
+                banks: 2,
+            }),
+            Self::Talos(_) => None,
+        }
+    }
+
+    /// The live patch in the preset format.
+    pub fn device_program(&self) -> Result<Vec<u8>, String> {
+        match self {
+            Self::Hesper(hesper) => hesper.device_program(),
+            Self::Selkie(selkie) => selkie.device_program(),
+            Self::Talos(_) => Err("Devices do not play Talos.".to_owned()),
+        }
+    }
+
+    /// Makes what came from a device the live patch.
+    pub fn load_device_program(&mut self, host: &HostState, bytes: &[u8]) -> Result<(), String> {
+        match self {
+            Self::Hesper(hesper) => hesper.load_device_program(host, bytes),
+            Self::Selkie(selkie) => selkie.load_device_program(host, bytes),
+            Self::Talos(_) => Err("Devices do not play Talos.".to_owned()),
+        }
+    }
+
+    /// Takes a value that a device turned.
+    pub fn apply_device_param(&mut self, layer: u8, position: u32, value: f32) {
+        match self {
+            Self::Hesper(hesper) => hesper.apply_device_param(layer, position, value),
+            Self::Selkie(selkie) => selkie.apply_device_param(layer, position, value),
+            Self::Talos(_) => {}
         }
     }
 

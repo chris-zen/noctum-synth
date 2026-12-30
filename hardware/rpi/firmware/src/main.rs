@@ -43,6 +43,7 @@ use noctum_hesper_panel::{
     },
 };
 use noctum_parallel::{PoolConfig, WorkerPool};
+use noctum_protocol::link::Change;
 use noctum_selkie_panel::PatchMirror as SelkieMirror;
 
 mod link;
@@ -210,7 +211,10 @@ fn main() {
         eprintln!("noctum: cannot rename {}: {error}", older.display());
     }
     let selkie_programs = selkie::Programs::open(selkie_dir);
+    // What the panel changes, for a host that listens.
+    let (changes_tx, changes_rx) = mpsc::sync_channel(64);
     let panel_inputs = start_panel(
+        changes_tx,
         control_tx.clone(),
         mini,
         programs.clone(),
@@ -239,6 +243,7 @@ fn main() {
                 remote,
                 &midi_programs,
                 midi_selkie_programs,
+                changes_rx,
             ) {
                 eprintln!("noctum: midi thread exited: {err}");
                 let _ = io::stderr().flush();
@@ -282,6 +287,7 @@ fn main() {
 /// Starts the front panel if the board has one. The synth plays without it.
 /// Returns where to send the panel inputs that do not come from the encoders.
 fn start_panel(
+    changes: mpsc::SyncSender<link::Told>,
     controls: mpsc::SyncSender<AudioCommand>,
     mini: Mini,
     programs: Programs,
@@ -316,6 +322,8 @@ fn start_panel(
             programs,
             selkie,
             shown: instrument::active(),
+            edit_layer: 0,
+            changes,
         },
     ) {
         Ok(inputs) => {
@@ -341,9 +349,18 @@ struct PanelHost {
     selkie: selkie::Programs,
     /// Whose panel shows, and so whose the requests are.
     shown: InstrumentKind,
+    /// The layer the panel's knobs turn, and where their changes are told.
+    edit_layer: u8,
+    changes: mpsc::SyncSender<link::Told>,
 }
 
 impl PanelHost {
+    /// Tells a host that the edit buffer is another program now.
+    fn replaced(&self) {
+        let told = (link::id(self.shown) as u8, Change::Program);
+        let _ = self.changes.try_send(told);
+    }
+
     fn send(&self, command: AudioCommand, what: &str) -> bool {
         let accepted = self.controls.try_send(command).is_ok();
         if !accepted {
@@ -359,6 +376,12 @@ impl PanelHost {
 
 impl Host for PanelHost {
     fn control(&mut self, command: ControlMessage) -> bool {
+        if let ControlMessage::SetEditLayer(layer) = command {
+            self.edit_layer = layer.0;
+        }
+        if let Some(told) = link::told(self.shown, &command, self.edit_layer) {
+            let _ = self.changes.try_send(told);
+        }
         match self.shown {
             InstrumentKind::Hesper => self.send(AudioCommand::Control(command), "control"),
             InstrumentKind::Selkie => {
@@ -368,6 +391,8 @@ impl Host for PanelHost {
     }
 
     fn load_program(&mut self, bank: u8, program: u8) -> bool {
+        // Told ahead: the host asks for it only after this has been queued.
+        self.replaced();
         if self.shown == InstrumentKind::Selkie {
             return match self.selkie.load(bank, program) {
                 Ok(contents) => self.send_selkie(
@@ -422,6 +447,7 @@ impl Host for PanelHost {
     }
 
     fn init_patch(&mut self) -> bool {
+        self.replaced();
         match self.shown {
             InstrumentKind::Hesper => self.send(
                 AudioCommand::Patch(Program::from(Patch::default()).into()),

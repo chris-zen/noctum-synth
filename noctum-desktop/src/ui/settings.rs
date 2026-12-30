@@ -3,6 +3,7 @@
 use eframe::egui;
 
 use noctum_desktop_core::{
+    device::DevicePanel,
     host::{HostState, InstrumentInfo},
     settings::{
         AudioDevices, McpState, MidiPorts, MidiState, apply_button, audio_panel, general_panel,
@@ -25,6 +26,7 @@ pub fn show(
     instrument: &mut Instrument,
     midi_inputs: &mut MidiInputs,
     mcp: &mut McpServer,
+    device: &mut DevicePanel,
     host: &mut HostState,
 ) {
     let previous_midi = host.desktop.midi.clone();
@@ -38,6 +40,11 @@ pub fn show(
     };
     let asked = page(ui, instrument.info(), host, &shown, |ui, list_height| {
         instrument.settings_tab(ui, list_height);
+        if let Some(on_device) = instrument.device() {
+            ui.add_space(PANEL_SPACING);
+            let width = ui.available_width();
+            device.show(ui, width, on_device, || instrument.device_program());
+        }
     });
 
     if asked.connect_midi_output {

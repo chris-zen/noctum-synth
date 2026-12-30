@@ -24,14 +24,16 @@ use noctum_desktop_core::{
     analysis::real_time::{self, RealTimeViewConfig},
     audio::{AppliedAudioConfig, AudioConfig, AudioManager},
     computer_keyboard::ComputerKeyboard,
+    device::{DeviceHost, DevicePanel},
     host::{HostState, NewSession, Tab, WindowSettings},
     render::RenderBridge,
     viewport::{DeferredViewport, RootViewport},
 };
+use noctum_protocol::link::diff::Param;
 
 use crate::{
     engine::{EngineLinks, RenderOptions, audio_config},
-    instrument::{InstrumentKind, Instruments},
+    instrument::{Instrument, InstrumentKind, Instruments},
     mcp::{Answer, AppOp, McpServer, Request},
     midi::MidiInputs,
     ui::{
@@ -55,6 +57,8 @@ pub struct App {
     /// The selected one, and those that wait.
     pub(crate) instrument: Instruments,
     mcp: McpServer,
+    /// A Noctum device over MIDI.
+    device: DevicePanel,
     pub(crate) host: HostState,
     audio_manager: AudioManager<RenderOptions>,
     /// The devices and the rate of the session that plays, which the next instrument
@@ -146,6 +150,7 @@ impl App {
             instrument,
             midi_inputs,
             mcp,
+            device: DevicePanel::default(),
             host,
             audio_manager,
             devices,
@@ -277,6 +282,22 @@ impl App {
                 Some(error) => Err(format!("{error}. {what_plays}")),
                 None => Ok(Answer::Selected),
             });
+        }
+    }
+
+    /// Follows the device: what it sent, and live edit while that is on.
+    fn follow_device(&mut self, ctx: &egui::Context) {
+        if self.switching {
+            return;
+        }
+        let shown = self.instrument.device();
+        let mut live = ShownInstrument {
+            instrument: &mut self.instrument,
+            host: &self.host,
+        };
+        self.device.tick(shown, &mut live);
+        if self.device.is_live() {
+            ctx.request_repaint_after(ACTIVE_REPAINT_INTERVAL);
         }
     }
 
@@ -441,6 +462,7 @@ impl eframe::App for App {
         let changes = self.midi_inputs.tick();
         self.instrument.midi_inputs_changed(&changes);
         self.instrument.tick(ctx, &mut self.host);
+        self.follow_device(ctx);
         self.answer_mcp(ctx);
         self.instrument.finish_tick(ctx, &self.host);
 
@@ -495,11 +517,33 @@ impl eframe::App for App {
                 &mut self.instrument,
                 &mut self.midi_inputs,
                 &mut self.mcp,
+                &mut self.device,
                 &mut self.host,
             ),
         });
         self.follow_settings(ui.ctx());
         self.text_field_focused = ui.ctx().text_edit_focused();
+    }
+}
+
+/// The selected instrument, as the device panel changes it.
+struct ShownInstrument<'a> {
+    instrument: &'a mut Instrument,
+    host: &'a HostState,
+}
+
+impl DeviceHost for ShownInstrument<'_> {
+    fn program(&self) -> Result<Vec<u8>, String> {
+        self.instrument.device_program()
+    }
+
+    fn load(&mut self, program: &[u8]) -> Result<(), String> {
+        self.instrument.load_device_program(self.host, program)
+    }
+
+    fn turn(&mut self, param: Param) {
+        self.instrument
+            .apply_device_param(param.layer, param.position, param.value);
     }
 }
 

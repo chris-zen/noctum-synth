@@ -20,6 +20,7 @@ use noctum_desktop_core::{
     widgets::layers::{LayerStripResponse, LayerZone, layer_strip, layer_tabs},
 };
 use noctum_selkie::{Multi, Zone};
+use noctum_selkie::{ParamId, preset};
 
 use crate::{
     config::{Config, INSTRUMENT},
@@ -522,6 +523,43 @@ impl Selkie {
         if layer == 0 {
             self.control.send_patch(program);
         }
+    }
+
+    /// The live program in the preset format, for a device.
+    pub fn device_program(&self) -> Result<Vec<u8>, String> {
+        let name = self.deck.store.loaded_name().rsplit('/').next();
+        let mut bytes = Vec::new();
+        preset::write(&self.deck.patch, name.unwrap_or_default(), &mut bytes)
+            .map_err(|error| format!("The patch could not be written: {error:?}"))?;
+        Ok(bytes)
+    }
+
+    /// Makes a program from a device the live one, as Init does.
+    pub fn load_device_program(&mut self, host: &HostState, bytes: &[u8]) -> Result<(), String> {
+        let (program, _, omissions) = preset::read(bytes)
+            .map_err(|error| format!("The program could not be read: {error:?}"))?;
+        if omissions.any() {
+            return Err("This app cannot play the program whole.".to_owned());
+        }
+        let (deck, mut player) = self.player(host);
+        deck.keep_browsed();
+        deck.receive(&mut player, program);
+        deck.record_labelled(Some("Fetched from the device"));
+        Ok(())
+    }
+
+    /// Takes a value that a device turned.
+    pub fn apply_device_param(&mut self, layer: u8, position: u32, value: f32) {
+        let layer = usize::from(layer);
+        let Some(&id) = ParamId::ALL.get(position as usize) else {
+            return;
+        };
+        if layer >= self.deck.patch.count() {
+            return;
+        }
+        self.deck.patch.set_param(layer, id, value);
+        self.engine.control.set_param(layer, id, value);
+        self.deck.record();
     }
 
     /// Selkie's part of the Settings page.

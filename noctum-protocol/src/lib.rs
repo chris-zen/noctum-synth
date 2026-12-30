@@ -7,6 +7,9 @@
 
 #![no_std]
 
+#[cfg(feature = "host")]
+extern crate std;
+
 #[cfg(feature = "alloc")]
 extern crate alloc;
 

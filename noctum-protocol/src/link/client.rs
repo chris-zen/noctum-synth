@@ -6,9 +6,10 @@ use core::time::Duration;
 use micropb::MessageEncode;
 
 use crate::{
-    format::{Address, Bank, Begin, Capabilities, Entry, Hello, Outcome, Progress},
+    format::{Address, Bank, Begin, Capabilities, Changed, Edit, Entry, Hello, Outcome, Progress},
     link::{
-        ANY_DEVICE, Code, DEFAULT_BODY, Frame, Kind, MAX_BODY, PROTOCOL, Place, body_of,
+        ANY_DEVICE, Change, Code, DEFAULT_BODY, Frame, Kind, MAX_BODY, PROTOCOL, Place, body_of,
+        diff::Param,
         message_of,
         transfer::{self, Answer, INDEX_BYTES, Receiver, WINDOW},
     },
@@ -40,6 +41,14 @@ pub enum Failure {
     Confused,
 }
 
+/// What a device that was subscribed to tells.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Report {
+    pub instrument: u8,
+    pub revision: u32,
+    pub change: Change,
+}
+
 pub struct Client<P: Port> {
     pub port: P,
     seq: u8,
@@ -47,6 +56,8 @@ pub struct Client<P: Port> {
     body: usize,
     /// Slots in each instrument's banks, as the device said.
     slots: Vec<(u32, usize)>,
+    /// Reports that came while an answer was waited for.
+    reports: Vec<Report>,
 }
 
 impl<P: Port> Client<P> {
@@ -56,6 +67,7 @@ impl<P: Port> Client<P> {
             seq: 0,
             body: DEFAULT_BODY,
             slots: Vec::new(),
+            reports: Vec::new(),
         }
     }
 
@@ -79,10 +91,12 @@ impl<P: Port> Client<P> {
     fn answer(&mut self, timeout: Duration) -> Option<Frame> {
         loop {
             let message = self.port.receive(timeout)?;
-            if let Some(frame) = Frame::decode(&message)
-                && frame.seq == self.seq
-            {
-                return Some(frame);
+            match Frame::decode(&message) {
+                Some(frame) if matches!(frame.kind, Kind::Edit | Kind::Changed) => {
+                    self.keep(&frame);
+                }
+                Some(frame) if frame.seq == self.seq => return Some(frame),
+                _ => {}
             }
         }
     }
@@ -298,6 +312,71 @@ impl<P: Port> Client<P> {
             Kind::Delete,
             Place::Stored { bank, slot }.address(),
         )
+    }
+
+    /// Asks to be told of changes for a few seconds, and says at which
+    /// revision the device's reports are.
+    pub fn subscribe(&mut self) -> Result<u32, Failure> {
+        self.ask(0, Kind::Subscribe, &Address::default());
+        let frame = self.answer(PATIENCE).ok_or(Failure::Silent)?;
+        if frame.kind != Kind::Ack {
+            return Err(refusal(&frame));
+        }
+        let progress: Progress = message_of(&frame.body).ok_or(Failure::Confused)?;
+        Ok(progress.r#next)
+    }
+
+    /// Sets a value of the edit buffer. Nothing comes back.
+    pub fn edit(&mut self, instrument: u8, param: Param) {
+        let mut edit = Edit::default();
+        edit.r#layer = param.layer.into();
+        edit.r#position = param.position;
+        edit.r#value = param.value;
+        self.ask(instrument, Kind::Edit, &edit);
+    }
+
+    /// What the device has told, waiting `timeout` if it has told nothing.
+    pub fn reports(&mut self, timeout: Duration) -> Vec<Report> {
+        let mut wait = if self.reports.is_empty() {
+            timeout
+        } else {
+            Duration::ZERO
+        };
+        while let Some(message) = self.port.receive(wait) {
+            if let Some(frame) = Frame::decode(&message) {
+                self.keep(&frame);
+            }
+            wait = Duration::ZERO;
+        }
+        core::mem::take(&mut self.reports)
+    }
+
+    fn keep(&mut self, frame: &Frame) {
+        let report = |revision, change| Report {
+            instrument: frame.instrument,
+            revision,
+            change,
+        };
+        match frame.kind {
+            Kind::Edit => {
+                if let Some(edit) = message_of::<Edit>(&frame.body) {
+                    let param = Param {
+                        layer: edit.r#layer as u8,
+                        position: edit.r#position,
+                        value: edit.r#value,
+                    };
+                    self.reports
+                        .push(report(edit.r#revision, Change::Param(param)));
+                }
+            }
+            Kind::Changed => {
+                if let Some(changed) = message_of::<Changed>(&frame.body) {
+                    self.reports
+                        .push(report(changed.r#revision, Change::Program));
+                }
+            }
+            _ => {}
+        }
     }
 
     pub fn select(&mut self, instrument: u8) -> Result<(), Failure> {

@@ -189,6 +189,15 @@ impl<F: PatchFormat, V> PatchDeck<F, V> {
         self.store.set_loaded_patch("", &self.patch);
     }
 
+    /// As [`Self::init`] for a patch that came from a device: it is not sent to
+    /// the MIDI output, which may lead back there.
+    pub fn receive(&mut self, player: &mut impl PatchPlayer<F::Patch>, patch: F::Patch) {
+        self.record();
+        self.patch = patch;
+        player.play(&self.patch);
+        self.store.set_loaded_patch("", &self.patch);
+    }
+
     /// Loads the next or previous patch, as the arrows of a patch bar do.
     pub fn step(&mut self, player: &mut impl PatchPlayer<F::Patch>, delta: isize) {
         self.store.refresh();

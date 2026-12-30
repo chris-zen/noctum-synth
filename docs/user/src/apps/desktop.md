@@ -225,6 +225,30 @@ locally, forwarded, or both. In Master mode, incoming realtime clock
 is not forwarded, so a second clock stream cannot compete with the generated
 one. The desired output mode and patch are replayed after output reconnection.
 
+## A Noctum device
+
+While Hesper or Selkie is selected, the last panel of **Settings** talks to a
+[Noctum Mini](../hardware/mini.md) over MIDI, through the first port with
+"Noctum" in its name. Choose the **Edit buffer**, which is the sound that plays,
+or a **Stored program** by bank and number.
+
+- **Send to device** puts the app's live patch there. It asks before it replaces
+  a stored program. Sending to the edit buffer has the device play that
+  instrument.
+- **Get from device** makes the program the app's live patch, which one undo
+  takes back. It is in the library only once you save it.
+- **Back up all…** saves every stored program of both instruments, except the
+  factory's, into a folder: `hesper/` and `selkie/`, one `.nctm` file each.
+- **Restore…** sends the programs of such a folder back to their slots, after
+  asking.
+
+**Live edit** keeps the app and the device on the same sound. Start it from the
+app's sound or from the device's: the other side takes it, and from then on a
+knob turned on either one turns on the other. A change that is more than knobs,
+such as a loaded program or a modulation route, moves the whole program over.
+What the device hears over MIDI is not told back. Live edit stops when another
+instrument is selected, and while it is on the other buttons of the panel wait.
+
 ## Render threads
 
 With more than one render thread (**Settings > Hesper > Render Threads**), the voices and

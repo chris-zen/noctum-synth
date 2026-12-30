@@ -17,10 +17,13 @@ large-patterns = ["noctum-core/large-patterns"]
 alloc = []
 # Talking to a device over MIDI SysEx.
 link = ["alloc"]
+# A computer's end of the link: its MIDI ports and backups. Needs `std`.
+host = ["link", "dep:midir"]
 # The JSON form, which an instrument fills and a host writes with serde.
 json = ["alloc", "dep:serde", "noctum-core/serde"]
 
 [dependencies]
+midir = { version = "0.11", optional = true }
 noctum-core = { path = "../noctum-core", default-features = false }
 micropb = { version = "0.8", default-features = false, features = ["encode", "decode", "container-heapless-0-9"] }
 heapless = "0.9"

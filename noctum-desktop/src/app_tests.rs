@@ -25,6 +25,8 @@ use noctum_desktop_core::{
     render::{HostRenderer, Monitor, RenderBridge},
 };
 
+use noctum_hesper::instrument::preset;
+
 use crate::{
     Settings,
     app::{App, Audio},
@@ -634,6 +636,33 @@ pub fn new_folder() -> TempDir {
 }
 
 /// A folder with settings that take little time to render.
+#[test]
+fn a_program_from_a_device_is_the_live_patch_and_can_be_undone() {
+    let mut app = Noctum::open(folder_with(1));
+    app.click("Settings");
+    assert!(app.shows("Noctum device"));
+    let before = app.app.instrument.device_program().unwrap();
+    let mut patch = Default::default();
+    let mut patterns = Default::default();
+    preset::read(&before, &mut patch, &mut patterns).unwrap();
+    patch.layer_a.filter.cutoff = 440.0;
+    let mut fetched = Vec::new();
+    preset::write(&patch, &patterns, &mut fetched).unwrap();
+
+    app.app
+        .instrument
+        .load_device_program(&app.app.host, &fetched)
+        .unwrap();
+    assert_eq!(app.app.instrument.device_program().unwrap(), fetched);
+    app.app.instrument.undo(&app.app.host);
+    assert_eq!(app.app.instrument.device_program().unwrap(), before);
+    let host = &app.app.host;
+    assert!(app.app.instrument.load_device_program(host, &[1]).is_err());
+
+    app.choose(InstrumentKind::Talos);
+    assert!(!app.shows("Noctum device"));
+}
+
 fn folder_with(render_threads: usize) -> TempDir {
     let dir = tempfile::tempdir().unwrap();
     let hesper = dir.path().join("hesper");
