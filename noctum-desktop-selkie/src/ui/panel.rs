@@ -505,20 +505,20 @@ mod tests {
         let reverb = ParamId::ReverbMix;
         panel.open_menu(reverb);
         panel.find(
-            "CC 1, 7, 64, 68, 120–127 have fixed meanings and CC 0 and 32 select banks: \
-             none can be learnt.",
+            "CC 1, 6–7, 38, 64, 68, 96–101, 120–127 have fixed meanings and CC 0 and 32 \
+             select banks: none can be learnt.",
         );
         panel.click_text("MIDI Learn");
         assert_eq!(panel.midi.learning(), Some(reverb));
         panel.find("Turn…");
 
-        panel.midi.handle(&[0xb0, 20, 1]);
+        panel.midi.handle(&[0xb0, 30, 1]);
         panel.settle();
-        assert_eq!(panel.midi.map().controller(reverb), Some(20));
+        assert_eq!(panel.midi.map().controller(reverb), Some(30));
         assert_eq!(panel.midi.learning(), None);
 
         panel.open_menu(reverb);
-        panel.click_text("Forget CC 20");
+        panel.click_text("Forget CC 30");
         assert_eq!(panel.midi.map().controller(reverb), None);
 
         panel.patch.reverb.mix = 1.0;

@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use noctum_core::{
     ControlMessage,
+    control::{LayerIndex, LayerTarget},
+    midi::nrpn::NrpnDecoder,
     midi::{MidiChannel, clock::MidiRealtimeEvent},
 };
 use noctum_desktop_core::{
@@ -15,7 +17,7 @@ use noctum_desktop_core::{
 };
 use noctum_selkie::{
     GlobalParam, ParamId,
-    midi::{FIRST_KNOB, KNOBS, decode, is_reserved},
+    midi::{decode, decode_nrpn, default_knob, is_reserved},
 };
 
 use crate::{
@@ -23,8 +25,9 @@ use crate::{
     output::{Output, Wanted, is_own_sysex},
 };
 
-/// The controller of each knob, by the knob's parameter key. The ten of
-/// [`KNOBS`] have one from the start, others when they learn it.
+/// The controller of each knob, by the knob's parameter key. Those of
+/// [`noctum_selkie::midi::CONTROLLERS`] have one from the start, others when
+/// they learn it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "BTreeMap<String, u8>")]
 pub struct CcMap(midi_learn::CcMap);
@@ -46,10 +49,9 @@ impl From<BTreeMap<String, u8>> for CcMap {
 
 impl Default for CcMap {
     fn default() -> Self {
+        let knobs = (0..=127).filter_map(|cc| Some((default_knob(cc)?, cc)));
         Self(
-            KNOBS
-                .iter()
-                .zip(FIRST_KNOB..)
+            knobs
                 .map(|(id, cc)| (id.spec().key.to_owned(), cc))
                 .collect(),
         )
@@ -70,7 +72,8 @@ impl CcMap {
 /// What a controller changed, for the UI to show.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum UiUpdate {
-    Param(ParamId, f32),
+    /// Of the timbre with this number, or of the one that is edited.
+    Param(Option<u8>, ParamId, f32),
     MasterVolume(f32),
     /// A knob learnt a controller or forgot its own.
     MapChanged,
@@ -83,6 +86,8 @@ struct Shared {
     /// Whether the app has Selkie silenced: a volume that comes in would sound.
     muted: bool,
     updates: Vec<UiUpdate>,
+    /// The own MIDI channel of each timbre that plays, from 1, or 0 for none.
+    timbre_channels: Vec<u8>,
 }
 
 /// What Selkie hears at all the app's MIDI inputs, and the knobs that controllers
@@ -113,6 +118,7 @@ impl MidiInput {
     pub fn receiver(&self) -> MidiReceiver {
         MidiReceiver {
             input: self.clone(),
+            nrpn: NrpnDecoder::default(),
         }
     }
 
@@ -150,6 +156,39 @@ impl MidiInput {
             waiting: shared.learning == Some(id),
             reserved: is_reserved,
         }
+    }
+
+    pub(crate) fn set_timbre_channels(&self, channels: impl IntoIterator<Item = u8>) {
+        let mut shared = self.shared.lock();
+        shared.timbre_channels.clear();
+        shared.timbre_channels.extend(channels);
+    }
+
+    /// Sets what an NRPN addresses. A timbre with a channel of its own is also
+    /// reached on it, as the first one.
+    fn handle_nrpn(&self, decoder: &mut NrpnDecoder, message: &[u8]) -> bool {
+        let channel = message.first().map_or(0, |status| (status & 0x0f) + 1);
+        decode_nrpn(decoder, message, |mut message| {
+            let mut shared = self.shared.lock();
+            let channels = &shared.timbre_channels;
+            if let ControlMessage::SetParam {
+                target: LayerTarget::Explicit(LayerIndex(timbre)),
+                ..
+            } = &mut message
+            {
+                if *timbre == 0
+                    && let Some(own) = channels.iter().position(|&own| own == channel)
+                {
+                    *timbre = own as u8;
+                }
+                if usize::from(*timbre) >= channels.len().max(1) {
+                    return;
+                }
+            }
+            shared.updates.extend(ui_update(&message));
+            drop(shared);
+            self.control.send(message);
+        })
     }
 
     pub(crate) fn set_muted(&self, muted: bool) {
@@ -207,6 +246,7 @@ impl MidiInput {
 /// to the next [`crate::Selkie::tick`].
 pub struct MidiReceiver {
     input: MidiInput,
+    nrpn: NrpnDecoder,
 }
 
 impl InputReceiver for MidiReceiver {
@@ -231,15 +271,25 @@ impl InputReceiver for MidiReceiver {
     fn patches(&mut self, _message: &[u8]) {}
 
     fn control(&mut self, message: &[u8]) {
-        self.input.handle(message);
+        if !self.input.handle_nrpn(&mut self.nrpn, message) {
+            self.input.handle(message);
+        }
     }
 }
 
 /// What the UI is to show of `message`.
 fn ui_update(message: &ControlMessage) -> Option<UiUpdate> {
     match *message {
-        ControlMessage::SetParam { param, value, .. } => {
-            ParamId::from_index(param).map(|id| UiUpdate::Param(id, value))
+        ControlMessage::SetParam {
+            target,
+            param,
+            value,
+        } => {
+            let timbre = match target {
+                LayerTarget::Edit => None,
+                LayerTarget::Explicit(LayerIndex(index)) => Some(index),
+            };
+            ParamId::from_index(param).map(|id| UiUpdate::Param(timbre, id, value))
         }
         ControlMessage::SetGlobalParam { param, value } => {
             match GlobalParam::from_index(param, value) {
@@ -254,17 +304,18 @@ fn ui_update(message: &ControlMessage) -> Option<UiUpdate> {
 #[cfg(test)]
 mod tests {
     use noctum_core::{
-        control::LayerTarget,
+        control::{LayerIndex, LayerTarget},
         midi::clock::{MidiClockMode, MidiRealtimeEvent},
+        midi::nrpn,
     };
     use noctum_desktop_core::midi::{
-        InputContext, MidiInputEntry, MidiInputFlags, Player, SharedMidiClockMode,
+        InputContext, InputReceiver, MidiInputEntry, MidiInputFlags, Player, SharedMidiClockMode,
     };
     use noctum_selkie::{
         FilterMode, Patch,
         midi::{
-            ALL_NOTES_OFF, ALL_SOUND_OFF, LEGATO_PEDAL, MOD_WHEEL, RESET_CONTROLLERS,
-            SUSTAIN_PEDAL, VOLUME,
+            ALL_NOTES_OFF, ALL_SOUND_OFF, KNOBS, LEGATO_PEDAL, MOD_WHEEL, RESET_CONTROLLERS,
+            SUSTAIN_PEDAL, VOLUME, nrpn_number,
         },
     };
 
@@ -287,7 +338,35 @@ mod tests {
                     value: 1.0,
                 }]
             );
-            assert_eq!(midi.take_updates(), [UiUpdate::Param(id, 1.0)]);
+            assert_eq!(midi.take_updates(), [UiUpdate::Param(None, id, 1.0)]);
+        }
+    }
+
+    #[test]
+    fn an_nrpn_reaches_the_timbre_it_addresses_or_that_owns_its_channel() {
+        let (midi, mut audio) = state();
+        midi.set_timbre_channels([0, 2]);
+        let mut receiver = midi.receiver();
+        let id = ParamId::ResonatorDamping;
+        for (channel, timbre, reached) in [
+            (0, 0, Some(0)),
+            (0, 1, Some(1)),
+            (1, 0, Some(1)),
+            (0, 2, None),
+        ] {
+            let number = nrpn_number(timbre, id);
+            for message in nrpn::messages(channel, number, nrpn::MAX) {
+                receiver.control(&message);
+            }
+            let expected: Vec<_> = reached
+                .map(|timbre| ControlMessage::SetParam {
+                    target: LayerTarget::Explicit(LayerIndex(timbre)),
+                    param: id.into(),
+                    value: 1.0,
+                })
+                .into_iter()
+                .collect();
+            assert_eq!(sent(&mut audio), expected, "{channel} {timbre}");
         }
     }
 
@@ -357,7 +436,7 @@ mod tests {
         midi.handle(&[0xb0, 90, 127]);
         let updates = midi.take_updates();
         for value in [-1.0, 1.0] {
-            assert!(updates.contains(&UiUpdate::Param(ParamId::TubeReed, value)));
+            assert!(updates.contains(&UiUpdate::Param(None, ParamId::TubeReed, value)));
         }
         assert_eq!(sent(&mut audio).len(), 2);
         let saved = serde_json::to_string(&midi.map()).unwrap();
@@ -398,7 +477,7 @@ mod tests {
         assert_eq!(sent(&mut audio).len(), 1);
         assert_eq!(
             midi.take_updates(),
-            [UiUpdate::Param(ParamId::PlayLegato, 1.0)]
+            [UiUpdate::Param(None, ParamId::PlayLegato, 1.0)]
         );
     }
 

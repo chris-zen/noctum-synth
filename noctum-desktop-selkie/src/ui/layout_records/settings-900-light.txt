@@ -4,4 +4,4 @@ text [15.0 16.5 94.3 15.0] #000000ff@13.0 "MIDI Controllers"
 line [15.0 39.0 870.0 0.0] n 2 from 15.0 39.0 to 885.0 39.0 mean 450.0 39.0 stroke 1.0 #bebebeff
 rect [15.0 45.0 99.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
 text [19.0 46.5 91.0 15.0] #3c3c3cff@13.0 "Reset MIDI map"
-text [122.0 46.5 409.5 15.0] #30303099@13.0 "CC 70 to 79 turn the knobs again. Right-click a knob to teach it another."
+text [122.0 46.5 459.6 15.0] #30303099@13.0 "The main knobs get their controllers back. Right-click a knob to teach it another."

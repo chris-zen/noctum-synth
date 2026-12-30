@@ -2,8 +2,8 @@
 //! [`noctum_selkie::midi`]'s, with its default map of controllers to knobs, as
 //! in the desktop app; Bank Select and Program Change pick a program.
 
-use noctum_core::ControlMessage;
-use noctum_selkie::midi::{decode, default_knob, realtime};
+use noctum_core::{ControlMessage, midi::nrpn::NrpnDecoder};
+use noctum_selkie::midi::{decode, decode_nrpn, default_knob, realtime};
 
 use crate::selkie::{Command, Programs};
 
@@ -15,6 +15,7 @@ pub struct Reader {
     programs: Programs,
     bank: u8,
     bank_fine: u8,
+    nrpn: NrpnDecoder,
 }
 
 impl Reader {
@@ -23,6 +24,7 @@ impl Reader {
             programs,
             bank: 0,
             bank_fine: 0,
+            nrpn: NrpnDecoder::default(),
         }
     }
 
@@ -39,9 +41,14 @@ impl Reader {
                 self.bank_fine = 0;
             }
             [status, BANK_SELECT_FINE, bank] if status & 0xf0 == 0xb0 => self.bank_fine = bank,
-            _ => decode(message, default_knob, |message| {
-                emit(Command::Control(message));
-            }),
+            _ => {
+                let set = |message| emit(Command::Control(message));
+                if !decode_nrpn(&mut self.nrpn, message, set) {
+                    decode(message, default_knob, |message| {
+                        emit(Command::Control(message));
+                    });
+                }
+            }
         }
     }
 

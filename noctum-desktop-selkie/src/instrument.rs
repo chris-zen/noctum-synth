@@ -288,8 +288,9 @@ impl Selkie {
         let mut map_changed = false;
         for update in self.midi_input.take_updates() {
             match update {
-                UiUpdate::Param(id, value) => {
-                    self.deck.patch.set_param(self.control.edit, id, value);
+                UiUpdate::Param(timbre, id, value) => {
+                    let layer = timbre.map_or(self.control.edit, usize::from);
+                    self.deck.patch.set_param(layer, id, value);
                 }
                 UiUpdate::MasterVolume(volume) => host.master_volume = volume,
                 UiUpdate::MapChanged => map_changed = true,
@@ -307,6 +308,9 @@ impl Selkie {
             self.deck.record_labelled(change.as_deref());
         }
         self.follow_layers();
+        let layers = self.deck.patch.layers();
+        self.midi_input
+            .set_timbre_channels(layers.iter().map(|layer| layer.zone.channel));
     }
 
     /// The layer that is edited, from 0.

@@ -5,14 +5,16 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
-use noctum_core::{ControlMessage, midi::clock::MidiRealtimeEvent, sequencer::BankEdit};
+use noctum_core::{
+    ControlMessage, midi::clock::MidiRealtimeEvent, midi::nrpn::NrpnDecoder, sequencer::BankEdit,
+};
 use noctum_desktop_core::{
     midi::{InputReceiver, route::Listening},
     midi_learn::{self, Learning},
 };
 use noctum_talos::{
     GlobalParam, ParamId,
-    midi::{FIRST_KNOB, PatternChange, decode, default_knob, is_reserved},
+    midi::{PatternChange, decode, decode_nrpn, default_knob, is_reserved},
 };
 
 use crate::{
@@ -31,7 +33,7 @@ pub struct CcMap(midi_learn::CcMap);
 
 impl Default for CcMap {
     fn default() -> Self {
-        let knobs = (FIRST_KNOB..).map_while(|cc| Some((default_knob(cc)?, cc)));
+        let knobs = (0..=127).filter_map(|cc| Some((default_knob(cc)?, cc)));
         Self(
             knobs
                 .map(|(id, cc)| (id.spec().key.to_owned(), cc))
@@ -103,6 +105,7 @@ impl MidiInput {
         MidiReceiver {
             input: self.clone(),
             banks: [0; 2],
+            nrpn: NrpnDecoder::default(),
         }
     }
 
@@ -155,6 +158,13 @@ impl MidiInput {
         std::mem::take(&mut self.shared.lock().updates)
     }
 
+    fn handle_nrpn(&self, decoder: &mut NrpnDecoder, message: &[u8]) -> bool {
+        decode_nrpn(decoder, message, |message| {
+            self.shared.lock().updates.extend(ui_update(&message));
+            self.control.send(message);
+        })
+    }
+
     pub(crate) fn handle(&self, message: &[u8]) {
         let mut shared = self.shared.lock();
         if let [status, controller @ 0..=127, 0..=127] = *message
@@ -196,6 +206,7 @@ pub struct MidiReceiver {
     input: MidiInput,
     /// The last values of controllers 0 and 32.
     banks: [u8; 2],
+    nrpn: NrpnDecoder,
 }
 
 impl InputReceiver for MidiReceiver {
@@ -234,7 +245,9 @@ impl InputReceiver for MidiReceiver {
     }
 
     fn control(&mut self, message: &[u8]) {
-        self.input.handle(message);
+        if !self.input.handle_nrpn(&mut self.nrpn, message) {
+            self.input.handle(message);
+        }
     }
 }
 

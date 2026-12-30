@@ -31,7 +31,7 @@ pub fn show(ui: &mut egui::Ui, patterns_change_now: &mut bool) -> bool {
         ui.horizontal(|ui| {
             reset = ui.button("Reset MIDI map").clicked();
             ui.weak(
-                "CC 70 to 77 turn the voice levels again. Right-click a knob to teach it another.",
+                "Each voice's level, tune, decay and color and the kit's main knobs get their controllers back. Right-click a knob to teach it another.",
             );
         });
     });
