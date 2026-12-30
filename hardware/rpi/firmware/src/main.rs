@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use alsa::pcm::{Access, Format, HwParams, PCM, State};
 use alsa::{Direction, ValueOr};
+use noctum::settings::host;
 use noctum::{
     audio_threads,
     instrument::{self, InstrumentKind},
@@ -488,6 +489,9 @@ impl Companion for PanelHost {
     }
 
     fn refresh(&mut self, panel: &mut AnyPanel) {
+        for setting in host::take_asked() {
+            self.mini.apply(setting);
+        }
         self.mini.refresh(panel);
         self.mini.keep_volume(UI.master_volume(), Instant::now());
         // What was stored since: a dump over MIDI marks the program that plays
@@ -865,7 +869,8 @@ fn run_audio_loop(
             Ok(_) => {}
             Err(msg) => match errno_of(&msg) {
                 Some(libc::EPIPE) => {
-                    eprintln!("noctum: underrun, recovering");
+                    host::count_overrun();
+                    host::report("audio underrun".into());
                     active
                         .pcm
                         .prepare()

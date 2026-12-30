@@ -68,6 +68,16 @@ list, and `Changed` for anything else, after which it asks for the edit buffer.
 Both count a revision, and `Subscribe` answers with it, so that a lost report
 shows. A host sends `Edit` too. `link::diff` tells which of the two a change is.
 
+A host works a device's front panel with `Input`, and sends `Watch` to see its
+screen for a few seconds, until it renews. The screen comes as `Screen`
+messages: bands of rows that changed, run-length encoded and in pieces
+(`link::screen`). The pieces are numbered, so that a host that missed one asks
+for the whole picture.
+
+`AskSettings` answers with the device's settings and `Set` changes one of them;
+`AskStatus` answers with how it is doing. A device makes a change in its own
+time, so a host waits a moment before it reads it back.
+
 `link::Server` is a device's end, `link::Client` a host's, and
 `link::file` writes a program as a `.syx` file. The Mini is a device; the
 [`noctum_device`](../noctum-tools/README.md#noctum_device) tool is a host.

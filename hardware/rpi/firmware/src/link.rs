@@ -3,15 +3,22 @@
 
 use std::{io, sync::mpsc, time::Duration};
 
+use noctum::{
+    output::{AudioOutput, audio_output},
+    oversampling,
+    screen::mirror,
+    settings::{host, midi},
+};
 use noctum_core::{
     ControlMessage,
     control::{LayerIndex, LayerTarget},
     sequencer::PatternBank,
 };
 use noctum_hesper::instrument::{PARAM_POSITIONS, Program, preset as hesper};
+use noctum_hesper_panel::ui::nav::Input;
 use noctum_protocol::{
-    format::{Capabilities, InstrumentInfo, instrument as ids},
-    link::{Change, Code, Device, Place, diff::Param},
+    format::{Capabilities, InstrumentInfo, Settings, Status, instrument as ids},
+    link::{Change, Code, Device, Place, device::Setting, diff::Param, screen::Control},
 };
 use noctum_selkie::{Multi, ParamId, preset as selkie_preset};
 
@@ -21,7 +28,31 @@ use noctum::{
     selkie::{self, programs::Loaded as SelkieLoaded},
 };
 
-use crate::{AudioCommand, Loaded};
+use crate::{AudioCommand, Loaded, UI};
+
+/// As much of `text` as a message's field takes.
+fn push(field: &mut impl std::fmt::Write, text: &str) {
+    for c in text.chars() {
+        if field.write_char(c).is_err() {
+            break;
+        }
+    }
+}
+
+/// The panel's input that a host's is.
+pub fn input_of(control: Control) -> Input {
+    match control {
+        Control::Turn(by) => Input::Turn(by),
+        Control::Press => Input::Press,
+        Control::Release => Input::Release,
+        Control::Hold => Input::Hold,
+        Control::ValueTurn(encoder, by) => Input::ValueTurn(encoder.into(), by),
+        Control::ValuePress(encoder) => Input::ValuePress(encoder.into()),
+        Control::ValueRelease(encoder) => Input::ValueRelease(encoder.into()),
+        Control::Transport => Input::Transport,
+        Control::Shift(down) => Input::Shift(down),
+    }
+}
 
 /// What the panel changes, on its way to the MIDI thread: the instrument and
 /// the change.
@@ -74,6 +105,8 @@ pub struct MiniDevice<'a> {
     pub tx: &'a mpsc::SyncSender<AudioCommand>,
     pub programs: &'a Programs,
     pub selkie: &'a selkie::Programs,
+    /// The front panel's inputs, on a board that has one.
+    pub panel: Option<&'a mpsc::Sender<Input>>,
 }
 
 impl MiniDevice<'_> {
@@ -171,8 +204,9 @@ impl MiniDevice<'_> {
 impl Device for MiniDevice<'_> {
     fn capabilities(&mut self) -> Capabilities {
         let mut capabilities = Capabilities::default();
-        let _ = capabilities.r#name.push_str("Noctum Mini");
+        push(&mut capabilities.r#name, &host::name());
         capabilities.r#selected = id(instrument::selected());
+        capabilities.r#screen = self.panel.is_some();
         let mut hesper_info = InstrumentInfo::default();
         hesper_info.r#id = ids::HESPER;
         hesper_info.r#revision = hesper::REVISION;
@@ -260,6 +294,54 @@ impl Device for MiniDevice<'_> {
                 self.send(AudioCommand::Selkie(selkie::Command::Save { slot }))
             }
         }
+    }
+
+    fn settings(&mut self) -> Result<Settings, Code> {
+        let mut settings = Settings::default();
+        settings.r#device = host::device().into();
+        push(&mut settings.r#name, &host::name());
+        settings.r#channel = midi::selected_channel().map_or(0, |channel| u32::from(channel) + 1);
+        settings.r#multi_mode = midi::multi_mode().is_some();
+        settings.r#output = u32::from(audio_output() == AudioOutput::Usb);
+        settings.r#oversampling = oversampling::index(oversampling::selected()) as u32;
+        Ok(settings)
+    }
+
+    fn set(&mut self, setting: Setting) -> Result<(), Code> {
+        // The screen thread has the settings.
+        self.panel.ok_or(Code::Unsupported)?;
+        host::ask(setting);
+        Ok(())
+    }
+
+    fn status(&mut self) -> Result<Status, Code> {
+        let mut status = Status::default();
+        push(&mut status.r#firmware, env!("CARGO_PKG_VERSION"));
+        status.r#load = UI.block_load().into();
+        status.r#voices = UI.voices().into();
+        status.r#overruns = host::overruns();
+        let program = UI.program();
+        if let Some((bank, program)) = program.program {
+            status.r#bank = u32::from(bank) + 1;
+            status.r#program = u32::from(program) + 1;
+        }
+        push(&mut status.r#error, &host::last_error());
+        Ok(status)
+    }
+
+    fn input(&mut self, control: Control) -> Result<(), Code> {
+        let panel = self.panel.as_ref().ok_or(Code::Unsupported)?;
+        panel.send(input_of(control)).map_err(|_| Code::Unsupported)
+    }
+
+    fn watch(&mut self, all: bool) -> Result<(), Code> {
+        if self.panel.is_none() {
+            return Err(Code::Unsupported);
+        }
+        if all {
+            mirror::PICTURE.all_changed();
+        }
+        Ok(())
     }
 
     fn edit(&mut self, instrument: u8, param: Param) -> Result<(), Code> {
@@ -388,6 +470,7 @@ mod tests {
             tx: &tx,
             programs: &programs,
             selkie: &selkie,
+            panel: None,
         };
         let stored = |bank, slot| Place::Stored { bank, slot };
 

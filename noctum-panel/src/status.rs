@@ -27,6 +27,8 @@ pub struct UiStatus {
     peaks: [AtomicU32; 2],
     /// Highest block load since the screen last looked, in percent.
     load: AtomicU8,
+    /// The last block's, for whoever else asks.
+    block_load: AtomicU8,
     /// A sequencer runs.
     running: AtomicBool,
     /// [`EDITED`], a count of the programs taken, then the bank and program
@@ -46,6 +48,7 @@ impl UiStatus {
             voice_mask: AtomicU32::new(0),
             peaks: [AtomicU32::new(0), AtomicU32::new(0)],
             load: AtomicU8::new(0),
+            block_load: AtomicU8::new(0),
             running: AtomicBool::new(false),
             program: AtomicU32::new(NO_PROGRAM as u32),
             // The engine starts at full volume.
@@ -151,8 +154,17 @@ impl UiStatus {
     /// Records the cycles one block took out of the `budget` it has.
     pub fn add_load(&self, cycles: u32, budget: u32) {
         let percent = cycles.div_ceil((budget / 100).max(1));
-        self.load
-            .fetch_max(percent.min(u8::MAX.into()) as u8, Ordering::Relaxed);
+        let percent = percent.min(u8::MAX.into()) as u8;
+        self.load.fetch_max(percent, Ordering::Relaxed);
+        self.block_load.store(percent, Ordering::Relaxed);
+    }
+
+    pub fn block_load(&self) -> u8 {
+        self.block_load.load(Ordering::Relaxed)
+    }
+
+    pub fn voices(&self) -> u8 {
+        self.voices.load(Ordering::Relaxed)
     }
 }
 

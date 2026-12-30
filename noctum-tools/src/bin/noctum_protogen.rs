@@ -10,7 +10,7 @@ use std::path::Path;
 use micropb_gen::{Config, Generator};
 
 /// Longest text and most bytes of a field.
-const MAX_BYTES: [(&str, u32); 9] = [
+const MAX_BYTES: [(&str, u32); 14] = [
     ("Header.name", 32),
     ("Header.author", 32),
     ("Header.comment", 256),
@@ -19,6 +19,11 @@ const MAX_BYTES: [(&str, u32); 9] = [
     ("AssetRef.id", 32),
     ("Pattern.name", 32),
     ("Capabilities.name", 32),
+    ("Screen.data", 384),
+    ("Settings.name", 32),
+    ("Set.text", 32),
+    ("Status.firmware", 24),
+    ("Status.error", 96),
     ("Entry.name", 32),
 ];
 

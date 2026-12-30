@@ -249,6 +249,16 @@ such as a loaded program or a modulation route, moves the whole program over.
 What the device hears over MIDI is not told back. Live edit stops when another
 instrument is selected, and while it is on the other buttons of the panel wait.
 
+**Show its front panel** opens a window with a copy of the device's screen and
+buttons for its encoders, **Shift** and play. They do what the knobs do, so
+every page of the device can be used from there, its settings included. The
+window stays open while you use the rest of the app.
+
+**Its settings** reads the device's name, device number, MIDI channel, multi
+mode, audio output and filter oversampling, and changes them. Under them it
+shows the firmware version, the load, the voices that sound, the audio overruns
+since it started, the program that plays and the last error.
+
 ## Render threads
 
 With more than one render thread (**Settings > Hesper > Render Threads**), the voices and

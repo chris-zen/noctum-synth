@@ -6,11 +6,16 @@ use core::time::Duration;
 use micropb::MessageEncode;
 
 use crate::{
-    format::{Address, Bank, Begin, Capabilities, Changed, Edit, Entry, Hello, Outcome, Progress},
+    format::{
+        Address, Bank, Begin, Capabilities, Changed, Edit, Entry, Hello, Input, Outcome, Progress,
+        Screen, Set, Settings, Status, Watch,
+    },
     link::{
         ANY_DEVICE, Change, Code, DEFAULT_BODY, Frame, Kind, MAX_BODY, PROTOCOL, Place, body_of,
+        device::Setting,
         diff::Param,
         message_of,
+        screen::{Chunk, Control},
         transfer::{self, Answer, INDEX_BYTES, Receiver, WINDOW},
     },
 };
@@ -95,6 +100,8 @@ impl<P: Port> Client<P> {
                 Some(frame) if matches!(frame.kind, Kind::Edit | Kind::Changed) => {
                     self.keep(&frame);
                 }
+                // The screen that another host watches.
+                Some(frame) if frame.kind == Kind::Screen => {}
                 Some(frame) if frame.seq == self.seq => return Some(frame),
                 _ => {}
             }
@@ -377,6 +384,73 @@ impl<P: Port> Client<P> {
             }
             _ => {}
         }
+    }
+
+    /// Does something to the front panel. Nothing comes back.
+    pub fn input(&mut self, control: Control) {
+        let mut input = Input::default();
+        (input.r#control, input.r#encoder, input.r#amount) = control.numbers();
+        self.ask(0, Kind::Input, &input);
+    }
+
+    /// Asks for the screen for a few seconds. Its pieces come to [`Self::screen`].
+    pub fn watch(&mut self, all: bool) {
+        let mut watch = Watch::default();
+        watch.r#all = all;
+        self.ask(0, Kind::Watch, &watch);
+    }
+
+    /// The next piece of the screen, waiting `timeout` for one.
+    pub fn screen(&mut self, timeout: Duration) -> Option<Chunk> {
+        loop {
+            let message = self.port.receive(timeout)?;
+            let Some(frame) = Frame::decode(&message) else {
+                continue;
+            };
+            if frame.kind != Kind::Screen {
+                continue;
+            }
+            let screen: Screen = message_of(&frame.body)?;
+            return Some(Chunk {
+                number: screen.r#number,
+                top: screen.r#top as u16,
+                offset: screen.r#offset,
+                data: screen.r#data.to_vec(),
+                last: screen.r#last,
+            });
+        }
+    }
+
+    pub fn settings(&mut self) -> Result<Settings, Failure> {
+        self.query(Kind::AskSettings, Kind::Settings)
+    }
+
+    pub fn status(&mut self) -> Result<Status, Failure> {
+        self.query(Kind::AskStatus, Kind::Status)
+    }
+
+    /// Changes one of the device's settings, which takes it a moment.
+    pub fn set(&mut self, setting: &Setting) -> Result<(), Failure> {
+        let mut set = Set::default();
+        let (number, value, text) = setting.numbers();
+        set.r#setting = number;
+        set.r#value = value;
+        let _ = set.r#text.push_str(text);
+        self.ask(0, Kind::Set, &set);
+        outcome(&self.answer(PATIENCE).ok_or(Failure::Silent)?)
+    }
+
+    fn query<M: micropb::MessageDecode + Default>(
+        &mut self,
+        ask: Kind,
+        answer: Kind,
+    ) -> Result<M, Failure> {
+        self.ask(0, ask, &Address::default());
+        let frame = self.answer(PATIENCE).ok_or(Failure::Silent)?;
+        if frame.kind != answer {
+            return Err(refusal(&frame));
+        }
+        message_of(&frame.body).ok_or(Failure::Confused)
     }
 
     pub fn select(&mut self, instrument: u8) -> Result<(), Failure> {

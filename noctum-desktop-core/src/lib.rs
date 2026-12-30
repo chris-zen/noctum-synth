@@ -21,6 +21,8 @@ mod audio_workgroup;
 pub mod computer_keyboard;
 pub mod config;
 pub mod device;
+pub mod device_settings;
+pub mod front_panel;
 pub mod host;
 pub mod icons;
 pub mod layout;

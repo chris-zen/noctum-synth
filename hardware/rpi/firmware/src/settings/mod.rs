@@ -5,6 +5,7 @@
 //! hold and does what they ask. Choices that last are kept in a small file
 //! ([`store`]) that the next start reads.
 
+pub mod host;
 pub mod midi;
 pub mod mini;
 pub mod network;

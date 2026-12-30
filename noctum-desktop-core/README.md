@@ -12,6 +12,8 @@ way it keeps [`noctum-core`](../noctum-core) from naming one.
 | Module | Contents |
 | --- | --- |
 | [`audio`](src/audio.rs) | Device lists, the output and input streams on the cpal thread, channel-pair routing, and `AudioManager`, which restarts a session when the device settings change |
+| [`device_settings`](src/device_settings.rs) | A device's own settings and status, in the device panel |
+| [`front_panel`](src/front_panel.rs) | A window with a device's screen and its encoders |
 | [`render`](src/render.rs) | What surrounds an instrument in the audio callback: `HostRenderer` with the input mix, the capture for the analysis, output routing and timing, and `RenderBridge`, the UI's side of it. `Monitor` is the choice of what the speakers play |
 | [`host`](src/host.rs) | What the app and an instrument tell each other: `HostState` with the settings, the audio session, the tab, the source and the master volume, `InstrumentInfo`, `EngineStatus` and `WindowSettings` |
 | [`midi`](src/midi.rs) | Port lists, `MidiInputPorts` (one connection per configured input), `InputReceiver` (an instrument at one of them), `route` (what it hears of a message and what goes on to its hardware), `MidiOutputHandle`, which ends what the device holds before its messages are cut off, and the MIDI clock worker |

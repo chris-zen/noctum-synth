@@ -11,6 +11,7 @@ use std::{
 use noctum_core::dsp::FilterOversampling;
 use noctum_hesper::instrument::{MASTER_VOLUME_STEPS, master_volume_step};
 use noctum_hesper_panel::ui::settings::SettingChange;
+use noctum_protocol::link::device::Setting;
 
 use crate::{
     instrument::{self, InstrumentKind},
@@ -18,6 +19,7 @@ use crate::{
     oversampling,
     panel::any::AnyPanel,
     settings::{
+        host,
         midi::{self, Port},
         network::{self, Address, Code, Credentials},
         pages::{
@@ -143,6 +145,8 @@ impl Mini {
         midi::select_remote(stored.remote.unwrap_or(true));
         midi::select_remote_port(stored.remote_port.clone());
         midi::select_remote_channel(stored.remote_channel);
+        host::select_device(stored.device.unwrap_or(0));
+        host::select_name(stored.name.as_deref().unwrap_or_default());
         let setup_reply = Arc::new(Mutex::new(None));
         let reply = Arc::clone(&setup_reply);
         let ask = sources.setup;
@@ -210,6 +214,32 @@ impl Mini {
         if let Some((step, _)) = self.unkept_volume.take() {
             self.stored.master_volume = Some(step);
             self.save();
+        }
+    }
+
+    /// Makes a change that a host asked for over MIDI.
+    pub fn apply(&mut self, setting: Setting) -> bool {
+        let change = |page, item, value| SettingChange { page, item, value };
+        match setting {
+            Setting::Device(device) => {
+                host::select_device(device);
+                self.stored.device = Some(device);
+                self.save()
+            }
+            Setting::Name(name) => {
+                // The file keeps a line a choice.
+                let name: String = name.chars().filter(|c| !c.is_control()).collect();
+                let name = name.trim();
+                host::select_name(name);
+                self.stored.name = (!name.is_empty()).then(|| name.into());
+                self.save()
+            }
+            Setting::Channel(channel) => self.change(change(MIDI, CHANNEL, channel)),
+            Setting::MultiMode(on) => self.change(change(MIDI, MULTI_MODE, on.into())),
+            Setting::Output(output) => self.change(change(AUDIO, OUTPUT, output)),
+            Setting::Oversampling(choice) => {
+                self.change(change(AUDIO, FILTER_OVERSAMPLING, choice))
+            }
         }
     }
 

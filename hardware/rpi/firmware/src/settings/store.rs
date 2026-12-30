@@ -46,6 +46,10 @@ pub struct Stored {
     pub filter_oversampling: Option<FilterOversampling>,
     /// The Master Volume step, 0 to 127; `None` is full.
     pub master_volume: Option<u8>,
+    /// The number the unit answers to over MIDI; `None` is 0.
+    pub device: Option<u8>,
+    /// What a host calls the unit; `None` has not been named.
+    pub name: Option<String>,
 }
 
 impl Stored {
@@ -101,6 +105,10 @@ impl Stored {
                 "filter_oversampling" => {
                     stored.filter_oversampling = oversampling::parse(value);
                 }
+                "device" => {
+                    stored.device = value.parse().ok().filter(|&device| device < 127);
+                }
+                "name" if !value.is_empty() => stored.name = Some(value.into()),
                 _ => {}
             }
         }
@@ -155,6 +163,12 @@ impl Stored {
         }
         if let Some(step) = self.master_volume {
             text += &format!("master_volume={step}\n");
+        }
+        if let Some(device) = self.device {
+            text += &format!("device={device}\n");
+        }
+        if let Some(name) = &self.name {
+            text += &format!("name={name}\n");
         }
         text
     }
@@ -212,6 +226,8 @@ mod tests {
             bank: Some(6),
             filter_oversampling: Some(FilterOversampling::X2),
             master_volume: Some(64),
+            device: Some(3),
+            name: Some("Left one".into()),
         };
         assert_eq!(Stored::parse(&stored.render()), stored);
     }

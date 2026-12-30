@@ -3,6 +3,7 @@
 pub mod bus;
 pub mod canvas;
 pub mod ili9341;
+pub mod mirror;
 pub mod splash;
 
 use crate::screen::ili9341::Rotation;

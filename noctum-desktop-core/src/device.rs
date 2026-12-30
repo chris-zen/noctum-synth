@@ -16,10 +16,13 @@ use eframe::egui;
 
 use noctum_protocol::link::{
     Change, Client, Place, Port,
+    device::Setting,
     diff::{Diff, Param, diff},
     host::{self, MidiPort, PORT_NAME, describe},
 };
 
+use crate::device_settings;
+use crate::front_panel::FrontPanel;
 use crate::{settings::panel, theme};
 
 /// How long a device takes to have another instrument play.
@@ -55,6 +58,10 @@ pub trait DeviceHost {
 #[derive(Default)]
 pub struct DevicePanel {
     live: Option<Live>,
+    front: Option<FrontPanel>,
+    /// The device's settings, once read, and its name as it is typed.
+    settings: Option<device_settings::Read>,
+    name: String,
     stored: bool,
     /// Both from 1.
     bank: u8,
@@ -79,6 +86,10 @@ impl DevicePanel {
             match done {
                 Done::Said(message) => self.message = Some(Ok(message)),
                 Done::Failed(error) => self.message = Some(Err(error)),
+                Done::Settings(read) => {
+                    self.name = read.settings.r#name.as_str().into();
+                    self.settings = Some(*read);
+                }
                 Done::Ask(question, job) => {
                     self.question = question;
                     self.ask = Some(job);
@@ -101,6 +112,14 @@ impl DevicePanel {
         } else if let Err(error) = live.tick(host) {
             self.live = None;
             self.message = Some(Err(error));
+        }
+    }
+
+    /// The device's front panel, in its window, if it was asked for. It stays
+    /// while the rest of the app is used.
+    pub fn windows(&mut self, ctx: &egui::Context) {
+        if self.front.as_mut().is_some_and(|front| !front.show(ctx)) {
+            self.front = None;
         }
     }
 
@@ -146,6 +165,10 @@ impl DevicePanel {
                 ui.horizontal(|ui| self.buttons(ui, instrument.id, &program));
             });
             self.live_row(ui, instrument.id, &program);
+            if self.front.is_none() && ui.button("Show its front panel").clicked() {
+                self.front = Some(FrontPanel::open(ui.ctx()));
+            }
+            self.settings_rows(ui);
             if self.ask.is_some() {
                 self.confirmation(ui);
             }
@@ -207,6 +230,24 @@ impl DevicePanel {
             self.question = "Replace the device's programs with those of the backup?".into();
             self.ask = Some(Job::Restore(directory));
         }
+    }
+
+    fn settings_rows(&mut self, ui: &mut egui::Ui) {
+        let idle = self.running.is_none() && self.ask.is_none() && self.live.is_none();
+        ui.collapsing("Its settings", |ui| {
+            ui.add_enabled_ui(idle, |ui| {
+                if ui.button("Read").clicked() {
+                    self.start(ui.ctx(), Job::Settings(None));
+                }
+                let change = self
+                    .settings
+                    .as_ref()
+                    .and_then(|read| device_settings::show(ui, read, &mut self.name));
+                if let Some(change) = change {
+                    self.start(ui.ctx(), Job::Settings(Some(change)));
+                }
+            });
+        });
     }
 
     fn live_row(
@@ -459,6 +500,8 @@ impl<P: Port> LinkThread<P> {
 
 #[derive(Debug, Clone, PartialEq)]
 enum Job {
+    /// Reads the device's settings, after a change if there is one.
+    Settings(Option<Setting>),
     Send {
         instrument: u8,
         place: Place,
@@ -482,6 +525,10 @@ impl Job {
     fn talk(self, client: &mut Client<impl Port>) -> Result<Done, String> {
         let capabilities = client.hello().map_err(describe)?;
         match self {
+            Self::Settings(change) => {
+                let read = device_settings::read(client, change.as_ref())?;
+                Ok(Done::Settings(Box::new(read)))
+            }
             Self::Send {
                 instrument,
                 place,
@@ -529,6 +576,7 @@ impl Job {
 
 #[derive(Debug, PartialEq)]
 enum Done {
+    Settings(Box<device_settings::Read>),
     Said(String),
     Failed(String),
     /// A yes is needed, and then this.

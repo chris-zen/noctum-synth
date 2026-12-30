@@ -3,11 +3,16 @@
 use alloc::{string::String, vec::Vec};
 
 use crate::{
-    format::{Address, Bank, Begin, Capabilities, Changed, Edit, Entry, Hello, Outcome, Progress},
+    format::{
+        Address, Bank, Begin, Capabilities, Changed, Edit, Entry, Hello, Input, Outcome, Progress,
+        Screen, Set, Settings, Status, Watch,
+    },
     link::{
         ANY_DEVICE, Code, DEFAULT_BODY, Frame, Kind, MAX_BODY, PROTOCOL, body_of,
+        device::Setting,
         diff::Param,
         message_of,
+        screen::{Chunk, Control},
         transfer::{self, Answer, INDEX_BYTES, Receiver, WINDOW},
     },
 };
@@ -98,6 +103,28 @@ pub trait Device {
         Err(Code::Unsupported)
     }
 
+    fn settings(&mut self) -> Result<Settings, Code> {
+        Err(Code::Unsupported)
+    }
+
+    fn set(&mut self, _setting: Setting) -> Result<(), Code> {
+        Err(Code::Unsupported)
+    }
+
+    fn status(&mut self) -> Result<Status, Code> {
+        Err(Code::Unsupported)
+    }
+
+    /// Does to the front panel what a host does.
+    fn input(&mut self, _control: Control) -> Result<(), Code> {
+        Err(Code::Unsupported)
+    }
+
+    /// A host wants the screen; `all` of it, or what changes from now on.
+    fn watch(&mut self, _all: bool) -> Result<(), Code> {
+        Err(Code::Unsupported)
+    }
+
     /// Plays an instrument. A device with one only has nothing to choose.
     fn select(&mut self, _instrument: u8) -> Result<(), Code> {
         Err(Code::Unsupported)
@@ -132,6 +159,8 @@ pub struct Server {
     /// Until when changes are told.
     subscribed: Option<u64>,
     revision: u32,
+    /// Until when the screen is sent.
+    mirrored: Option<u64>,
 }
 
 impl Server {
@@ -144,6 +173,7 @@ impl Server {
             done: None,
             subscribed: None,
             revision: 0,
+            mirrored: None,
         }
     }
 
@@ -171,9 +201,42 @@ impl Server {
         true
     }
 
+    /// The number that the device answers to.
+    pub fn set_device(&mut self, device: u8) {
+        self.device = device;
+    }
+
     /// Whether anyone wants to hear of changes.
     pub fn is_watched(&self, now_ms: u64) -> bool {
         self.subscribed.is_some_and(|until| now_ms < until)
+    }
+
+    /// Whether anyone wants to see the screen.
+    pub fn is_mirrored(&self, now_ms: u64) -> bool {
+        self.mirrored.is_some_and(|until| now_ms < until)
+    }
+
+    /// Whether a transfer is under way, which nothing else should slow.
+    pub fn is_busy(&self) -> bool {
+        self.incoming.is_some() || self.outgoing.is_some()
+    }
+
+    /// A piece of the screen, as a message.
+    pub fn screen_message(&self, chunk: &Chunk) -> Vec<u8> {
+        let mut screen = Screen::default();
+        screen.r#number = chunk.number;
+        screen.r#top = chunk.top.into();
+        screen.r#offset = chunk.offset;
+        let _ = screen.r#data.extend_from_slice(&chunk.data);
+        screen.r#last = chunk.last;
+        let frame = Frame {
+            device: self.device,
+            instrument: 0,
+            kind: Kind::Screen,
+            seq: 0,
+            body: body_of(&screen),
+        };
+        frame.encode()
     }
 
     /// Tells a subscriber of a change.
@@ -453,6 +516,53 @@ impl Server {
                     reply(Kind::Outcome, outcome(code));
                 }
             }
+            // Neither is answered, unless it cannot be done: a host that only
+            // watches must not get replies that another one waits for.
+            Kind::Input => {
+                let result = message_of(&frame.body)
+                    .and_then(|input: Input| {
+                        Control::from_numbers(input.r#control, input.r#encoder, input.r#amount)
+                    })
+                    .ok_or(Code::Unsupported)
+                    .and_then(|control| device.input(control));
+                if let Err(code) = result {
+                    reply(Kind::Outcome, outcome(code));
+                }
+            }
+            Kind::Watch => {
+                let watch: Watch = message_of(&frame.body).unwrap_or_default();
+                match device.watch(watch.r#all) {
+                    Ok(()) => self.mirrored = Some(now + SUBSCRIPTION_MS),
+                    Err(code) => reply(Kind::Outcome, outcome(code)),
+                }
+            }
+            Kind::AskSettings => match device.settings() {
+                Ok(settings) => reply(Kind::Settings, body_of(&settings)),
+                Err(code) => reply(Kind::Outcome, outcome(code)),
+            },
+            Kind::AskStatus => match device.status() {
+                Ok(status) => reply(Kind::Status, body_of(&status)),
+                Err(code) => reply(Kind::Outcome, outcome(code)),
+            },
+            Kind::Set => {
+                let setting = message_of(&frame.body).and_then(|set: Set| {
+                    Setting::from_numbers(set.r#setting, set.r#value, &set.r#text)
+                });
+                let result = setting.ok_or(Code::Unsupported).and_then(|setting| {
+                    let number = match setting {
+                        Setting::Device(number) => Some(number),
+                        _ => None,
+                    };
+                    device.set(setting)?;
+                    Ok(number)
+                });
+                reply(Kind::Outcome, outcome(result.err().unwrap_or(Code::Ok)));
+                if let Ok(Some(number)) = result {
+                    self.device = number;
+                }
+            }
+            Kind::Settings | Kind::Status => {}
+            Kind::Screen => {}
             Kind::Changed => {}
             // Answers meant for a host.
             Kind::Outcome | Kind::Capabilities | Kind::Entry => {}

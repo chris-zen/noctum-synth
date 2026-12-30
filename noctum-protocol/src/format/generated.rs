@@ -5361,6 +5361,8 @@ pub mod noctum_ {
         /// the instrument that plays
         pub r#selected: u32,
         pub r#instruments: ::heapless::Vec<InstrumentInfo, 4>,
+        /// it has a panel that can be used and seen from afar
+        pub r#screen: bool,
     }
     impl Capabilities {
         /// Return a reference to `protocol`
@@ -5451,6 +5453,28 @@ pub mod noctum_ {
             self.r#selected = value.into();
             self
         }
+        /// Return a reference to `screen`
+        #[inline]
+        pub fn r#screen(&self) -> &bool {
+            &self.r#screen
+        }
+        /// Return a mutable reference to `screen`
+        #[inline]
+        pub fn mut_screen(&mut self) -> &mut bool {
+            &mut self.r#screen
+        }
+        /// Set the value of `screen`
+        #[inline]
+        pub fn set_screen(&mut self, value: bool) -> &mut Self {
+            self.r#screen = value.into();
+            self
+        }
+        /// Builder method that sets the value of `screen`. Useful for initializing the message.
+        #[inline]
+        pub fn init_screen(mut self, value: bool) -> Self {
+            self.r#screen = value.into();
+            self
+        }
     }
     impl ::micropb::MessageDecode for Capabilities {
         fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
@@ -5519,6 +5543,16 @@ pub mod noctum_ {
                             return Err(::micropb::DecodeError::Capacity);
                         }
                     }
+                    6u32 => {
+                        if tag.wire_type() != 0u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut_ref = &mut self.r#screen;
+                        {
+                            let val = decoder.decode_bool()?;
+                            *mut_ref = val as _;
+                        };
+                    }
                     _ => {
                         decoder.skip_wire_value(tag.wire_type())?;
                     }
@@ -5582,6 +5616,16 @@ pub mod noctum_ {
                     break 'msg (::core::result::Result::<usize, _>::Err(err));
                 }
             }
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(1usize), | size | size + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
             ::core::result::Result::Ok(max_size)
         };
         fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
@@ -5623,6 +5667,13 @@ pub mod noctum_ {
                     val_ref.encode_len_delimited(encoder)?;
                 }
             }
+            {
+                let val_ref = &self.r#screen;
+                if *val_ref {
+                    encoder.encode_varint32(48u32)?;
+                    encoder.encode_bool(*val_ref)?;
+                }
+            }
             Ok(())
         }
         fn compute_size(&self) -> usize {
@@ -5657,6 +5708,653 @@ pub mod noctum_ {
                     size
                         += 1usize
                             + ::micropb::size::sizeof_len_record(val_ref.compute_size());
+                }
+            }
+            {
+                let val_ref = &self.r#screen;
+                if *val_ref {
+                    size += 1usize + 1;
+                }
+            }
+            size
+        }
+    }
+    /// Something done to the front panel.
+    #[derive(Debug, Default, PartialEq, Clone, Copy)]
+    pub struct Input {
+        /// 1 turn, 2 press, 3 release, 4 hold, 5 value turn,
+        pub r#control: u32,
+        /// 6 value press, 7 value release, 8 transport, 9 shift
+        ///
+        /// value encoder, from 0
+        pub r#encoder: u32,
+        /// detents, or shift down
+        pub r#amount: i32,
+    }
+    impl Input {
+        /// Return a reference to `control`
+        #[inline]
+        pub fn r#control(&self) -> &u32 {
+            &self.r#control
+        }
+        /// Return a mutable reference to `control`
+        #[inline]
+        pub fn mut_control(&mut self) -> &mut u32 {
+            &mut self.r#control
+        }
+        /// Set the value of `control`
+        #[inline]
+        pub fn set_control(&mut self, value: u32) -> &mut Self {
+            self.r#control = value.into();
+            self
+        }
+        /// Builder method that sets the value of `control`. Useful for initializing the message.
+        #[inline]
+        pub fn init_control(mut self, value: u32) -> Self {
+            self.r#control = value.into();
+            self
+        }
+        /// Return a reference to `encoder`
+        #[inline]
+        pub fn r#encoder(&self) -> &u32 {
+            &self.r#encoder
+        }
+        /// Return a mutable reference to `encoder`
+        #[inline]
+        pub fn mut_encoder(&mut self) -> &mut u32 {
+            &mut self.r#encoder
+        }
+        /// Set the value of `encoder`
+        #[inline]
+        pub fn set_encoder(&mut self, value: u32) -> &mut Self {
+            self.r#encoder = value.into();
+            self
+        }
+        /// Builder method that sets the value of `encoder`. Useful for initializing the message.
+        #[inline]
+        pub fn init_encoder(mut self, value: u32) -> Self {
+            self.r#encoder = value.into();
+            self
+        }
+        /// Return a reference to `amount`
+        #[inline]
+        pub fn r#amount(&self) -> &i32 {
+            &self.r#amount
+        }
+        /// Return a mutable reference to `amount`
+        #[inline]
+        pub fn mut_amount(&mut self) -> &mut i32 {
+            &mut self.r#amount
+        }
+        /// Set the value of `amount`
+        #[inline]
+        pub fn set_amount(&mut self, value: i32) -> &mut Self {
+            self.r#amount = value.into();
+            self
+        }
+        /// Builder method that sets the value of `amount`. Useful for initializing the message.
+        #[inline]
+        pub fn init_amount(mut self, value: i32) -> Self {
+            self.r#amount = value.into();
+            self
+        }
+    }
+    impl ::micropb::MessageDecode for Input {
+        fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
+            &mut self,
+            decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
+            len: usize,
+        ) -> Result<(), ::micropb::DecodeError<IMPL_MICROPB_READ::Error>> {
+            use ::micropb::{PbBytes, PbString, PbVec, PbMap, FieldDecode};
+            let before = decoder.bytes_read();
+            while decoder.bytes_read() - before < len {
+                let tag = decoder.decode_tag()?;
+                match tag.field_num() {
+                    0 => return Err(::micropb::DecodeError::ZeroField),
+                    1u32 => {
+                        if tag.wire_type() != 0u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut_ref = &mut self.r#control;
+                        {
+                            let val = decoder.decode_varint32()?;
+                            *mut_ref = val as _;
+                        };
+                    }
+                    2u32 => {
+                        if tag.wire_type() != 0u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut_ref = &mut self.r#encoder;
+                        {
+                            let val = decoder.decode_varint32()?;
+                            *mut_ref = val as _;
+                        };
+                    }
+                    3u32 => {
+                        if tag.wire_type() != 0u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut_ref = &mut self.r#amount;
+                        {
+                            let val = decoder.decode_sint32()?;
+                            *mut_ref = val as _;
+                        };
+                    }
+                    _ => {
+                        decoder.skip_wire_value(tag.wire_type())?;
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+    impl ::micropb::MessageEncode for Input {
+        const MAX_SIZE: ::core::result::Result<usize, &'static str> = 'msg: {
+            let mut max_size = 0;
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(5usize), | size | size + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(5usize), | size | size + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(5usize), | size | size + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            ::core::result::Result::Ok(max_size)
+        };
+        fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
+        ) -> Result<(), IMPL_MICROPB_WRITE::Error> {
+            use ::micropb::{PbMap, FieldEncode};
+            {
+                let val_ref = &self.r#control;
+                if *val_ref != 0 {
+                    encoder.encode_varint32(8u32)?;
+                    encoder.encode_varint32(*val_ref as _)?;
+                }
+            }
+            {
+                let val_ref = &self.r#encoder;
+                if *val_ref != 0 {
+                    encoder.encode_varint32(16u32)?;
+                    encoder.encode_varint32(*val_ref as _)?;
+                }
+            }
+            {
+                let val_ref = &self.r#amount;
+                if *val_ref != 0 {
+                    encoder.encode_varint32(24u32)?;
+                    encoder.encode_sint32(*val_ref as _)?;
+                }
+            }
+            Ok(())
+        }
+        fn compute_size(&self) -> usize {
+            use ::micropb::{PbMap, FieldEncode};
+            let mut size = 0;
+            {
+                let val_ref = &self.r#control;
+                if *val_ref != 0 {
+                    size += 1usize + ::micropb::size::sizeof_varint32(*val_ref as _);
+                }
+            }
+            {
+                let val_ref = &self.r#encoder;
+                if *val_ref != 0 {
+                    size += 1usize + ::micropb::size::sizeof_varint32(*val_ref as _);
+                }
+            }
+            {
+                let val_ref = &self.r#amount;
+                if *val_ref != 0 {
+                    size += 1usize + ::micropb::size::sizeof_sint32(*val_ref as _);
+                }
+            }
+            size
+        }
+    }
+    /// Asks for the screen for a while.
+    #[derive(Debug, Default, PartialEq, Clone, Copy)]
+    pub struct Watch {
+        /// the whole picture, not only what changes
+        pub r#all: bool,
+    }
+    impl Watch {
+        /// Return a reference to `all`
+        #[inline]
+        pub fn r#all(&self) -> &bool {
+            &self.r#all
+        }
+        /// Return a mutable reference to `all`
+        #[inline]
+        pub fn mut_all(&mut self) -> &mut bool {
+            &mut self.r#all
+        }
+        /// Set the value of `all`
+        #[inline]
+        pub fn set_all(&mut self, value: bool) -> &mut Self {
+            self.r#all = value.into();
+            self
+        }
+        /// Builder method that sets the value of `all`. Useful for initializing the message.
+        #[inline]
+        pub fn init_all(mut self, value: bool) -> Self {
+            self.r#all = value.into();
+            self
+        }
+    }
+    impl ::micropb::MessageDecode for Watch {
+        fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
+            &mut self,
+            decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
+            len: usize,
+        ) -> Result<(), ::micropb::DecodeError<IMPL_MICROPB_READ::Error>> {
+            use ::micropb::{PbBytes, PbString, PbVec, PbMap, FieldDecode};
+            let before = decoder.bytes_read();
+            while decoder.bytes_read() - before < len {
+                let tag = decoder.decode_tag()?;
+                match tag.field_num() {
+                    0 => return Err(::micropb::DecodeError::ZeroField),
+                    1u32 => {
+                        if tag.wire_type() != 0u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut_ref = &mut self.r#all;
+                        {
+                            let val = decoder.decode_bool()?;
+                            *mut_ref = val as _;
+                        };
+                    }
+                    _ => {
+                        decoder.skip_wire_value(tag.wire_type())?;
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+    impl ::micropb::MessageEncode for Watch {
+        const MAX_SIZE: ::core::result::Result<usize, &'static str> = 'msg: {
+            let mut max_size = 0;
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(1usize), | size | size + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            ::core::result::Result::Ok(max_size)
+        };
+        fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
+        ) -> Result<(), IMPL_MICROPB_WRITE::Error> {
+            use ::micropb::{PbMap, FieldEncode};
+            {
+                let val_ref = &self.r#all;
+                if *val_ref {
+                    encoder.encode_varint32(8u32)?;
+                    encoder.encode_bool(*val_ref)?;
+                }
+            }
+            Ok(())
+        }
+        fn compute_size(&self) -> usize {
+            use ::micropb::{PbMap, FieldEncode};
+            let mut size = 0;
+            {
+                let val_ref = &self.r#all;
+                if *val_ref {
+                    size += 1usize + 1;
+                }
+            }
+            size
+        }
+    }
+    /// A piece of a band of the screen, run-length encoded.
+    #[derive(Debug, Default, PartialEq, Clone)]
+    pub struct Screen {
+        pub r#number: u32,
+        pub r#top: u32,
+        pub r#offset: u32,
+        pub r#data: ::heapless::Vec<u8, 384>,
+        pub r#last: bool,
+    }
+    impl Screen {
+        /// Return a reference to `number`
+        #[inline]
+        pub fn r#number(&self) -> &u32 {
+            &self.r#number
+        }
+        /// Return a mutable reference to `number`
+        #[inline]
+        pub fn mut_number(&mut self) -> &mut u32 {
+            &mut self.r#number
+        }
+        /// Set the value of `number`
+        #[inline]
+        pub fn set_number(&mut self, value: u32) -> &mut Self {
+            self.r#number = value.into();
+            self
+        }
+        /// Builder method that sets the value of `number`. Useful for initializing the message.
+        #[inline]
+        pub fn init_number(mut self, value: u32) -> Self {
+            self.r#number = value.into();
+            self
+        }
+        /// Return a reference to `top`
+        #[inline]
+        pub fn r#top(&self) -> &u32 {
+            &self.r#top
+        }
+        /// Return a mutable reference to `top`
+        #[inline]
+        pub fn mut_top(&mut self) -> &mut u32 {
+            &mut self.r#top
+        }
+        /// Set the value of `top`
+        #[inline]
+        pub fn set_top(&mut self, value: u32) -> &mut Self {
+            self.r#top = value.into();
+            self
+        }
+        /// Builder method that sets the value of `top`. Useful for initializing the message.
+        #[inline]
+        pub fn init_top(mut self, value: u32) -> Self {
+            self.r#top = value.into();
+            self
+        }
+        /// Return a reference to `offset`
+        #[inline]
+        pub fn r#offset(&self) -> &u32 {
+            &self.r#offset
+        }
+        /// Return a mutable reference to `offset`
+        #[inline]
+        pub fn mut_offset(&mut self) -> &mut u32 {
+            &mut self.r#offset
+        }
+        /// Set the value of `offset`
+        #[inline]
+        pub fn set_offset(&mut self, value: u32) -> &mut Self {
+            self.r#offset = value.into();
+            self
+        }
+        /// Builder method that sets the value of `offset`. Useful for initializing the message.
+        #[inline]
+        pub fn init_offset(mut self, value: u32) -> Self {
+            self.r#offset = value.into();
+            self
+        }
+        /// Return a reference to `data`
+        #[inline]
+        pub fn r#data(&self) -> &::heapless::Vec<u8, 384> {
+            &self.r#data
+        }
+        /// Return a mutable reference to `data`
+        #[inline]
+        pub fn mut_data(&mut self) -> &mut ::heapless::Vec<u8, 384> {
+            &mut self.r#data
+        }
+        /// Set the value of `data`
+        #[inline]
+        pub fn set_data(&mut self, value: ::heapless::Vec<u8, 384>) -> &mut Self {
+            self.r#data = value.into();
+            self
+        }
+        /// Builder method that sets the value of `data`. Useful for initializing the message.
+        #[inline]
+        pub fn init_data(mut self, value: ::heapless::Vec<u8, 384>) -> Self {
+            self.r#data = value.into();
+            self
+        }
+        /// Return a reference to `last`
+        #[inline]
+        pub fn r#last(&self) -> &bool {
+            &self.r#last
+        }
+        /// Return a mutable reference to `last`
+        #[inline]
+        pub fn mut_last(&mut self) -> &mut bool {
+            &mut self.r#last
+        }
+        /// Set the value of `last`
+        #[inline]
+        pub fn set_last(&mut self, value: bool) -> &mut Self {
+            self.r#last = value.into();
+            self
+        }
+        /// Builder method that sets the value of `last`. Useful for initializing the message.
+        #[inline]
+        pub fn init_last(mut self, value: bool) -> Self {
+            self.r#last = value.into();
+            self
+        }
+    }
+    impl ::micropb::MessageDecode for Screen {
+        fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
+            &mut self,
+            decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
+            len: usize,
+        ) -> Result<(), ::micropb::DecodeError<IMPL_MICROPB_READ::Error>> {
+            use ::micropb::{PbBytes, PbString, PbVec, PbMap, FieldDecode};
+            let before = decoder.bytes_read();
+            while decoder.bytes_read() - before < len {
+                let tag = decoder.decode_tag()?;
+                match tag.field_num() {
+                    0 => return Err(::micropb::DecodeError::ZeroField),
+                    1u32 => {
+                        if tag.wire_type() != 0u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut_ref = &mut self.r#number;
+                        {
+                            let val = decoder.decode_varint32()?;
+                            *mut_ref = val as _;
+                        };
+                    }
+                    2u32 => {
+                        if tag.wire_type() != 0u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut_ref = &mut self.r#top;
+                        {
+                            let val = decoder.decode_varint32()?;
+                            *mut_ref = val as _;
+                        };
+                    }
+                    3u32 => {
+                        if tag.wire_type() != 0u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut_ref = &mut self.r#offset;
+                        {
+                            let val = decoder.decode_varint32()?;
+                            *mut_ref = val as _;
+                        };
+                    }
+                    4u32 => {
+                        if tag.wire_type() != 2u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut_ref = &mut self.r#data;
+                        {
+                            decoder.decode_bytes(mut_ref)?;
+                        };
+                    }
+                    5u32 => {
+                        if tag.wire_type() != 0u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut_ref = &mut self.r#last;
+                        {
+                            let val = decoder.decode_bool()?;
+                            *mut_ref = val as _;
+                        };
+                    }
+                    _ => {
+                        decoder.skip_wire_value(tag.wire_type())?;
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+    impl ::micropb::MessageEncode for Screen {
+        const MAX_SIZE: ::core::result::Result<usize, &'static str> = 'msg: {
+            let mut max_size = 0;
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(5usize), | size | size + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(5usize), | size | size + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(5usize), | size | size + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(386usize), | size | size + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(1usize), | size | size + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            ::core::result::Result::Ok(max_size)
+        };
+        fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
+        ) -> Result<(), IMPL_MICROPB_WRITE::Error> {
+            use ::micropb::{PbMap, FieldEncode};
+            {
+                let val_ref = &self.r#number;
+                if *val_ref != 0 {
+                    encoder.encode_varint32(8u32)?;
+                    encoder.encode_varint32(*val_ref as _)?;
+                }
+            }
+            {
+                let val_ref = &self.r#top;
+                if *val_ref != 0 {
+                    encoder.encode_varint32(16u32)?;
+                    encoder.encode_varint32(*val_ref as _)?;
+                }
+            }
+            {
+                let val_ref = &self.r#offset;
+                if *val_ref != 0 {
+                    encoder.encode_varint32(24u32)?;
+                    encoder.encode_varint32(*val_ref as _)?;
+                }
+            }
+            {
+                let val_ref = &self.r#data;
+                if !val_ref.is_empty() {
+                    encoder.encode_varint32(34u32)?;
+                    encoder.encode_bytes(val_ref)?;
+                }
+            }
+            {
+                let val_ref = &self.r#last;
+                if *val_ref {
+                    encoder.encode_varint32(40u32)?;
+                    encoder.encode_bool(*val_ref)?;
+                }
+            }
+            Ok(())
+        }
+        fn compute_size(&self) -> usize {
+            use ::micropb::{PbMap, FieldEncode};
+            let mut size = 0;
+            {
+                let val_ref = &self.r#number;
+                if *val_ref != 0 {
+                    size += 1usize + ::micropb::size::sizeof_varint32(*val_ref as _);
+                }
+            }
+            {
+                let val_ref = &self.r#top;
+                if *val_ref != 0 {
+                    size += 1usize + ::micropb::size::sizeof_varint32(*val_ref as _);
+                }
+            }
+            {
+                let val_ref = &self.r#offset;
+                if *val_ref != 0 {
+                    size += 1usize + ::micropb::size::sizeof_varint32(*val_ref as _);
+                }
+            }
+            {
+                let val_ref = &self.r#data;
+                if !val_ref.is_empty() {
+                    size += 1usize + ::micropb::size::sizeof_len_record(val_ref.len());
+                }
+            }
+            {
+                let val_ref = &self.r#last;
+                if *val_ref {
+                    size += 1usize + 1;
                 }
             }
             size
@@ -7142,6 +7840,1038 @@ pub mod noctum_ {
                 let val_ref = &self.r#revision;
                 if *val_ref != 0 {
                     size += 1usize + ::micropb::size::sizeof_varint32(*val_ref as _);
+                }
+            }
+            size
+        }
+    }
+    /// A device's own settings.
+    #[derive(Debug, Default, PartialEq, Clone)]
+    pub struct Settings {
+        /// the number it answers to
+        pub r#device: u32,
+        pub r#name: ::heapless::String<32>,
+        /// MIDI channel from 1, 0 all
+        pub r#channel: u32,
+        pub r#multi_mode: bool,
+        /// 0 its own, 1 USB
+        pub r#output: u32,
+        /// 0 off, 1 x2, 2 x4
+        pub r#oversampling: u32,
+    }
+    impl Settings {
+        /// Return a reference to `device`
+        #[inline]
+        pub fn r#device(&self) -> &u32 {
+            &self.r#device
+        }
+        /// Return a mutable reference to `device`
+        #[inline]
+        pub fn mut_device(&mut self) -> &mut u32 {
+            &mut self.r#device
+        }
+        /// Set the value of `device`
+        #[inline]
+        pub fn set_device(&mut self, value: u32) -> &mut Self {
+            self.r#device = value.into();
+            self
+        }
+        /// Builder method that sets the value of `device`. Useful for initializing the message.
+        #[inline]
+        pub fn init_device(mut self, value: u32) -> Self {
+            self.r#device = value.into();
+            self
+        }
+        /// Return a reference to `name`
+        #[inline]
+        pub fn r#name(&self) -> &::heapless::String<32> {
+            &self.r#name
+        }
+        /// Return a mutable reference to `name`
+        #[inline]
+        pub fn mut_name(&mut self) -> &mut ::heapless::String<32> {
+            &mut self.r#name
+        }
+        /// Set the value of `name`
+        #[inline]
+        pub fn set_name(&mut self, value: ::heapless::String<32>) -> &mut Self {
+            self.r#name = value.into();
+            self
+        }
+        /// Builder method that sets the value of `name`. Useful for initializing the message.
+        #[inline]
+        pub fn init_name(mut self, value: ::heapless::String<32>) -> Self {
+            self.r#name = value.into();
+            self
+        }
+        /// Return a reference to `channel`
+        #[inline]
+        pub fn r#channel(&self) -> &u32 {
+            &self.r#channel
+        }
+        /// Return a mutable reference to `channel`
+        #[inline]
+        pub fn mut_channel(&mut self) -> &mut u32 {
+            &mut self.r#channel
+        }
+        /// Set the value of `channel`
+        #[inline]
+        pub fn set_channel(&mut self, value: u32) -> &mut Self {
+            self.r#channel = value.into();
+            self
+        }
+        /// Builder method that sets the value of `channel`. Useful for initializing the message.
+        #[inline]
+        pub fn init_channel(mut self, value: u32) -> Self {
+            self.r#channel = value.into();
+            self
+        }
+        /// Return a reference to `multi_mode`
+        #[inline]
+        pub fn r#multi_mode(&self) -> &bool {
+            &self.r#multi_mode
+        }
+        /// Return a mutable reference to `multi_mode`
+        #[inline]
+        pub fn mut_multi_mode(&mut self) -> &mut bool {
+            &mut self.r#multi_mode
+        }
+        /// Set the value of `multi_mode`
+        #[inline]
+        pub fn set_multi_mode(&mut self, value: bool) -> &mut Self {
+            self.r#multi_mode = value.into();
+            self
+        }
+        /// Builder method that sets the value of `multi_mode`. Useful for initializing the message.
+        #[inline]
+        pub fn init_multi_mode(mut self, value: bool) -> Self {
+            self.r#multi_mode = value.into();
+            self
+        }
+        /// Return a reference to `output`
+        #[inline]
+        pub fn r#output(&self) -> &u32 {
+            &self.r#output
+        }
+        /// Return a mutable reference to `output`
+        #[inline]
+        pub fn mut_output(&mut self) -> &mut u32 {
+            &mut self.r#output
+        }
+        /// Set the value of `output`
+        #[inline]
+        pub fn set_output(&mut self, value: u32) -> &mut Self {
+            self.r#output = value.into();
+            self
+        }
+        /// Builder method that sets the value of `output`. Useful for initializing the message.
+        #[inline]
+        pub fn init_output(mut self, value: u32) -> Self {
+            self.r#output = value.into();
+            self
+        }
+        /// Return a reference to `oversampling`
+        #[inline]
+        pub fn r#oversampling(&self) -> &u32 {
+            &self.r#oversampling
+        }
+        /// Return a mutable reference to `oversampling`
+        #[inline]
+        pub fn mut_oversampling(&mut self) -> &mut u32 {
+            &mut self.r#oversampling
+        }
+        /// Set the value of `oversampling`
+        #[inline]
+        pub fn set_oversampling(&mut self, value: u32) -> &mut Self {
+            self.r#oversampling = value.into();
+            self
+        }
+        /// Builder method that sets the value of `oversampling`. Useful for initializing the message.
+        #[inline]
+        pub fn init_oversampling(mut self, value: u32) -> Self {
+            self.r#oversampling = value.into();
+            self
+        }
+    }
+    impl ::micropb::MessageDecode for Settings {
+        fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
+            &mut self,
+            decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
+            len: usize,
+        ) -> Result<(), ::micropb::DecodeError<IMPL_MICROPB_READ::Error>> {
+            use ::micropb::{PbBytes, PbString, PbVec, PbMap, FieldDecode};
+            let before = decoder.bytes_read();
+            while decoder.bytes_read() - before < len {
+                let tag = decoder.decode_tag()?;
+                match tag.field_num() {
+                    0 => return Err(::micropb::DecodeError::ZeroField),
+                    1u32 => {
+                        if tag.wire_type() != 0u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut_ref = &mut self.r#device;
+                        {
+                            let val = decoder.decode_varint32()?;
+                            *mut_ref = val as _;
+                        };
+                    }
+                    2u32 => {
+                        if tag.wire_type() != 2u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut_ref = &mut self.r#name;
+                        {
+                            decoder.decode_string(mut_ref)?;
+                        };
+                    }
+                    3u32 => {
+                        if tag.wire_type() != 0u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut_ref = &mut self.r#channel;
+                        {
+                            let val = decoder.decode_varint32()?;
+                            *mut_ref = val as _;
+                        };
+                    }
+                    4u32 => {
+                        if tag.wire_type() != 0u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut_ref = &mut self.r#multi_mode;
+                        {
+                            let val = decoder.decode_bool()?;
+                            *mut_ref = val as _;
+                        };
+                    }
+                    5u32 => {
+                        if tag.wire_type() != 0u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut_ref = &mut self.r#output;
+                        {
+                            let val = decoder.decode_varint32()?;
+                            *mut_ref = val as _;
+                        };
+                    }
+                    6u32 => {
+                        if tag.wire_type() != 0u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut_ref = &mut self.r#oversampling;
+                        {
+                            let val = decoder.decode_varint32()?;
+                            *mut_ref = val as _;
+                        };
+                    }
+                    _ => {
+                        decoder.skip_wire_value(tag.wire_type())?;
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+    impl ::micropb::MessageEncode for Settings {
+        const MAX_SIZE: ::core::result::Result<usize, &'static str> = 'msg: {
+            let mut max_size = 0;
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(5usize), | size | size + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(33usize), | size | size + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(5usize), | size | size + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(1usize), | size | size + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(5usize), | size | size + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(5usize), | size | size + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            ::core::result::Result::Ok(max_size)
+        };
+        fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
+        ) -> Result<(), IMPL_MICROPB_WRITE::Error> {
+            use ::micropb::{PbMap, FieldEncode};
+            {
+                let val_ref = &self.r#device;
+                if *val_ref != 0 {
+                    encoder.encode_varint32(8u32)?;
+                    encoder.encode_varint32(*val_ref as _)?;
+                }
+            }
+            {
+                let val_ref = &self.r#name;
+                if !val_ref.is_empty() {
+                    encoder.encode_varint32(18u32)?;
+                    encoder.encode_string(val_ref)?;
+                }
+            }
+            {
+                let val_ref = &self.r#channel;
+                if *val_ref != 0 {
+                    encoder.encode_varint32(24u32)?;
+                    encoder.encode_varint32(*val_ref as _)?;
+                }
+            }
+            {
+                let val_ref = &self.r#multi_mode;
+                if *val_ref {
+                    encoder.encode_varint32(32u32)?;
+                    encoder.encode_bool(*val_ref)?;
+                }
+            }
+            {
+                let val_ref = &self.r#output;
+                if *val_ref != 0 {
+                    encoder.encode_varint32(40u32)?;
+                    encoder.encode_varint32(*val_ref as _)?;
+                }
+            }
+            {
+                let val_ref = &self.r#oversampling;
+                if *val_ref != 0 {
+                    encoder.encode_varint32(48u32)?;
+                    encoder.encode_varint32(*val_ref as _)?;
+                }
+            }
+            Ok(())
+        }
+        fn compute_size(&self) -> usize {
+            use ::micropb::{PbMap, FieldEncode};
+            let mut size = 0;
+            {
+                let val_ref = &self.r#device;
+                if *val_ref != 0 {
+                    size += 1usize + ::micropb::size::sizeof_varint32(*val_ref as _);
+                }
+            }
+            {
+                let val_ref = &self.r#name;
+                if !val_ref.is_empty() {
+                    size += 1usize + ::micropb::size::sizeof_len_record(val_ref.len());
+                }
+            }
+            {
+                let val_ref = &self.r#channel;
+                if *val_ref != 0 {
+                    size += 1usize + ::micropb::size::sizeof_varint32(*val_ref as _);
+                }
+            }
+            {
+                let val_ref = &self.r#multi_mode;
+                if *val_ref {
+                    size += 1usize + 1;
+                }
+            }
+            {
+                let val_ref = &self.r#output;
+                if *val_ref != 0 {
+                    size += 1usize + ::micropb::size::sizeof_varint32(*val_ref as _);
+                }
+            }
+            {
+                let val_ref = &self.r#oversampling;
+                if *val_ref != 0 {
+                    size += 1usize + ::micropb::size::sizeof_varint32(*val_ref as _);
+                }
+            }
+            size
+        }
+    }
+    /// Changes one of them.
+    #[derive(Debug, Default, PartialEq, Clone)]
+    pub struct Set {
+        /// 1 device, 2 name, then as the fields of Settings
+        pub r#setting: u32,
+        pub r#value: u32,
+        pub r#text: ::heapless::String<32>,
+    }
+    impl Set {
+        /// Return a reference to `setting`
+        #[inline]
+        pub fn r#setting(&self) -> &u32 {
+            &self.r#setting
+        }
+        /// Return a mutable reference to `setting`
+        #[inline]
+        pub fn mut_setting(&mut self) -> &mut u32 {
+            &mut self.r#setting
+        }
+        /// Set the value of `setting`
+        #[inline]
+        pub fn set_setting(&mut self, value: u32) -> &mut Self {
+            self.r#setting = value.into();
+            self
+        }
+        /// Builder method that sets the value of `setting`. Useful for initializing the message.
+        #[inline]
+        pub fn init_setting(mut self, value: u32) -> Self {
+            self.r#setting = value.into();
+            self
+        }
+        /// Return a reference to `value`
+        #[inline]
+        pub fn r#value(&self) -> &u32 {
+            &self.r#value
+        }
+        /// Return a mutable reference to `value`
+        #[inline]
+        pub fn mut_value(&mut self) -> &mut u32 {
+            &mut self.r#value
+        }
+        /// Set the value of `value`
+        #[inline]
+        pub fn set_value(&mut self, value: u32) -> &mut Self {
+            self.r#value = value.into();
+            self
+        }
+        /// Builder method that sets the value of `value`. Useful for initializing the message.
+        #[inline]
+        pub fn init_value(mut self, value: u32) -> Self {
+            self.r#value = value.into();
+            self
+        }
+        /// Return a reference to `text`
+        #[inline]
+        pub fn r#text(&self) -> &::heapless::String<32> {
+            &self.r#text
+        }
+        /// Return a mutable reference to `text`
+        #[inline]
+        pub fn mut_text(&mut self) -> &mut ::heapless::String<32> {
+            &mut self.r#text
+        }
+        /// Set the value of `text`
+        #[inline]
+        pub fn set_text(&mut self, value: ::heapless::String<32>) -> &mut Self {
+            self.r#text = value.into();
+            self
+        }
+        /// Builder method that sets the value of `text`. Useful for initializing the message.
+        #[inline]
+        pub fn init_text(mut self, value: ::heapless::String<32>) -> Self {
+            self.r#text = value.into();
+            self
+        }
+    }
+    impl ::micropb::MessageDecode for Set {
+        fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
+            &mut self,
+            decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
+            len: usize,
+        ) -> Result<(), ::micropb::DecodeError<IMPL_MICROPB_READ::Error>> {
+            use ::micropb::{PbBytes, PbString, PbVec, PbMap, FieldDecode};
+            let before = decoder.bytes_read();
+            while decoder.bytes_read() - before < len {
+                let tag = decoder.decode_tag()?;
+                match tag.field_num() {
+                    0 => return Err(::micropb::DecodeError::ZeroField),
+                    1u32 => {
+                        if tag.wire_type() != 0u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut_ref = &mut self.r#setting;
+                        {
+                            let val = decoder.decode_varint32()?;
+                            *mut_ref = val as _;
+                        };
+                    }
+                    2u32 => {
+                        if tag.wire_type() != 0u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut_ref = &mut self.r#value;
+                        {
+                            let val = decoder.decode_varint32()?;
+                            *mut_ref = val as _;
+                        };
+                    }
+                    3u32 => {
+                        if tag.wire_type() != 2u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut_ref = &mut self.r#text;
+                        {
+                            decoder.decode_string(mut_ref)?;
+                        };
+                    }
+                    _ => {
+                        decoder.skip_wire_value(tag.wire_type())?;
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+    impl ::micropb::MessageEncode for Set {
+        const MAX_SIZE: ::core::result::Result<usize, &'static str> = 'msg: {
+            let mut max_size = 0;
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(5usize), | size | size + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(5usize), | size | size + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(33usize), | size | size + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            ::core::result::Result::Ok(max_size)
+        };
+        fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
+        ) -> Result<(), IMPL_MICROPB_WRITE::Error> {
+            use ::micropb::{PbMap, FieldEncode};
+            {
+                let val_ref = &self.r#setting;
+                if *val_ref != 0 {
+                    encoder.encode_varint32(8u32)?;
+                    encoder.encode_varint32(*val_ref as _)?;
+                }
+            }
+            {
+                let val_ref = &self.r#value;
+                if *val_ref != 0 {
+                    encoder.encode_varint32(16u32)?;
+                    encoder.encode_varint32(*val_ref as _)?;
+                }
+            }
+            {
+                let val_ref = &self.r#text;
+                if !val_ref.is_empty() {
+                    encoder.encode_varint32(26u32)?;
+                    encoder.encode_string(val_ref)?;
+                }
+            }
+            Ok(())
+        }
+        fn compute_size(&self) -> usize {
+            use ::micropb::{PbMap, FieldEncode};
+            let mut size = 0;
+            {
+                let val_ref = &self.r#setting;
+                if *val_ref != 0 {
+                    size += 1usize + ::micropb::size::sizeof_varint32(*val_ref as _);
+                }
+            }
+            {
+                let val_ref = &self.r#value;
+                if *val_ref != 0 {
+                    size += 1usize + ::micropb::size::sizeof_varint32(*val_ref as _);
+                }
+            }
+            {
+                let val_ref = &self.r#text;
+                if !val_ref.is_empty() {
+                    size += 1usize + ::micropb::size::sizeof_len_record(val_ref.len());
+                }
+            }
+            size
+        }
+    }
+    #[derive(Debug, Default, PartialEq, Clone)]
+    pub struct Status {
+        pub r#firmware: ::heapless::String<24>,
+        /// percent of the audio's time
+        pub r#load: u32,
+        pub r#voices: u32,
+        /// since it started
+        pub r#overruns: u32,
+        pub r#bank: u32,
+        /// from 1, 0 for none
+        pub r#program: u32,
+        /// the last one
+        pub r#error: ::heapless::String<96>,
+    }
+    impl Status {
+        /// Return a reference to `firmware`
+        #[inline]
+        pub fn r#firmware(&self) -> &::heapless::String<24> {
+            &self.r#firmware
+        }
+        /// Return a mutable reference to `firmware`
+        #[inline]
+        pub fn mut_firmware(&mut self) -> &mut ::heapless::String<24> {
+            &mut self.r#firmware
+        }
+        /// Set the value of `firmware`
+        #[inline]
+        pub fn set_firmware(&mut self, value: ::heapless::String<24>) -> &mut Self {
+            self.r#firmware = value.into();
+            self
+        }
+        /// Builder method that sets the value of `firmware`. Useful for initializing the message.
+        #[inline]
+        pub fn init_firmware(mut self, value: ::heapless::String<24>) -> Self {
+            self.r#firmware = value.into();
+            self
+        }
+        /// Return a reference to `load`
+        #[inline]
+        pub fn r#load(&self) -> &u32 {
+            &self.r#load
+        }
+        /// Return a mutable reference to `load`
+        #[inline]
+        pub fn mut_load(&mut self) -> &mut u32 {
+            &mut self.r#load
+        }
+        /// Set the value of `load`
+        #[inline]
+        pub fn set_load(&mut self, value: u32) -> &mut Self {
+            self.r#load = value.into();
+            self
+        }
+        /// Builder method that sets the value of `load`. Useful for initializing the message.
+        #[inline]
+        pub fn init_load(mut self, value: u32) -> Self {
+            self.r#load = value.into();
+            self
+        }
+        /// Return a reference to `voices`
+        #[inline]
+        pub fn r#voices(&self) -> &u32 {
+            &self.r#voices
+        }
+        /// Return a mutable reference to `voices`
+        #[inline]
+        pub fn mut_voices(&mut self) -> &mut u32 {
+            &mut self.r#voices
+        }
+        /// Set the value of `voices`
+        #[inline]
+        pub fn set_voices(&mut self, value: u32) -> &mut Self {
+            self.r#voices = value.into();
+            self
+        }
+        /// Builder method that sets the value of `voices`. Useful for initializing the message.
+        #[inline]
+        pub fn init_voices(mut self, value: u32) -> Self {
+            self.r#voices = value.into();
+            self
+        }
+        /// Return a reference to `overruns`
+        #[inline]
+        pub fn r#overruns(&self) -> &u32 {
+            &self.r#overruns
+        }
+        /// Return a mutable reference to `overruns`
+        #[inline]
+        pub fn mut_overruns(&mut self) -> &mut u32 {
+            &mut self.r#overruns
+        }
+        /// Set the value of `overruns`
+        #[inline]
+        pub fn set_overruns(&mut self, value: u32) -> &mut Self {
+            self.r#overruns = value.into();
+            self
+        }
+        /// Builder method that sets the value of `overruns`. Useful for initializing the message.
+        #[inline]
+        pub fn init_overruns(mut self, value: u32) -> Self {
+            self.r#overruns = value.into();
+            self
+        }
+        /// Return a reference to `bank`
+        #[inline]
+        pub fn r#bank(&self) -> &u32 {
+            &self.r#bank
+        }
+        /// Return a mutable reference to `bank`
+        #[inline]
+        pub fn mut_bank(&mut self) -> &mut u32 {
+            &mut self.r#bank
+        }
+        /// Set the value of `bank`
+        #[inline]
+        pub fn set_bank(&mut self, value: u32) -> &mut Self {
+            self.r#bank = value.into();
+            self
+        }
+        /// Builder method that sets the value of `bank`. Useful for initializing the message.
+        #[inline]
+        pub fn init_bank(mut self, value: u32) -> Self {
+            self.r#bank = value.into();
+            self
+        }
+        /// Return a reference to `program`
+        #[inline]
+        pub fn r#program(&self) -> &u32 {
+            &self.r#program
+        }
+        /// Return a mutable reference to `program`
+        #[inline]
+        pub fn mut_program(&mut self) -> &mut u32 {
+            &mut self.r#program
+        }
+        /// Set the value of `program`
+        #[inline]
+        pub fn set_program(&mut self, value: u32) -> &mut Self {
+            self.r#program = value.into();
+            self
+        }
+        /// Builder method that sets the value of `program`. Useful for initializing the message.
+        #[inline]
+        pub fn init_program(mut self, value: u32) -> Self {
+            self.r#program = value.into();
+            self
+        }
+        /// Return a reference to `error`
+        #[inline]
+        pub fn r#error(&self) -> &::heapless::String<96> {
+            &self.r#error
+        }
+        /// Return a mutable reference to `error`
+        #[inline]
+        pub fn mut_error(&mut self) -> &mut ::heapless::String<96> {
+            &mut self.r#error
+        }
+        /// Set the value of `error`
+        #[inline]
+        pub fn set_error(&mut self, value: ::heapless::String<96>) -> &mut Self {
+            self.r#error = value.into();
+            self
+        }
+        /// Builder method that sets the value of `error`. Useful for initializing the message.
+        #[inline]
+        pub fn init_error(mut self, value: ::heapless::String<96>) -> Self {
+            self.r#error = value.into();
+            self
+        }
+    }
+    impl ::micropb::MessageDecode for Status {
+        fn decode<IMPL_MICROPB_READ: ::micropb::PbRead>(
+            &mut self,
+            decoder: &mut ::micropb::PbDecoder<IMPL_MICROPB_READ>,
+            len: usize,
+        ) -> Result<(), ::micropb::DecodeError<IMPL_MICROPB_READ::Error>> {
+            use ::micropb::{PbBytes, PbString, PbVec, PbMap, FieldDecode};
+            let before = decoder.bytes_read();
+            while decoder.bytes_read() - before < len {
+                let tag = decoder.decode_tag()?;
+                match tag.field_num() {
+                    0 => return Err(::micropb::DecodeError::ZeroField),
+                    1u32 => {
+                        if tag.wire_type() != 2u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut_ref = &mut self.r#firmware;
+                        {
+                            decoder.decode_string(mut_ref)?;
+                        };
+                    }
+                    2u32 => {
+                        if tag.wire_type() != 0u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut_ref = &mut self.r#load;
+                        {
+                            let val = decoder.decode_varint32()?;
+                            *mut_ref = val as _;
+                        };
+                    }
+                    3u32 => {
+                        if tag.wire_type() != 0u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut_ref = &mut self.r#voices;
+                        {
+                            let val = decoder.decode_varint32()?;
+                            *mut_ref = val as _;
+                        };
+                    }
+                    4u32 => {
+                        if tag.wire_type() != 0u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut_ref = &mut self.r#overruns;
+                        {
+                            let val = decoder.decode_varint32()?;
+                            *mut_ref = val as _;
+                        };
+                    }
+                    5u32 => {
+                        if tag.wire_type() != 0u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut_ref = &mut self.r#bank;
+                        {
+                            let val = decoder.decode_varint32()?;
+                            *mut_ref = val as _;
+                        };
+                    }
+                    6u32 => {
+                        if tag.wire_type() != 0u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut_ref = &mut self.r#program;
+                        {
+                            let val = decoder.decode_varint32()?;
+                            *mut_ref = val as _;
+                        };
+                    }
+                    7u32 => {
+                        if tag.wire_type() != 2u8 {
+                            return Err(::micropb::DecodeError::WrongWireType);
+                        }
+                        let mut_ref = &mut self.r#error;
+                        {
+                            decoder.decode_string(mut_ref)?;
+                        };
+                    }
+                    _ => {
+                        decoder.skip_wire_value(tag.wire_type())?;
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+    impl ::micropb::MessageEncode for Status {
+        const MAX_SIZE: ::core::result::Result<usize, &'static str> = 'msg: {
+            let mut max_size = 0;
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(25usize), | size | size + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(5usize), | size | size + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(5usize), | size | size + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(5usize), | size | size + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(5usize), | size | size + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(5usize), | size | size + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            match ::micropb::const_map!(
+                ::core::result::Result::Ok(97usize), | size | size + 1usize
+            ) {
+                ::core::result::Result::Ok(size) => {
+                    max_size += size;
+                }
+                ::core::result::Result::Err(err) => {
+                    break 'msg (::core::result::Result::<usize, _>::Err(err));
+                }
+            }
+            ::core::result::Result::Ok(max_size)
+        };
+        fn encode<IMPL_MICROPB_WRITE: ::micropb::PbWrite>(
+            &self,
+            encoder: &mut ::micropb::PbEncoder<IMPL_MICROPB_WRITE>,
+        ) -> Result<(), IMPL_MICROPB_WRITE::Error> {
+            use ::micropb::{PbMap, FieldEncode};
+            {
+                let val_ref = &self.r#firmware;
+                if !val_ref.is_empty() {
+                    encoder.encode_varint32(10u32)?;
+                    encoder.encode_string(val_ref)?;
+                }
+            }
+            {
+                let val_ref = &self.r#load;
+                if *val_ref != 0 {
+                    encoder.encode_varint32(16u32)?;
+                    encoder.encode_varint32(*val_ref as _)?;
+                }
+            }
+            {
+                let val_ref = &self.r#voices;
+                if *val_ref != 0 {
+                    encoder.encode_varint32(24u32)?;
+                    encoder.encode_varint32(*val_ref as _)?;
+                }
+            }
+            {
+                let val_ref = &self.r#overruns;
+                if *val_ref != 0 {
+                    encoder.encode_varint32(32u32)?;
+                    encoder.encode_varint32(*val_ref as _)?;
+                }
+            }
+            {
+                let val_ref = &self.r#bank;
+                if *val_ref != 0 {
+                    encoder.encode_varint32(40u32)?;
+                    encoder.encode_varint32(*val_ref as _)?;
+                }
+            }
+            {
+                let val_ref = &self.r#program;
+                if *val_ref != 0 {
+                    encoder.encode_varint32(48u32)?;
+                    encoder.encode_varint32(*val_ref as _)?;
+                }
+            }
+            {
+                let val_ref = &self.r#error;
+                if !val_ref.is_empty() {
+                    encoder.encode_varint32(58u32)?;
+                    encoder.encode_string(val_ref)?;
+                }
+            }
+            Ok(())
+        }
+        fn compute_size(&self) -> usize {
+            use ::micropb::{PbMap, FieldEncode};
+            let mut size = 0;
+            {
+                let val_ref = &self.r#firmware;
+                if !val_ref.is_empty() {
+                    size += 1usize + ::micropb::size::sizeof_len_record(val_ref.len());
+                }
+            }
+            {
+                let val_ref = &self.r#load;
+                if *val_ref != 0 {
+                    size += 1usize + ::micropb::size::sizeof_varint32(*val_ref as _);
+                }
+            }
+            {
+                let val_ref = &self.r#voices;
+                if *val_ref != 0 {
+                    size += 1usize + ::micropb::size::sizeof_varint32(*val_ref as _);
+                }
+            }
+            {
+                let val_ref = &self.r#overruns;
+                if *val_ref != 0 {
+                    size += 1usize + ::micropb::size::sizeof_varint32(*val_ref as _);
+                }
+            }
+            {
+                let val_ref = &self.r#bank;
+                if *val_ref != 0 {
+                    size += 1usize + ::micropb::size::sizeof_varint32(*val_ref as _);
+                }
+            }
+            {
+                let val_ref = &self.r#program;
+                if *val_ref != 0 {
+                    size += 1usize + ::micropb::size::sizeof_varint32(*val_ref as _);
+                }
+            }
+            {
+                let val_ref = &self.r#error;
+                if !val_ref.is_empty() {
+                    size += 1usize + ::micropb::size::sizeof_len_record(val_ref.len());
                 }
             }
             size

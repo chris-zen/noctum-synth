@@ -149,6 +149,29 @@ message Capabilities {
   uint32 max_body = 3;
   uint32 selected = 4;    // the instrument that plays
   repeated InstrumentInfo instruments = 5;
+  bool screen = 6;        // it has a panel that can be used and seen from afar
+}
+
+// Something done to the front panel.
+message Input {
+  uint32 control = 1;     // 1 turn, 2 press, 3 release, 4 hold, 5 value turn,
+                          // 6 value press, 7 value release, 8 transport, 9 shift
+  uint32 encoder = 2;     // value encoder, from 0
+  sint32 amount = 3;      // detents, or shift down
+}
+
+// Asks for the screen for a while.
+message Watch {
+  bool all = 1;           // the whole picture, not only what changes
+}
+
+// A piece of a band of the screen, run-length encoded.
+message Screen {
+  uint32 number = 1;
+  uint32 top = 2;
+  uint32 offset = 3;
+  bytes data = 4;
+  bool last = 5;
 }
 
 message Address {
@@ -194,6 +217,33 @@ message Edit {
 // The device's edit buffer changed in a way that no Edit tells.
 message Changed {
   uint32 revision = 1;
+}
+
+// A device's own settings.
+message Settings {
+  uint32 device = 1;       // the number it answers to
+  string name = 2;
+  uint32 channel = 3;      // MIDI channel from 1, 0 all
+  bool multi_mode = 4;
+  uint32 output = 5;       // 0 its own, 1 USB
+  uint32 oversampling = 6; // 0 off, 1 x2, 2 x4
+}
+
+// Changes one of them.
+message Set {
+  uint32 setting = 1;      // 1 device, 2 name, then as the fields of Settings
+  uint32 value = 2;
+  string text = 3;
+}
+
+message Status {
+  string firmware = 1;
+  uint32 load = 2;         // percent of the audio's time
+  uint32 voices = 3;
+  uint32 overruns = 4;     // since it started
+  uint32 bank = 5;
+  uint32 program = 6;      // from 1, 0 for none
+  string error = 7;        // the last one
 }
 
 // A program after its 6-byte prefix, for tools that read protobuf. Field

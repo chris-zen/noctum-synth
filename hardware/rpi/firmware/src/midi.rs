@@ -21,6 +21,11 @@ use noctum::{
 };
 use noctum_hesper_panel::ui::nav::Input;
 
+use noctum::{
+    screen::mirror::{self, PICTURE},
+    settings::host,
+};
+
 use crate::{
     AudioCommand, Loaded, RUNNING, UI,
     link::{self, MiniDevice},
@@ -52,6 +57,11 @@ struct Reader {
     /// Changes not yet told, one for each value, and when the last went.
     told: Vec<link::Told>,
     told_at: Instant,
+    /// The panel's inputs, for a host that uses it, and its screen on the way
+    /// there.
+    panel: Option<mpsc::Sender<Input>>,
+    screen: mirror::Sender,
+    mirrored: bool,
 }
 
 impl Reader {
@@ -67,6 +77,9 @@ impl Reader {
             panel_changes: None,
             told: Vec::new(),
             told_at: Instant::now(),
+            panel: None,
+            screen: mirror::Sender::default(),
+            mirrored: false,
         }
     }
 }
@@ -225,6 +238,7 @@ pub fn run_midi_loop(
     let mut last_failure = None;
     let mut reader = Reader::new(programs.last_bank(), selkie);
     reader.panel_changes = Some(changes);
+    reader.panel = remote.as_ref().map(|remote| remote.inputs.clone());
     while RUNNING.load(Ordering::Relaxed) {
         let generation = midi::generation();
         let Some((path, label)) = next_port(fixed.as_deref()) else {
@@ -328,6 +342,7 @@ fn listen(
             drain_midi(&mut pending, reader, tx, link, programs);
         }
         tell_changes(reader);
+        show_screen(reader);
         if let Some(link) = remote.as_deref_mut() {
             if reading {
                 link.tick();
@@ -499,6 +514,7 @@ fn link_message(
         tx,
         programs,
         selkie: &reader.selkie_programs,
+        panel: reader.panel.as_ref(),
     };
     let output = &mut reader.output;
     reader
@@ -530,6 +546,29 @@ fn tell_changes(reader: &mut Reader) {
         reader.link.report(instrument, change, now, &mut |frame| {
             answer(output, frame);
         });
+    }
+}
+
+/// Sends a host that watches the next piece of the screen, one a turn of the
+/// loop, so that nothing else waits behind a picture.
+fn show_screen(reader: &mut Reader) {
+    reader.link.set_device(host::device());
+    let now = reader.started.elapsed().as_millis() as u64;
+    let mirrored = reader.link.is_mirrored(now);
+    // A host that went away may have left the shift key down.
+    if reader.mirrored
+        && !mirrored
+        && let Some(panel) = &reader.panel
+    {
+        let _ = panel.send(Input::Shift(false));
+    }
+    reader.mirrored = mirrored;
+    if !mirrored || reader.link.is_busy() {
+        return;
+    }
+    if let Some(chunk) = reader.screen.next(&PICTURE) {
+        let message = reader.link.screen_message(&chunk);
+        answer(&mut reader.output, &message);
     }
 }
 

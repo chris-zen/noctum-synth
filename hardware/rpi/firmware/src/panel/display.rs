@@ -36,6 +36,7 @@ use crate::{
         bus::SpiBus,
         canvas::Canvas,
         ili9341::{Bus, Panel as Controller},
+        mirror,
     },
 };
 
@@ -307,6 +308,7 @@ impl<B: Bus> Screen<B> {
         let top = index as u32 * BAND_ROWS;
         self.controller.draw_rows(top as u16, self.band.bytes())?;
         self.sent[index] = Some(drawn);
+        mirror::PICTURE.put(top as usize, self.band.bytes());
         if let Some(snapshot) = &mut self.snapshot {
             let bytes = self.band.bytes();
             let from = top as usize * SCREEN_WIDTH as usize * 2;

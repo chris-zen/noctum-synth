@@ -296,6 +296,7 @@ impl App {
             host: &self.host,
         };
         self.device.tick(shown, &mut live);
+        self.device.windows(ctx);
         if self.device.is_live() {
             ctx.request_repaint_after(ACTIVE_REPAINT_INTERVAL);
         }

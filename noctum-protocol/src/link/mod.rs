@@ -15,10 +15,12 @@
 #![allow(clippy::field_reassign_with_default)]
 
 mod client;
+pub mod device;
 pub mod diff;
 pub mod file;
 #[cfg(feature = "host")]
 pub mod host;
+pub mod screen;
 mod server;
 pub mod transfer;
 
@@ -38,7 +40,7 @@ pub const DEFAULT_BODY: usize = 128;
 pub const MAX_BODY: usize = 512;
 const HEAD: [u8; 4] = [0xF0, 0x7D, 0x4E, 0x43];
 /// Bytes of a message's protobuf encoding, at most.
-const MESSAGE_BYTES: usize = 256;
+const MESSAGE_BYTES: usize = MAX_BODY;
 
 /// What a frame is, as class and type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,12 +64,20 @@ pub enum Kind {
     Subscribe,
     Edit,
     Changed,
+    Input,
+    Watch,
+    Screen,
+    AskSettings,
+    Settings,
+    Set,
+    AskStatus,
+    Status,
     /// One that this build does not know.
     Unknown(u8, u8),
 }
 
 impl Kind {
-    const ALL: [(Self, u8, u8); 17] = [
+    const ALL: [(Self, u8, u8); 25] = [
         (Self::Outcome, 0, 1),
         (Self::Hello, 1, 1),
         (Self::Capabilities, 1, 2),
@@ -85,6 +95,14 @@ impl Kind {
         (Self::Subscribe, 3, 1),
         (Self::Edit, 3, 2),
         (Self::Changed, 3, 3),
+        (Self::Input, 5, 1),
+        (Self::Watch, 5, 2),
+        (Self::Screen, 5, 3),
+        (Self::AskSettings, 4, 2),
+        (Self::Settings, 4, 3),
+        (Self::Set, 4, 4),
+        (Self::AskStatus, 4, 5),
+        (Self::Status, 4, 6),
     ];
 
     fn codes(self) -> (u8, u8) {

@@ -12,8 +12,10 @@ use noctum_protocol::{
     format::{Capabilities, Header, Hesper, InstrumentInfo, Layer, Sound, Writer},
     link::{
         Change, Client, Code, Device, Failure, Frame, Kind, Place, Port, Server,
+        device::Setting,
         diff::{Diff, Param, diff},
         file::{from_syx, to_syx},
+        screen::{CHUNK, Chunk, Picture, Took, WIDTH, encode},
     },
 };
 
@@ -334,4 +336,56 @@ fn only_turned_values_are_told_apart_from_other_changes() {
     );
     assert_eq!(diff(&old, &program(&[0.0, 0.25, 2.0], "b")), Diff::Program);
     assert_eq!(diff(&old, &program(&[0.0, 1.0], "a")), Diff::Program);
+}
+
+#[test]
+fn a_picture_arrives_in_pieces_and_a_lost_one_shows() {
+    let mut pixels = vec![0u8; WIDTH * 20 * 2];
+    for (at, byte) in pixels.iter_mut().enumerate().take(4000) {
+        *byte = (at / 3) as u8;
+    }
+    let runs = encode(&pixels);
+    let chunks: Vec<Chunk> = runs
+        .chunks(CHUNK)
+        .enumerate()
+        .map(|(index, data)| Chunk {
+            number: index as u32,
+            top: 40,
+            offset: (index * CHUNK) as u32,
+            data: data.to_vec(),
+            last: (index + 1) * CHUNK >= runs.len(),
+        })
+        .collect();
+    assert!(chunks.len() > 2);
+
+    // Over the wire and back.
+    let mut client = client(|_| None);
+    for chunk in &chunks {
+        let message = client.port.server.screen_message(chunk);
+        client.port.back.push_back(message);
+    }
+    let mut picture = Picture::default();
+    let mut took = Vec::new();
+    while let Some(chunk) = client.screen(Duration::ZERO) {
+        took.push(picture.take(&chunk));
+    }
+    assert_eq!(took.last(), Some(&Took::Band));
+    assert_eq!(
+        &picture.pixels()[40 * WIDTH * 2..][..pixels.len()],
+        &pixels[..]
+    );
+
+    let mut picture = Picture::default();
+    picture.take(&chunks[0]);
+    assert_eq!(picture.take(&chunks[2]), Took::Lost);
+}
+
+#[test]
+fn a_setting_out_of_range_is_refused() {
+    let mut client = client(|_| None);
+    assert_eq!(
+        client.set(&Setting::Channel(17)),
+        Err(Failure::Refused(Code::Unsupported))
+    );
+    assert_eq!(client.status(), Err(Failure::Refused(Code::Unsupported)));
 }
