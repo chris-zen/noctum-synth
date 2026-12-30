@@ -197,7 +197,7 @@ macro_rules! voice_specs {
             knob!(Decay, "decay", "Decay", "How long the drum sounds."),
             knob!(Color, "color", "Color", "From dark to bright."),
             knob!(Shape, "shape", "Shape", "The character of the model. Kick: clean to saturated. Snare: drum to noise. Clap: tight to loose, then to a crowd. Hat: metallic to noise. Tom: round to hollow. Bell: two squares to phase modulation. Skin and Wires: struck in the centre to the edge. Bar: wood to metal to glass. Plate: small and thin to large and heavy. Drops: drips to splash. Bubbles: one to boiling. Grains: fine sand to gravel."),
-            knob!(Own1, "own_1", "Own 1", "The first knob of the model's own. Kick: Punch. Snare: Snap. Clap: Hands. Hat: Spread. Tom and Skin: Bend. Bell: Interval. Wires: Wires. Bar: Position. Plate: Bloom. Drops and Grains: Density. Bubbles: Rise."),
+            knob!(Own1, "own_1", "Own 1", "The first knob of the model's own. Kick: Punch. Snare: none. Clap: Hands. Hat: Spread. Tom and Skin: Bend. Bell: Interval. Wires: Wires. Bar: Position. Plate: Bloom. Drops and Grains: Density. Bubbles: Rise."),
             knob!(Own2, "own_2", "Own 2", "The second knob of the model's own. Kick: Click. Snare: Bend. Clap: Tail. Hat: Attack. Tom: Noise. Bell: Strike. Skin and Bar: Mallet. Wires: Tightness, from chains to wires. Plate: Rattle. Drops and Bubbles: Scatter. Grains: Shell."),
             knob!(Level, "level", "Level", "How loud the voice is."),
             ParamSpec {

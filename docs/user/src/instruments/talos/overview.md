@@ -14,7 +14,7 @@ patterns, pads, MIDI -> 8 voices (model, drive, level, pan) -> Drive -> + -> Lev
 | Model | Style | Shape goes from … to | Own knobs |
 | --- | --- | --- | --- |
 | Kick | Analog | Clean to saturated | Punch, Click |
-| Snare | Analog | Drum to noise | Snap, Bend |
+| Snare | Analog | Drum to noise | Bend |
 | Clap | Analog | Tight to loose, then to a crowd | Hands, Tail |
 | Hat | Analog | Metallic to noise | Spread, Attack |
 | Tom | Analog | Round to hollow | Bend, Noise |
@@ -35,7 +35,7 @@ patterns, pads, MIDI -> 8 voices (model, drive, level, pan) -> Drive -> + -> Lev
 ## Knobs of a voice
 
 **Tune**, **Decay**, **Color** (dark to bright) and **Shape** mean the same in every
-model, and stay when you change it. Two more knobs are the model's own. **Drive**
+model, and stay when you change it. Up to two more knobs are the model's own. **Drive**
 saturates the voice. **Choke** puts voices in one of four groups: a hit cuts off the
 others of its group, as a closed hat does an open one.
 

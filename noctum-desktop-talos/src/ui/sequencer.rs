@@ -133,6 +133,7 @@ pub fn param_name(kit: &Kit, voice: usize, param: VoiceParam) -> &'static str {
         VoiceParam::Decay => "Decay",
         VoiceParam::Color => "Color",
         VoiceParam::Shape => "Shape",
+        VoiceParam::Own1 if first.is_empty() => "Unused",
         VoiceParam::Own1 => first,
         VoiceParam::Own2 => second,
         VoiceParam::Level => "Level",

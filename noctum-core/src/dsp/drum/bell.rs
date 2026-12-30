@@ -9,7 +9,9 @@ use crate::{
 };
 
 const ATTACK_SECONDS: f32 = 0.0004;
-const STRIKE_SECONDS: f32 = 0.012;
+const STRIKE_SECONDS: f32 = 0.03;
+/// How long the phase moves further at first.
+const STRIKE_INDEX_SECONDS: f32 = 0.025;
 const SQUARES_GAIN: f32 = 0.8;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -56,12 +58,12 @@ impl Bell {
             attack: Rise::new(ATTACK_SECONDS, sample_rate),
             decays: [
                 decay(0.55, decay_seconds),
-                decay(0.45 * strike, STRIKE_SECONDS),
+                decay(1.4 * strike, STRIKE_SECONDS),
                 decay(0.15, 0.3 * decay_seconds),
             ],
             index: [
                 decay(index, 0.4 * decay_seconds),
-                decay(index * strike, 0.01),
+                decay(3.0 * index * strike, STRIKE_INDEX_SECONDS),
             ],
             band: TwoPole::new(settings.band_hz, 0.9, sample_rate),
         }

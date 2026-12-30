@@ -107,11 +107,12 @@ impl Model {
         }
     }
 
-    /// What the two knobs of [`Knobs::own`] are called.
+    /// What the two knobs of [`Knobs::own`] are called. One that the model has no use for
+    /// is called nothing.
     pub const fn own_knobs(self) -> [&'static str; 2] {
         match self {
             Self::Kick => ["Punch", "Click"],
-            Self::Snare => ["Snap", "Bend"],
+            Self::Snare => ["", "Bend"],
             Self::Clap => ["Hands", "Tail"],
             Self::Hat => ["Spread", "Attack"],
             Self::Tom => ["Bend", "Noise"],

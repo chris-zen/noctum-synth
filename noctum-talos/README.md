@@ -33,13 +33,13 @@ The drums are in `noctum_core::dsp::drum`.
 
 ## Models
 
-Every model has the knobs Tune, Decay, Color (dark to bright), Shape and two of its
-own. All go from 0 to 1.
+Every model has the knobs Tune, Decay, Color (dark to bright), Shape and up to two of
+its own. All go from 0 to 1.
 
 | Model | Style | Shape | Own knobs |
 | --- | --- | --- | --- |
 | Kick | Analog | Clean to saturated | Punch (pitch drop), Click |
-| Snare | Analog | Drum to noise | Snap, Bend |
+| Snare | Analog | Drum to noise | Bend |
 | Clap | Analog | Tight to loose, then to a crowd | Hands, Tail |
 | Hat | Analog | Metallic to noise | Spread, Attack |
 | Tom | Analog | Round to hollow | Bend, Noise |

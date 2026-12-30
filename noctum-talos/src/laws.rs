@@ -99,7 +99,7 @@ impl Hit {
                     bend: 1.6 * second * velocity,
                     skin_level,
                     wire_level,
-                    snap: 1.8 * first,
+                    snap: 0.72,
                     highpass_hz: between(300.0, 2_500.0, bright),
                     lowpass_hz: between(3_500.0, 16_000.0, bright),
                 })

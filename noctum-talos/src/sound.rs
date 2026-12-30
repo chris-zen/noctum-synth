@@ -103,17 +103,17 @@ pub const FACTORY_SOUNDS: [FactorySound; 3 * Model::ALL.len()] = [
     FactorySound::new(
         Model::Bell,
         "Cowbell",
-        Knobs::new(0.52, 0.45, 0.42, 0.00, [0.27, 0.60]),
+        Knobs::new(0.52, 0.45, 0.42, 0.00, [0.27, 0.17]),
     ),
     FactorySound::new(
         Model::Bell,
         "Clave",
-        Knobs::new(0.98, 0.10, 0.70, 0.60, [0.75, 0.60]),
+        Knobs::new(0.98, 0.10, 0.70, 0.60, [0.75, 0.17]),
     ),
     FactorySound::new(
         Model::Bell,
         "FM bell",
-        Knobs::new(0.55, 0.90, 0.60, 1.00, [0.95, 0.40]),
+        Knobs::new(0.55, 0.90, 0.60, 1.00, [0.95, 0.12]),
     ),
     FactorySound::new(
         Model::Skin,

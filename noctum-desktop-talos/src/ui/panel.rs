@@ -209,8 +209,13 @@ fn drum(ui: &mut egui::Ui, controls: &mut Controls<'_>, voice: usize) {
         VoiceParam::Own2,
         VoiceParam::Drive,
     ] {
+        // A knob that the model has no use for leaves its place empty.
+        let unused =
+            param == VoiceParam::Own1 && controls.kit.voices[voice].model.own_knobs()[0].is_empty();
         control_cell_sized(ui, DRUM_CELL_WIDTH, |ui| {
-            controls.knob(ui, of(voice, param));
+            if !unused {
+                controls.knob(ui, of(voice, param));
+            }
         });
     }
 }
@@ -288,6 +293,13 @@ mod tests {
             let mut panel = Panel::new();
             if let ParamId::Voice(voice, _) = id {
                 panel.selected = voice.into();
+            }
+            // A knob that the model has no use for is not drawn.
+            if let ParamId::Voice(voice, VoiceParam::Own1) = id {
+                let model = Kit::default().voices[usize::from(voice)].model;
+                if model.own_knobs()[0].is_empty() {
+                    continue;
+                }
             }
             if id == ParamId::Kit(KitParam::DelayTime) {
                 panel.kit.set_param(ParamId::Kit(KitParam::DelaySync), 0.0);
