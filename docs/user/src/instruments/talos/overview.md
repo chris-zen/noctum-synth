@@ -39,13 +39,6 @@ model, and stay when you change it. Two more knobs are the model's own. **Drive*
 saturates the voice. **Choke** puts voices in one of four groups: a hit cuts off the
 others of its group, as a closed hat does an open one.
 
-## Coupling
-
-**Coupling** of the kit lets the drums move each other, as drums on one stand do. A kick,
-tom or snare pushes the modal drums, so that the wires of a Wires voice buzz and a Plate
-rings without being hit, and modal drums move one another. At 0 each drum is on its own.
-A muted voice is not moved.
-
 ## Programs
 
 A program is one kit with up to 16 patterns, and the patterns can move the knobs of the

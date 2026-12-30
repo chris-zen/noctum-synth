@@ -7,7 +7,6 @@ use core::{borrow::BorrowMut, fmt};
 use noctum_core::{
     ControlMessage,
     control::{LayerIndex, LayerTarget, TransportCommand},
-    dsp::drum::{Coupler, DrumBody, couple},
     dsp::{
         master_output::{MasterOutput, write_frame},
         parameter_smoother::ParameterSmoother,
@@ -24,7 +23,6 @@ use crate::{
     global_param::GlobalParam,
     kit::{Kit, VOICES, VoiceSettings},
     laws::glide_seconds,
-    laws::coupling_push,
     midi::ALL_SOUND_OFF,
     param::ParamId,
     voice::{Mix, Voice, saturate_sides},
@@ -79,10 +77,6 @@ pub struct Synth<Memory, Patterns = &'static mut PatternBank> {
     /// As the host set it. The voices have it with what the patterns move.
     kit: Kit,
     voices: [Voice; VOICES],
-    /// What joins the bodies of the modal voices.
-    coupler: Coupler,
-    /// The Coupling of the kit, with what the patterns move.
-    coupling: f32,
     effects: Effects,
     drive: ParameterSmoother,
     level: ParameterSmoother,
@@ -132,8 +126,6 @@ where
         Ok(Self {
             memory,
             voices: core::array::from_fn(|index| Voice::new(sample_rate, index, kit.voices[index])),
-            coupler: Coupler::default(),
-            coupling: 0.0,
             effects,
             drive: smoother(kit.drive),
             level: smoother(kit.level),
@@ -286,11 +278,6 @@ where
             }
         }
         let (velocity, semitones) = (velocity.min(1.0), semitones.clamp(-48.0, 48.0));
-        let model = self.voices[voice].settings().model;
-        let push = coupling_push(model, velocity, self.coupling);
-        if push > 0.0 {
-            self.coupler.push(push);
-        }
         if slides {
             self.voices[voice].slide(velocity, semitones);
         } else {
@@ -313,7 +300,6 @@ where
     pub fn all_sound_off(&mut self) {
         self.stop_patterns();
         self.voices.iter_mut().for_each(Voice::stop);
-        self.coupler.stop();
         self.effects.clear();
         self.output.reset();
     }
@@ -384,9 +370,7 @@ where
 
     /// Whether no voice, echo or reverberation sounds. A pattern may still play.
     pub fn is_silent(&self) -> bool {
-        self.voices.iter().all(Voice::is_over)
-            && !self.effects.is_ringing()
-            && !self.coupler.is_moving()
+        self.voices.iter().all(Voice::is_over) && !self.effects.is_ringing()
     }
 
     /// Fills `buffer` with frames of `channels` samples.
@@ -399,18 +383,6 @@ where
         }
     }
 
-    /// Moves the bodies of the modal voices together by one sample.
-    #[audio_rate]
-    fn couple_bodies(&mut self) {
-        self.voices.iter_mut().for_each(Voice::shape_for_coupling);
-        let mut bodies: heapless::Vec<&mut DrumBody, VOICES> = heapless::Vec::new();
-        for body in self.voices.iter_mut().filter_map(Voice::coupled_body) {
-            // There is room for one of each voice.
-            let _ = bodies.push(body);
-        }
-        couple(&mut bodies, &mut self.coupler);
-    }
-
     /// Fills at most [`MAX_RUN`] frames.
     #[inline]
     fn process_run(&mut self, buffer: &mut [f32], channels: usize) {
@@ -419,9 +391,6 @@ where
         let mut sends = [[0.0; MAX_RUN]; 2];
         for frame in 0..frames {
             self.advance_pattern();
-            if self.coupling > 0.0 {
-                self.couple_bodies();
-            }
             let mut mix = Mix::default();
             for voice in &mut self.voices {
                 if !voice.is_over() {
@@ -606,36 +575,6 @@ mod tests {
             assert!(engine.is_silent());
             assert_eq!(peak(&mut engine, 0.5), 0.0);
         }
-    }
-
-    #[test]
-    fn coupling_lets_a_kick_move_a_drum_that_was_not_hit() {
-        let play = |coupling| {
-            let mut engine = engine();
-            let mut kit = *engine.kit();
-            kit.coupling = coupling;
-            kit.voices[0] = VoiceSettings {
-                level: 0.0,
-                ..VoiceSettings::new(Model::Kick)
-            };
-            kit.voices[1] = VoiceSettings::new(Model::Wires);
-            engine.set_kit(&kit);
-            engine.hit(0, 1.0, 0.0);
-            let mut block = [0.0; 9_600];
-            engine.process_interleaved(&mut block, 2);
-            let loudest = block
-                .iter()
-                .fold(0.0_f32, |peak, sample| peak.max(sample.abs()));
-            let mut blocks = 0;
-            while !engine.is_silent() {
-                engine.process_interleaved(&mut block, 2);
-                blocks += 1;
-                assert!(blocks < 100, "it goes on");
-            }
-            loudest
-        };
-        assert_eq!(play(0.0), 0.0);
-        assert!(play(0.7) > 0.02, "{}", play(0.7));
     }
 
     #[test]

@@ -9,8 +9,8 @@ MIDI notes, patterns -> [ Voice: model -> drive -> level, pan ] x 8 -> [ Drive ]
                                          | sends -> [ Delay ], [ Reverb ] ----^
 ```
 
-In the desktop app it is [`noctum-desktop-talos`](../noctum-desktop-talos).
-`noctum-tools`' `talos_render` writes WAV files.
+In the desktop app it is [`noctum-desktop-talos`](../noctum-desktop-talos). There is no
+coupling between voices yet. `noctum-tools`' `talos_render` writes WAV files.
 
 | File | Contents |
 | --- | --- |
@@ -65,10 +65,6 @@ of the rest.
 
 ## Kit and effects
 
-- **Coupling** hangs the bodies of the modal voices on one shared mass by springs
-  (`noctum_core::dsp::drum::Coupler`), so that they move each other. Kick, tom and snare
-  push that mass when they are hit. The springs add no energy. At 0 it costs nothing;
-  above, every modal voice is computed as long as the mass swings.
 - **Drive** saturates the drums together. The effects stay clean: they take the drums
   before it.
 - **Delay and reverb** stand side by side. Each voice has a send to each, after its level.

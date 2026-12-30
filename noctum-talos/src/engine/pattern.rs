@@ -16,7 +16,6 @@ use noctum_core::{
 use crate::{
     Synth,
     kit::VOICES,
-    laws::coupling_springs,
     param::{ParamId, pattern_target},
     program::{FIRST_ROW_NOTE, free_from_keys, voice_of_row},
 };
@@ -286,11 +285,6 @@ where
         }
         for (voice, settings) in self.voices.iter_mut().zip(&kit.voices) {
             voice.set(settings);
-        }
-        self.coupling = kit.coupling;
-        self.coupler.set_amount(coupling_springs(kit.coupling));
-        if kit.coupling == 0.0 {
-            self.coupler.stop();
         }
         self.drive.set_target(kit.drive);
         self.level.set_target(kit.level);

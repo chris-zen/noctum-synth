@@ -32,8 +32,6 @@ const PAIR_WIDTH: f32 = 2.0 * CONTROL_CELL_W + CONTROL_GAP + 22.0;
 /// The controls of the delay in theirs.
 const DELAY_WIDTH: f32 = 3.0 * CONTROL_CELL_W + SYNC_LIST_WIDTH + 3.0 * CONTROL_GAP + 34.0;
 const SYNC_LIST_WIDTH: f32 = 72.0;
-/// The three knobs of the kit, as close as those of a drum.
-const KIT_WIDTH: f32 = 3.0 * DRUM_CELL_WIDTH + 2.0 * CONTROL_GAP + 22.0;
 /// Velocity at the bottom of a pad; at the top it is 1.
 const SOFTEST: f32 = 0.2;
 
@@ -223,38 +221,27 @@ fn playing(ui: &mut egui::Ui, controls: &mut Controls<'_>, voice: usize) {
     control_cell(ui, |ui| controls.note(ui, of(voice, VoiceParam::Note)));
 }
 
-/// What all voices go through, side by side, the reverb below in a narrow window.
+/// What all voices go through, side by side.
 fn shared(ui: &mut egui::Ui, controls: &mut Controls<'_>) {
-    let modules = [
-        ("Kit", KIT_WIDTH),
-        ("Delay", DELAY_WIDTH),
-        ("Reverb", PAIR_WIDTH),
-    ];
-    let width: f32 = modules.iter().map(|(_, width)| width + COLUMN_GAP).sum();
-    let in_a_row = if ui.available_width() < width { 2 } else { 3 };
-    for (row, modules) in modules.chunks(in_a_row).enumerate() {
-        equal_height_row(ui, ("talos_shared", row), |ui, min_height| {
-            let mut height = 0.0_f32;
-            for &(title, width) in modules {
-                let module = module_panel_with_width(ui, width, title, min_height, |ui| {
-                    ui.spacing_mut().item_spacing.x = CONTROL_GAP;
-                    ui.horizontal_top(|ui| match title {
-                        "Kit" => {
-                            for param in [KitParam::Drive, KitParam::Coupling, KitParam::Level] {
-                                control_cell_sized(ui, DRUM_CELL_WIDTH, |ui| {
-                                    controls.knob(ui, ParamId::Kit(param));
-                                });
-                            }
-                        }
-                        "Delay" => delay(ui, controls),
-                        _ => knobs(ui, controls, &[KitParam::ReverbDecay, KitParam::ReverbTone]),
-                    });
+    equal_height_row(ui, "talos_shared", |ui, min_height| {
+        let mut height = 0.0_f32;
+        for (title, width) in [
+            ("Kit", PAIR_WIDTH),
+            ("Delay", DELAY_WIDTH),
+            ("Reverb", PAIR_WIDTH),
+        ] {
+            let module = module_panel_with_width(ui, width, title, min_height, |ui| {
+                ui.spacing_mut().item_spacing.x = CONTROL_GAP;
+                ui.horizontal_top(|ui| match title {
+                    "Kit" => knobs(ui, controls, &[KitParam::Drive, KitParam::Level]),
+                    "Delay" => delay(ui, controls),
+                    _ => knobs(ui, controls, &[KitParam::ReverbDecay, KitParam::ReverbTone]),
                 });
-                height = height.max(module);
-            }
-            height
-        });
-    }
+            });
+            height = height.max(module);
+        }
+        height
+    });
 }
 
 fn delay(ui: &mut egui::Ui, controls: &mut Controls<'_>) {

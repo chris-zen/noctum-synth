@@ -10,7 +10,7 @@ in [The Desktop App](../../apps/desktop.md). Talos has no analysis views of its 
 | Sequencer bar | BPM, Play and Record, and the pattern |
 | Voices | A pad for each voice, with its level, pan, sends to the delay and the reverb, and mute |
 | Voice N | The drum of the selected voice: its model and a list of factory sounds for it at the top right, its knobs, choke group and MIDI note |
-| Kit | Drive of all drums together, Coupling, and the level |
+| Kit | Drive of all drums together, and the level |
 | Delay, Reverb | What the voices send to. The delay follows the tempo unless **Sync** is Off |
 
 - **A pad** plays its voice and selects it. Press higher on it for a harder hit.

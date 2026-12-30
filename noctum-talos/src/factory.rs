@@ -222,7 +222,6 @@ pub static FACTORY_KITS: [FactoryKit; 8] = [
             bpm: 124.0,
             drive: 0.10,
             level: 0.90,
-            coupling: 0.0,
             delay: delay(DelaySync::EighthDotted, 0.45, 0.50),
             reverb: reverb(0.35, 0.55),
             voices: [
@@ -280,7 +279,6 @@ pub static FACTORY_KITS: [FactoryKit; 8] = [
             bpm: 140.0,
             drive: 0.15,
             level: 0.80,
-            coupling: 0.0,
             delay: delay(DelaySync::EighthTriplet, 0.35, 0.45),
             reverb: reverb(0.45, 0.45),
             voices: [
@@ -335,7 +333,6 @@ pub static FACTORY_KITS: [FactoryKit; 8] = [
             bpm: 102.0,
             drive: 0.35,
             level: 1.00,
-            coupling: 0.0,
             delay: delay(DelaySync::Eighth, 0.20, 0.50),
             reverb: reverb(0.22, 0.60),
             voices: [
@@ -403,7 +400,6 @@ pub static FACTORY_KITS: [FactoryKit; 8] = [
             bpm: 96.0,
             drive: 0.00,
             level: 0.85,
-            coupling: 0.0,
             delay: delay(DelaySync::EighthDotted, 0.50, 0.65),
             reverb: reverb(0.55, 0.65),
             voices: [
@@ -466,7 +462,6 @@ pub static FACTORY_KITS: [FactoryKit; 8] = [
             bpm: 132.0,
             drive: 0.35,
             level: 0.52,
-            coupling: 0.0,
             delay: delay(DelaySync::Sixteenth, 0.45, 0.40),
             reverb: reverb(0.30, 0.45),
             voices: [
@@ -532,7 +527,6 @@ pub static FACTORY_KITS: [FactoryKit; 8] = [
             bpm: 110.0,
             drive: 0.00,
             level: 1.00,
-            coupling: 0.0,
             delay: delay(DelaySync::EighthDotted, 0.40, 0.60),
             reverb: reverb(0.50, 0.70),
             voices: [
@@ -599,7 +593,6 @@ pub static FACTORY_KITS: [FactoryKit; 8] = [
             bpm: 84.0,
             drive: 0.25,
             level: 0.72,
-            coupling: 0.0,
             delay: delay(DelaySync::Quarter, 0.35, 0.25),
             reverb: reverb(0.30, 0.25),
             voices: [
@@ -654,7 +647,6 @@ pub static FACTORY_KITS: [FactoryKit; 8] = [
             bpm: 72.0,
             drive: 0.30,
             level: 1.00,
-            coupling: 0.0,
             delay: delay(DelaySync::QuarterDotted, 0.45, 0.45),
             reverb: reverb(0.75, 0.50),
             voices: [

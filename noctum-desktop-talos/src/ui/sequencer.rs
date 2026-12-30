@@ -106,7 +106,6 @@ impl SequencerHost for TalosSequencer<'_> {
             }
             ParamId::Kit(KitParam::Drive) => "Kit Drive".into(),
             ParamId::Kit(KitParam::Level) => "Kit Level".into(),
-            ParamId::Kit(KitParam::Coupling) => "Coupling".into(),
             id => id.spec().label.into(),
         };
         Some(Destination {
