@@ -6,7 +6,7 @@ use noctum_placement::{audio_rate, control_rate};
 use crate::{
     kit::VoiceSettings,
     laws::{Drum, Hit},
-    model::{Model, Style},
+    model::{Knobs, Model, Style},
 };
 
 /// How fast a sound that another replaces fades, and one that is choked.
@@ -50,6 +50,10 @@ pub(crate) struct Voice {
     mix_share: f32,
     /// Counts the hits, so that no two have the same noise.
     seed: u64,
+    /// The body was struck, and keeps the shape of that blow.
+    struck: bool,
+    /// What a body that was not struck is shaped by, for coupling.
+    shaped: Option<(Model, Knobs)>,
 }
 
 impl Voice {
@@ -75,6 +79,8 @@ impl Voice {
             mix_target: mix,
             mix_share: 1.0 - fall(MIX_SECONDS),
             seed,
+            struck: false,
+            shaped: None,
         }
     }
 
@@ -119,6 +125,7 @@ impl Voice {
             Drum::Bell(settings) => Some(OneShot::Bell(Bell::new(settings, rate))),
             Drum::Body { settings, speed } => {
                 self.body.strike(&settings, speed);
+                self.struck = true;
                 None
             }
             Drum::Cloud(mut settings) => {
@@ -173,6 +180,34 @@ impl Voice {
             && self.body.is_over()
             && self.cloud.is_over()
             && self.rest == [0.0; 2]
+    }
+
+    /// Gets a body that was not struck yet ready for coupling to move it.
+    #[control_rate]
+    pub fn shape_for_coupling(&mut self) {
+        let VoiceSettings { model, knobs, .. } = self.settings;
+        if self.struck || model.style() != Style::Modal || self.shaped == Some((model, knobs)) {
+            return;
+        }
+        if self.playing.style() != Style::Modal {
+            if !self.is_over() {
+                return;
+            }
+            self.playing = model;
+        }
+        let hit = Hit::new(model, knobs, 1.0, 0.0);
+        if let Drum::Body { settings, .. } = hit.drum {
+            self.body.prepare(&settings);
+            self.gain = hit.gain;
+            self.mix = self.mix_target;
+            self.shaped = Some((model, knobs));
+        }
+    }
+
+    /// The body that coupling moves, if the voice plays one.
+    pub fn coupled_body(&mut self) -> Option<&mut DrumBody> {
+        let coupled = self.playing.style() == Style::Modal && !self.settings.mute;
+        coupled.then_some(&mut self.body)
     }
 
     /// Adds the next sample to `output`.

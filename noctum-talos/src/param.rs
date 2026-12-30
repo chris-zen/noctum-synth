@@ -119,10 +119,12 @@ pub enum KitParam {
     DelayTone,
     ReverbDecay,
     ReverbTone,
+    /// How much the modal voices move each other.
+    Coupling,
 }
 
 impl KitParam {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Bpm,
         Self::Drive,
         Self::Level,
@@ -132,6 +134,7 @@ impl KitParam {
         Self::DelayTone,
         Self::ReverbDecay,
         Self::ReverbTone,
+        Self::Coupling,
     ];
 
     const fn is_target(self) -> bool {
@@ -334,6 +337,13 @@ const KIT_SPECS: [ParamSpec; KitParam::ALL.len()] = [
         "reverb",
         "Lowpass in the tail, from 1 to 12 kHz by equal ratios.",
     ),
+    kit(
+        KitParam::Coupling,
+        "coupling",
+        "Coupling",
+        "kit",
+        "Lets the modal drums (Skin, Wires, Bar, Plate) move each other, and kick, tom and snare move them.",
+    ),
 ];
 
 const fn kit(
@@ -387,7 +397,7 @@ mod tests {
     #[test]
     fn targets_keep_their_numbers() {
         let targets = ParamId::all().filter_map(|id| Some((id, pattern_target_index(id)?)));
-        assert_eq!(targets.clone().count(), 11 * VOICES + 7);
+        assert_eq!(targets.clone().count(), 11 * VOICES + 8);
         for (id, index) in targets {
             assert_eq!(pattern_target(index), Some(id));
         }
@@ -398,8 +408,10 @@ mod tests {
         assert_eq!(number(0, VoiceParam::Delay), Some(ModDestinationIndex(13)));
         let drive = pattern_target_index(ParamId::Kit(KitParam::Drive));
         assert_eq!(drive, Some(ModDestinationIndex(129)));
+        let coupling = pattern_target_index(ParamId::Kit(KitParam::Coupling));
+        assert_eq!(coupling, Some(ModDestinationIndex(137)));
         assert_eq!(number(0, VoiceParam::Model), None);
-        for index in [0, 10, 15, 128, 132, 137, 255] {
+        for index in [0, 10, 15, 128, 132, 138, 255] {
             assert_eq!(pattern_target(ModDestinationIndex(index)), None, "{index}");
         }
     }

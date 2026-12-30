@@ -25,6 +25,9 @@ pub struct Kit {
     pub drive: f32,
     /// How loud it is with its effects, from 0 to 1.
     pub level: f32,
+    /// How much the drums move each other, from 0, not at all, to 1.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub coupling: f32,
     pub delay: DelaySettings,
     pub reverb: ReverbSettings,
     pub voices: [VoiceSettings; VOICES],
@@ -50,6 +53,7 @@ impl Default for Kit {
             bpm: DEFAULT_TEMPO_BPM,
             drive: 0.0,
             level: 1.0,
+            coupling: 0.0,
             delay: DelaySettings::DEFAULT,
             reverb: ReverbSettings::DEFAULT,
             voices: [
@@ -83,6 +87,7 @@ impl Kit {
                 KitParam::DelayTone => self.delay.tone,
                 KitParam::ReverbDecay => self.reverb.decay,
                 KitParam::ReverbTone => self.reverb.tone,
+                KitParam::Coupling => self.coupling,
             },
         }
     }
@@ -110,6 +115,7 @@ impl Kit {
                 KitParam::DelayTone => self.delay.tone = value,
                 KitParam::ReverbDecay => self.reverb.decay = value,
                 KitParam::ReverbTone => self.reverb.tone = value,
+                KitParam::Coupling => self.coupling = value,
             },
         }
     }

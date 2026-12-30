@@ -355,6 +355,26 @@ fn body(velocity: f32, settings: BodySettings) -> Drum {
     }
 }
 
+/// Speed that the hardest hit of a kick gives the shared mass at full Coupling.
+const HARDEST_PUSH: f32 = 16.0;
+
+/// How stiff the springs between the bodies are for the Coupling knob.
+pub(crate) fn coupling_springs(coupling: f32) -> f32 {
+    0.6 * coupling
+}
+
+/// The speed that a hit of a drum without a body gives the shared mass. Only the drums
+/// that are low and strong do.
+pub(crate) fn coupling_push(model: Model, velocity: f32, coupling: f32) -> f32 {
+    let weight = match model {
+        Model::Kick => 1.0,
+        Model::Tom => 0.75,
+        Model::Snare => 0.6,
+        _ => 0.0,
+    };
+    HARDEST_PUSH * weight * velocity * coupling * libm::sqrtf(coupling)
+}
+
 // The effects. All knobs are from 0 to 1.
 
 /// The time between echoes without sync.

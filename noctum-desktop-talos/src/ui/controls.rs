@@ -216,6 +216,7 @@ impl<'a> Controls<'a> {
                 KitParam::Bpm => "BPM",
                 KitParam::Drive => "Drive",
                 KitParam::Level => "Level",
+                KitParam::Coupling => "Coupling",
                 KitParam::DelayTime => "Time",
                 KitParam::DelaySync => "Sync",
                 KitParam::DelayFeedback => "Feedback",

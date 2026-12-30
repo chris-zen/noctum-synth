@@ -16,6 +16,8 @@
 
 use noctum_placement::{audio_rate, control_rate};
 
+use super::Coupler;
+
 use crate::{
     dsp::rng::DspRng,
     math::{F32, PI, TAU},
@@ -125,6 +127,11 @@ pub struct LooseParts {
 
 /// The body of one voice.
 pub struct DrumBody {
+    /// Where it hangs on a [`Coupler`], and its mass.
+    hang: [f32; MODES],
+    mass: f32,
+    /// The sample that [`couple`](super::couple) has made.
+    made: Option<f32>,
     sample_rate: f32,
     steps: usize,
     step_seconds: f32,
@@ -160,6 +167,9 @@ impl DrumBody {
         let step_seconds = 1.0 / (sample_rate * steps as f32);
         let fall = |seconds: f32, time: f32| libm::expf(-time / seconds);
         Self {
+            hang: [0.0; MODES],
+            mass: 1.0,
+            made: None,
             sample_rate,
             steps,
             step_seconds,
@@ -232,23 +242,80 @@ impl DrumBody {
     }
 
     pub fn is_over(&self) -> bool {
-        self.asleep && self.rest == 0.0
+        self.asleep && self.rest == 0.0 && self.made.is_none()
+    }
+
+    /// Takes a shape without a blow, so that a [`Coupler`] can move it.
+    #[control_rate]
+    pub fn prepare(&mut self, settings: &BodySettings) {
+        if self.settings != Some(*settings) {
+            self.set(settings);
+        }
     }
 
     #[audio_rate]
     pub fn next_sample(&mut self) -> f32 {
-        let output = self.rest;
-        self.rest *= self.rest_fall;
-        if self.rest.abs() < FLOOR {
-            self.rest = 0.0;
+        if let Some(made) = self.made.take() {
+            return made;
         }
+        let output = self.fade_rest();
         if self.asleep {
             return output;
         }
         let mut sum = 0.0;
         for _ in 0..self.steps {
-            sum += self.step();
+            sum += self.step(None);
         }
+        self.finish(output, sum, false)
+    }
+
+    /// How many steps a sample has, and how long each is.
+    pub(super) fn steps(&self) -> (usize, f32) {
+        (self.steps, self.step_seconds)
+    }
+
+    /// Starts a sample with a coupler, and wakes if `moving` says that it moves. Returns
+    /// what is left of a sound that was cut short.
+    #[inline]
+    pub(super) fn begin(&mut self, moving: bool) -> f32 {
+        if moving && self.settings.is_some() {
+            self.asleep = false;
+        }
+        self.fade_rest()
+    }
+
+    #[inline]
+    pub(super) fn step_coupled(&mut self, coupler: &mut Coupler) -> f32 {
+        if self.asleep {
+            0.0
+        } else {
+            self.step(Some(coupler))
+        }
+    }
+
+    /// Ends a sample with a coupler.
+    #[inline]
+    pub(super) fn end(&mut self, rest: f32, sum: f32, moving: bool) {
+        self.made = Some(if self.asleep {
+            rest
+        } else {
+            self.finish(rest, sum, moving)
+        });
+    }
+
+    #[inline]
+    fn fade_rest(&mut self) -> f32 {
+        let rest = self.rest;
+        self.rest *= self.rest_fall;
+        if self.rest.abs() < FLOOR {
+            self.rest = 0.0;
+        }
+        rest
+    }
+
+    /// Makes the sample of the `sum` of its steps. It stays awake while it is `moved`.
+    #[inline]
+    fn finish(&mut self, output: f32, sum: f32, moved: bool) -> f32 {
         let heard = sum / self.steps as f32;
         if heard.is_nan() || heard.abs() > RUNAWAY {
             self.stop();
@@ -256,7 +323,7 @@ impl DrumBody {
         }
         self.gain += self.gain_share * (self.gain_target - self.gain);
         self.last = heard * self.gain;
-        if heard.abs() > FLOOR || self.blows.iter().any(Option::is_some) {
+        if moved || heard.abs() > FLOOR || self.blows.iter().any(Option::is_some) {
             self.quiet_samples = 0;
         } else {
             self.quiet_samples += 1;
@@ -274,12 +341,13 @@ impl DrumBody {
         self.blows = [None; BLOWS];
         self.rattle_low = 0.0;
         self.last = 0.0;
+        self.made = None;
         self.asleep = true;
     }
 
     /// Moves on by one step and returns what is heard of it.
     #[inline]
-    fn step(&mut self) -> f32 {
+    fn step(&mut self, coupler: Option<&mut Coupler>) -> f32 {
         let dt = self.step_seconds;
         let count = self.count;
         let modes = &mut self.modes;
@@ -302,6 +370,11 @@ impl DrumBody {
                 let moved = dot(point, way);
                 add_scaled(force, point, -self.bloom * moved * moved * moved);
             }
+        }
+        if let Some(coupler) = coupler {
+            let hang = &self.hang[..count];
+            let pull = coupler.pull(dot(hang, way));
+            add_scaled(force, hang, -pull / self.mass);
         }
         let hand = if self.damped { self.hand } else { 1.0 };
         let mut rattle = 0.0;
@@ -388,6 +461,12 @@ impl DrumBody {
             self.modes.output[index] = sign * libm::powf(hz / pitches[0], settings.tilt);
         }
         self.set_gain(settings, &pitches[..used]);
+        self.hang = random_shape(used, &mut DspRng::new(BODY_SEED, 13));
+        self.mass = match settings.object {
+            BodyObject::Skin { .. } => 1.0,
+            BodyObject::Bar { .. } => 0.5,
+            BodyObject::Plate { .. } => 0.8,
+        };
         let first = self.modes.stiffness[0];
         self.bloom = settings.bloom * first * BLOOM_SPEED * BLOOM_SPEED;
         for point in &mut self.points {
