@@ -19,6 +19,12 @@
 - [Front Panel UI](sdk/panel-ui.md)
 - [Desktop UI Style Guide](sdk/desktop-ui.md)
 
+# Presets and MIDI
+
+- [Preset Format](sdk/preset-format.md)
+- [Parameter Lists](sdk/parameter-lists.md)
+- [MIDI Link](sdk/midi-protocol.md)
+
 # Internals
 
 - [Control Calibrations](instruments/hesper/calibrations.md)

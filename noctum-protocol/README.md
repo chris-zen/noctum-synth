@@ -9,6 +9,11 @@ Protocol Buffers. Each instrument crate turns its own sound into messages:
 The desktop app and the Mini keep programs in its JSON form. The Micro still
 uses its own records.
 
+The full reference, to write an editor from, is in the developer docs:
+[preset format](../docs/dev/src/sdk/preset-format.md),
+[parameter lists](../docs/dev/src/sdk/parameter-lists.md) and
+[MIDI link](../docs/dev/src/sdk/midi-protocol.md). Keep them with the code.
+
 ## JSON form
 
 Behind the `json` feature: `json::Document`, a program with names in place of
