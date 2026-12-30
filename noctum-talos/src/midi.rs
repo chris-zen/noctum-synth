@@ -203,6 +203,8 @@ fn amount(value: u8) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
+
     use super::*;
 
     #[test]
@@ -254,6 +256,21 @@ mod tests {
         };
         assert_eq!(learned(20), Some(ControlMessage::edit_param(pan, -1.0)));
         assert_eq!(learned(121), None);
+    }
+
+    /// DAW projects and controllers keep these numbers.
+    #[test]
+    fn controllers_keep_their_numbers() {
+        let mut table: std::vec::Vec<_> = ParamId::all()
+            .filter_map(|id| Some((controller_of(id)?, id.spec().key)))
+            .collect();
+        table.sort_unstable();
+        let table: std::string::String = table
+            .iter()
+            .map(|(controller, key)| std::format!("{controller}\t{key}\n"))
+            .collect();
+        let golden = include_str!("../tests/golden/controllers-v1.txt");
+        assert_eq!(table, golden, "got:\n{table}");
     }
 
     #[test]

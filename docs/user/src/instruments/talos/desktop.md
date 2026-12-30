@@ -39,6 +39,6 @@ The [pattern editor](../../features/sequencer.md#desktop-editor) shows drums:
 ## Settings
 
 **MIDI Patterns** sets when a pattern starts that a [MIDI note](midi.md) selects: at the
-end of the loop, or at once. **Reset MIDI map** gives CC 70 to 77 back to the levels of
-the voices, after **MIDI Learn** in the right-click menu of a knob gave a controller to
+end of the loop, or at once. **Reset MIDI map** gives the [controllers](midi.md)
+back to their parameters, after **MIDI Learn** in the right-click menu of a knob gave a controller to
 another.

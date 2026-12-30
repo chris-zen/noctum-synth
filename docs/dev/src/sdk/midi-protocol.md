@@ -6,6 +6,13 @@ editor or a librarian. The code is `link` in
 `link::Client` is a host and `link::Server` a device. The Mini is a device. The
 Micro does not have the link.
 
+The link is not the way to turn a knob from a DAW: Selkie and Talos take every
+parameter as a controller or an NRPN, numbered by its position in the
+[parameter list](parameter-lists.md). The charts are in the user guide, for
+[Selkie](https://github.com/chris-zen/noctum-synth/blob/main/docs/user/src/instruments/selkie/midi-parameters.md)
+and
+[Talos](https://github.com/chris-zen/noctum-synth/blob/main/docs/user/src/instruments/talos/midi-parameters.md).
+
 ## Finding a device
 
 A device answers the Identity Request, `F0 7E dd 06 01 F7`, where `dd` is its

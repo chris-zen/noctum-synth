@@ -13,7 +13,7 @@ use noctum_core::{
     },
 };
 
-use crate::{global_param::GlobalParam, multi::MAX_TIMBRES, param::ParamId};
+use crate::{global_param::GlobalParam, param::ParamId};
 
 pub const MOD_WHEEL: u8 = 1;
 pub const VOLUME: u8 = 7;
@@ -78,6 +78,9 @@ pub const CONTROLLERS: [(u8, ParamId); 33] = [
     (87, ParamId::Mod8Amount),
 ];
 
+/// The timbres that NRPN numbers address, as many as a setup can have.
+pub const NRPN_TIMBRES: u8 = 4;
+
 /// Timbres are this far apart in NRPN numbers.
 pub const NRPN_TIMBRE: u16 = 1024;
 
@@ -85,7 +88,7 @@ pub const NRPN_TIMBRE: u16 = 1024;
 pub fn nrpn_param(number: u16) -> Option<(u8, ParamId)> {
     let timbre = number / NRPN_TIMBRE;
     let id = *ParamId::ALL.get(usize::from(number % NRPN_TIMBRE))?;
-    (usize::from(timbre) < MAX_TIMBRES).then_some((timbre as u8, id))
+    (timbre < u16::from(NRPN_TIMBRES)).then_some((timbre as u8, id))
 }
 
 /// The NRPN number of a parameter of the timbre `timbre`.
@@ -320,10 +323,26 @@ mod tests {
     }
 
     /// The numbers are the positions of the preset format.
+    /// DAW projects and controllers keep these numbers.
+    #[test]
+    fn controllers_keep_their_numbers() {
+        let mut table: std::vec::Vec<_> = ParamId::ALL
+            .into_iter()
+            .filter_map(|id| Some((controller_of(id)?, id.spec().key)))
+            .collect();
+        table.sort_unstable();
+        let table: std::string::String = table
+            .iter()
+            .map(|(controller, key)| std::format!("{controller}\t{key}\n"))
+            .collect();
+        let golden = include_str!("../tests/golden/controllers-v1.txt");
+        assert_eq!(table, golden, "got:\n{table}");
+    }
+
     #[test]
     fn every_parameter_comes_back_from_its_nrpn() {
         let mut decoder = NrpnDecoder::default();
-        for (timbre, id) in (0..MAX_TIMBRES as u8).flat_map(|t| ParamId::ALL.map(|id| (t, id))) {
+        for (timbre, id) in (0..NRPN_TIMBRES).flat_map(|t| ParamId::ALL.map(|id| (t, id))) {
             let spec = id.spec();
             let number = nrpn_number(timbre, id);
             assert_eq!(nrpn_param(number), Some((timbre, id)));

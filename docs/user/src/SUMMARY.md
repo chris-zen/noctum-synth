@@ -19,9 +19,11 @@
   - [On the Desktop](instruments/selkie/desktop.md)
   - [Patches](instruments/selkie/patches.md)
   - [MIDI](instruments/selkie/midi.md)
+  - [MIDI Parameters](instruments/selkie/midi-parameters.md)
 - [Talos](instruments/talos/overview.md)
   - [On the Desktop](instruments/talos/desktop.md)
   - [MIDI](instruments/talos/midi.md)
+  - [MIDI Parameters](instruments/talos/midi-parameters.md)
 
 # Playing Noctum
 

@@ -17,7 +17,7 @@ instrument keeps its own sound and programs.
 | --- | --- |
 | Synth | The instrument |
 | Audio | Output (onboard or USB); Hesper's filter oversampling |
-| MIDI | Input and channel; Hesper's Multi Mode |
+| MIDI | Input and channel; Hesper's Multi Mode; Selkie's [Send Changes](../instruments/selkie/midi.md#sending-changes) |
 | Remote | A MIDI controller in place of the [encoders](../playing/front-panel.md#without-encoders) |
 | Patches | Autoload: load each program as the cursor lands on it |
 | Network | Wi-Fi setup, addresses, disconnect |
