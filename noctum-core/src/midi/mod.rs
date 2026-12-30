@@ -2,5 +2,6 @@
 
 pub mod channel;
 pub mod clock;
+pub mod nrpn;
 
 pub use channel::{ChannelSet, MidiChannel};

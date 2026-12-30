@@ -4,9 +4,16 @@
 //! channel to [`decode`] and its clock to [`realtime`], and sends on what comes
 //! out.
 
-use noctum_core::{ControlMessage, control::LayerTarget, midi::clock::MidiRealtimeEvent};
+use noctum_core::{
+    ControlMessage,
+    control::{LayerIndex, LayerTarget},
+    midi::{
+        clock::MidiRealtimeEvent,
+        nrpn::{self, NrpnDecoder},
+    },
+};
 
-use crate::{global_param::GlobalParam, param::ParamId};
+use crate::{global_param::GlobalParam, multi::MAX_TIMBRES, param::ParamId};
 
 pub const MOD_WHEEL: u8 = 1;
 pub const VOLUME: u8 = 7;
@@ -33,6 +40,84 @@ pub const KNOBS: [ParamId; 10] = [
     ParamId::PlayGlide,
     ParamId::PlayDamper,
 ];
+
+/// The controller of each parameter that has one, beside [`LEGATO_PEDAL`].
+pub const CONTROLLERS: [(u8, ParamId); 33] = [
+    (12, ParamId::ExciterEngine),
+    (13, ParamId::ResonatorEngine),
+    (14, ParamId::LfoRate),
+    (15, ParamId::LfoWave),
+    (16, ParamId::EnvelopeAttack),
+    (17, ParamId::EnvelopeDecay),
+    (18, ParamId::EnvelopeSustain),
+    (19, ParamId::EnvelopeRelease),
+    (20, ParamId::DelayMix),
+    (21, ParamId::DelayTime),
+    (22, ParamId::DelayFeedback),
+    (23, ParamId::DelayTone),
+    (24, ParamId::ReverbMix),
+    (25, ParamId::ReverbDecay),
+    (26, ParamId::ReverbTone),
+    (70, ParamId::ExciterColour),
+    (71, ParamId::ExciterShape),
+    (72, ParamId::ExciterContour),
+    (73, ParamId::ExciterLevel),
+    (74, ParamId::ResonatorStructure),
+    (75, ParamId::ResonatorBrightness),
+    (76, ParamId::ResonatorDamping),
+    (77, ParamId::ResonatorLevel),
+    (78, ParamId::PlayGlide),
+    (79, ParamId::PlayDamper),
+    (80, ParamId::Mod1Amount),
+    (81, ParamId::Mod2Amount),
+    (82, ParamId::Mod3Amount),
+    (83, ParamId::Mod4Amount),
+    (84, ParamId::Mod5Amount),
+    (85, ParamId::Mod6Amount),
+    (86, ParamId::Mod7Amount),
+    (87, ParamId::Mod8Amount),
+];
+
+/// Timbres are this far apart in NRPN numbers.
+pub const NRPN_TIMBRE: u16 = 1024;
+
+/// The timbre and parameter of an NRPN number.
+pub fn nrpn_param(number: u16) -> Option<(u8, ParamId)> {
+    let timbre = number / NRPN_TIMBRE;
+    let id = *ParamId::ALL.get(usize::from(number % NRPN_TIMBRE))?;
+    (usize::from(timbre) < MAX_TIMBRES).then_some((timbre as u8, id))
+}
+
+/// The NRPN number of a parameter of the timbre `timbre`.
+pub fn nrpn_number(timbre: u8, id: ParamId) -> u16 {
+    u16::from(timbre) * NRPN_TIMBRE + id.index().position() as u16
+}
+
+/// Takes `message` if it is a controller of NRPN, and passes what it sets to
+/// `emit`. A timbre is addressed by the number.
+pub fn decode_nrpn(
+    decoder: &mut NrpnDecoder,
+    message: &[u8],
+    mut emit: impl FnMut(ControlMessage),
+) -> bool {
+    let [status, controller, value @ 0..=127] = *message else {
+        return false;
+    };
+    if status & 0xf0 != 0xb0 || !nrpn::is_nrpn(controller) {
+        return false;
+    }
+    let limit = |number| nrpn_param(number).map_or(0, |(_, id)| nrpn::limit(id.spec()));
+    if let Some(set) = decoder.control_change(status & 0x0f, controller, value, limit)
+        && let Some((timbre, id)) = nrpn_param(set.number)
+    {
+        emit(ControlMessage::SetParam {
+            target: LayerTarget::Explicit(LayerIndex(timbre)),
+            param: id.into(),
+            value: nrpn::value_of(id.spec(), set.value),
+        });
+    }
+    true
+}
 
 /// The most messages that [`decode`] makes of one.
 pub const MAX_DECODED: usize = RESET.len();
@@ -97,10 +182,11 @@ pub fn realtime(message: &[u8], timestamp_micros: u64) -> Option<MidiRealtimeEve
     }
 }
 
-/// The knob that `controller` turns unless the player has chosen otherwise.
+/// The parameter that `controller` turns unless the player has chosen otherwise.
 pub fn default_knob(controller: u8) -> Option<ParamId> {
-    let position = controller.checked_sub(FIRST_KNOB)?;
-    KNOBS.get(usize::from(position)).copied()
+    CONTROLLERS
+        .into_iter()
+        .find_map(|(own, id)| (own == controller).then_some(id))
 }
 
 /// Whether `controller` has a fixed meaning, so that no knob can have it.
@@ -108,7 +194,7 @@ pub const fn is_reserved(controller: u8) -> bool {
     matches!(
         controller,
         MOD_WHEEL | VOLUME | SUSTAIN_PEDAL | LEGATO_PEDAL | ALL_SOUND_OFF..=127
-    )
+    ) || nrpn::is_nrpn(controller)
 }
 
 fn controller(
@@ -133,11 +219,7 @@ fn controller(
         ALL_NOTES_OFF => emit(ControlMessage::AllNotesOff),
         _ => {
             if let Some(id) = knob(controller) {
-                let spec = id.spec();
-                emit(set_param(
-                    id,
-                    spec.min + amount(value) * (spec.max - spec.min),
-                ));
+                emit(set_param(id, nrpn::value_of_byte(id.spec(), value)));
             }
         }
     }
@@ -209,7 +291,42 @@ mod tests {
             );
         }
         assert_eq!(decoded(&[0xb0, 69, 127]), []);
-        assert_eq!(decoded(&[0xb0, 80, 127]), []);
+        assert_eq!(decoded(&[0xb0, 88, 127]), []);
+    }
+
+    /// The numbers are the positions of the preset format.
+    #[test]
+    fn every_parameter_comes_back_from_its_nrpn() {
+        let mut decoder = NrpnDecoder::default();
+        for (timbre, id) in (0..MAX_TIMBRES as u8).flat_map(|t| ParamId::ALL.map(|id| (t, id))) {
+            let spec = id.spec();
+            let number = nrpn_number(timbre, id);
+            assert_eq!(nrpn_param(number), Some((timbre, id)));
+            let mut set = Vec::new();
+            for message in nrpn::messages(3, number, nrpn::raw_of(spec, spec.max)) {
+                assert!(decode_nrpn(&mut decoder, &message, |m| set.push(m)));
+            }
+            assert_eq!(
+                set,
+                [ControlMessage::SetParam {
+                    target: LayerTarget::Explicit(LayerIndex(timbre)),
+                    param: id.into(),
+                    value: spec.max,
+                }],
+                "{id:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn controllers_are_free_of_one_another() {
+        for (index, (controller, id)) in CONTROLLERS.into_iter().enumerate() {
+            assert!(!is_reserved(controller), "{controller}");
+            assert!(!(40..=51).contains(&controller), "{controller}");
+            for (other, taken) in &CONTROLLERS[index + 1..] {
+                assert!(*other != controller && *taken != id, "{controller}");
+            }
+        }
     }
 
     #[test]

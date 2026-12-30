@@ -7,13 +7,19 @@
 //! Program Change is not decoded: it loads a program, which is up to the host.
 
 use noctum_core::{
-    ControlMessage, control::LayerTarget, midi::clock::MidiRealtimeEvent, sequencer::BankEdit,
+    ControlMessage,
+    control::LayerTarget,
+    midi::{
+        clock::MidiRealtimeEvent,
+        nrpn::{self, NrpnDecoder},
+    },
+    sequencer::BankEdit,
 };
 
 use crate::{
     global_param::GlobalParam,
     kit::{FIRST_VOICE_NOTE, VOICES},
-    param::{ParamId, VoiceParam},
+    param::{KitParam, ParamId, VoiceParam},
 };
 
 pub const VOLUME: u8 = 7;
@@ -22,6 +28,69 @@ pub const VOLUME: u8 = 7;
 pub const FIRST_KNOB: u8 = 70;
 pub const ALL_SOUND_OFF: u8 = 120;
 pub const ALL_NOTES_OFF: u8 = 123;
+
+/// The controller of the tune, decay and color of the first voice. Those of the
+/// others follow each.
+pub const FIRST_TUNE: u8 = 12;
+pub const FIRST_DECAY: u8 = 20;
+pub const FIRST_COLOR: u8 = 80;
+/// The controllers of the parameters of the kit that have one.
+pub const KIT_CONTROLLERS: [(u8, KitParam); 4] = [
+    (88, KitParam::Drive),
+    (89, KitParam::DelayTime),
+    (90, KitParam::DelayFeedback),
+    (91, KitParam::ReverbDecay),
+];
+
+/// Voices are this far apart in NRPN numbers, and the kit starts here.
+pub const NRPN_VOICE: u16 = 128;
+pub const NRPN_KIT: u16 = 1024;
+
+/// The parameter of an NRPN number.
+pub fn nrpn_param(number: u16) -> Option<ParamId> {
+    if let Some(position) = number.checked_sub(NRPN_KIT) {
+        return KitParam::ALL
+            .get(usize::from(position))
+            .copied()
+            .map(ParamId::Kit);
+    }
+    let voice = number / NRPN_VOICE;
+    let param = VoiceParam::ALL.get(usize::from(number % NRPN_VOICE))?;
+    (usize::from(voice) < VOICES).then_some(ParamId::Voice(voice as u8, *param))
+}
+
+/// The NRPN number of a parameter.
+pub fn nrpn_number(id: ParamId) -> u16 {
+    match id {
+        ParamId::Voice(voice, param) => u16::from(voice) * NRPN_VOICE + param as u16,
+        ParamId::Kit(param) => NRPN_KIT + param as u16,
+    }
+}
+
+/// Takes `message` if it is a controller of NRPN, and passes what it sets to
+/// `emit`.
+pub fn decode_nrpn(
+    decoder: &mut NrpnDecoder,
+    message: &[u8],
+    emit: impl FnOnce(ControlMessage),
+) -> bool {
+    let [status, controller, value @ 0..=127] = *message else {
+        return false;
+    };
+    if status & 0xf0 != 0xb0 || !nrpn::is_nrpn(controller) {
+        return false;
+    }
+    let limit = |number| nrpn_param(number).map_or(0, |id| nrpn::limit(id.spec()));
+    if let Some(set) = decoder.control_change(status & 0x0f, controller, value, limit)
+        && let Some(id) = nrpn_param(set.number)
+    {
+        emit(ControlMessage::edit_param(
+            id,
+            nrpn::value_of(id.spec(), set.value),
+        ));
+    }
+    true
+}
 
 /// When a pattern that a note chose starts, while another one plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -67,8 +136,7 @@ pub fn decode(
         (0xb0, ALL_NOTES_OFF) => Some(ControlMessage::AllNotesOff),
         (0xb0, controller) if !is_reserved(controller) => {
             let id = knob(controller)?;
-            let spec = id.spec();
-            let value = spec.min + amount(second) * (spec.max - spec.min);
+            let value = nrpn::value_of_byte(id.spec(), second);
             Some(ControlMessage::edit_param(id, value))
         }
         _ => None,
@@ -86,16 +154,29 @@ pub fn realtime(message: &[u8], timestamp_micros: u64) -> Option<MidiRealtimeEve
     }
 }
 
-/// The parameter that `controller` turns unless the player has chosen otherwise: the
-/// levels of the voices.
+/// The parameter that `controller` turns unless the player has chosen otherwise.
 pub fn default_knob(controller: u8) -> Option<ParamId> {
-    let voice = controller.checked_sub(FIRST_KNOB)?;
-    (usize::from(voice) < VOICES).then_some(ParamId::Voice(voice, VoiceParam::Level))
+    let voices = [
+        (FIRST_KNOB, VoiceParam::Level),
+        (FIRST_TUNE, VoiceParam::Tune),
+        (FIRST_DECAY, VoiceParam::Decay),
+        (FIRST_COLOR, VoiceParam::Color),
+    ];
+    for (first, param) in voices {
+        if let Some(voice) = controller.checked_sub(first)
+            && usize::from(voice) < VOICES
+        {
+            return Some(ParamId::Voice(voice, param));
+        }
+    }
+    KIT_CONTROLLERS
+        .into_iter()
+        .find_map(|(own, param)| (own == controller).then_some(ParamId::Kit(param)))
 }
 
 /// Whether `controller` has a fixed meaning, so that no parameter can have it.
 pub const fn is_reserved(controller: u8) -> bool {
-    matches!(controller, VOLUME | ALL_SOUND_OFF..=127)
+    matches!(controller, VOLUME | ALL_SOUND_OFF..=127) || nrpn::is_nrpn(controller)
 }
 
 /// Seven bits as 0 to 1.
@@ -138,6 +219,8 @@ mod tests {
             Some(ControlMessage::edit_param(level, 1.0))
         );
         assert_eq!(decoded(&[0xb0, 78, 127]), None);
+        assert_eq!(default_knob(19), Some(ParamId::Voice(7, VoiceParam::Tune)));
+        assert_eq!(default_knob(91), Some(ParamId::Kit(KitParam::ReverbDecay)));
         assert_eq!(
             decoded(&[0xb0, VOLUME, 0]),
             Some(GlobalParam::MasterVolume(0.0).into())
@@ -154,6 +237,25 @@ mod tests {
         };
         assert_eq!(learned(20), Some(ControlMessage::edit_param(pan, -1.0)));
         assert_eq!(learned(121), None);
+    }
+
+    #[test]
+    fn every_parameter_comes_back_from_its_nrpn() {
+        let mut decoder = NrpnDecoder::default();
+        for id in ParamId::all() {
+            let spec = id.spec();
+            let number = nrpn_number(id);
+            assert_eq!(nrpn_param(number), Some(id));
+            let mut set = None;
+            for message in nrpn::messages(9, number, nrpn::raw_of(spec, spec.max)) {
+                assert!(decode_nrpn(&mut decoder, &message, |m| set = Some(m)));
+            }
+            assert_eq!(
+                set,
+                Some(ControlMessage::edit_param(id, spec.max)),
+                "{id:?}"
+            );
+        }
     }
 
     #[test]
