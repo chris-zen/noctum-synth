@@ -68,12 +68,16 @@ impl NrpnDecoder {
         let value = value & 0x7f;
         match controller {
             NUMBER | NUMBER_FINE => {
+                let previous = state.number();
                 if controller == NUMBER {
                     state.number = Some(value);
                 } else {
                     state.number_fine = Some(value);
                 }
-                (state.data, state.value) = (None, None);
+                state.data = None;
+                if state.number() != previous {
+                    state.value = None;
+                }
                 None
             }
             // What follows is for a registered parameter, of which none is taken.
@@ -274,6 +278,22 @@ mod tests {
         assert_eq!(set(DATA_DECREMENT, 0), nrpn(4));
         assert_eq!(set(RPN, 127), None);
         assert_eq!(set(DATA_ENTRY_FINE, 1), None);
+    }
+
+    #[test]
+    fn reselecting_the_same_number_keeps_the_value_for_steps() {
+        let mut decoder = NrpnDecoder::default();
+        let mut set = |controller, value| decoder.control_change(2, controller, value, |_| MAX);
+        for [_, controller, value] in messages(2, 130, 127) {
+            set(controller, value);
+        }
+        for (step, value) in [(DATA_INCREMENT, 128), (DATA_DECREMENT, 127)] {
+            set(NUMBER, 1);
+            set(NUMBER_FINE, 2);
+            assert_eq!(set(step, 0), Some(Nrpn { number: 130, value }));
+        }
+        set(NUMBER_FINE, 3);
+        assert_eq!(set(DATA_INCREMENT, 0), None);
     }
 
     #[test]
