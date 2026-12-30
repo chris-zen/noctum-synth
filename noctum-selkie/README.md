@@ -587,26 +587,20 @@ cargo run --release -p noctum-tools --bin selkie_render -- --sequences
 
 ## Frozen format
 
-The parameter list and the patch format of version 1 are frozen as of
-2026-12-26. A patch file, a controller map and a host may rely on:
+The parameter list is frozen as of 2026-12-26. A patch file, a controller map and
+a host may rely on:
 
 - the number, key, name, range and default of every parameter, and the number
   of every global one;
-- the place and the name of every choice, both as a parameter value and as a
-  file holds it;
-- the fields of a patch file, and `schema_version` 1.
+- the place and the name of every choice.
 
-Before anything had been released, two names were changed on the same day: the
-resonator was called the body (a file with the old names still loads), and the
-key of LFO Retrigger was `lfo_sync`.
-
-What may still change without a new version: a new parameter at the end of
-`ParamId`, whose default leaves every older patch sounding as before, and a new
-choice at the end of its list. A file from before has neither and gets the
-defaults. A file from after loads in an older build as long as it holds no
-choice that the build does not know: unknown fields are passed over, an unknown
-choice fails the load. Anything else, such as another meaning, range or default
-of a parameter, takes a new `schema_version` and code that reads version 1.
+What may still change: a new parameter at the end of `ParamId`, whose default
+leaves every older patch sounding as before, and a new choice at the end of its
+list. A file from before has neither and gets the defaults. A file that holds a
+parameter or a choice that the build does not know is not loaded. Anything else,
+such as another meaning, range or default of a parameter, raises the revision of
+the [preset format](../noctum-protocol/README.md) and takes code that reads the
+revision before.
 
 A host without files stores a `NamedPatch`: `encode` makes 392 bytes of the name
 and every parameter in the order of `ParamId`, and `decode` reads them back by the

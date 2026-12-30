@@ -1,16 +1,6 @@
 //! A sound: the engines and macros of the exciter and the resonator, what modulates
 //! them, the arpeggiator and the effects.
 
-#[cfg(feature = "serde")]
-use alloc::vec::Vec;
-
-#[cfg(feature = "serde")]
-use crate::{
-    multi::{Layer, MAX_TIMBRES, Multi},
-    zone::Zone,
-};
-#[cfg(feature = "serde")]
-use noctum_core::sequencer::PatternBank;
 use noctum_core::{
     arp::ArpMode,
     dsp::lfo::LfoWaveform,
@@ -19,8 +9,6 @@ use noctum_core::{
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
-#[cfg(feature = "serde")]
-use crate::program::Program;
 use crate::{
     macros::lfo_rate_hz,
     models::{ExciterModels, ResonatorModels},
@@ -29,19 +17,6 @@ use crate::{
 
 /// Routes of the modulation matrix.
 pub const MOD_SLOTS: usize = 8;
-
-/// The version [`PatchFile`] writes of a sound without patterns.
-#[cfg(feature = "serde")]
-pub const PATCH_SCHEMA_VERSION: u8 = 1;
-
-/// The version of a file with patterns. Earlier builds refuse it, where they would drop
-/// the patterns.
-#[cfg(feature = "serde")]
-const PATTERNS_SCHEMA_VERSION: u8 = 2;
-/// The version of a file with a zone or several timbres. Builds from before refuse it
-/// rather than lose them.
-#[cfg(feature = "serde")]
-pub const TIMBRES_SCHEMA_VERSION: u8 = 3;
 
 /// A sound as the engine plays it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -591,11 +566,8 @@ pub enum ModDestination {
     ExciterColour,
     ExciterShape,
     ExciterContour,
-    #[cfg_attr(feature = "serde", serde(alias = "body_structure"))]
     ResonatorStructure,
-    #[cfg_attr(feature = "serde", serde(alias = "body_brightness"))]
     ResonatorBrightness,
-    #[cfg_attr(feature = "serde", serde(alias = "body_damping"))]
     ResonatorDamping,
     Pitch,
     Level,
@@ -843,214 +815,6 @@ impl ResonatorEngine {
     }
 }
 
-/// A patch as a file holds it. A field that is missing, as in a file from
-/// before the field existed, gets its default.
-#[cfg(feature = "serde")]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct PatchFile {
-    schema_version: u8,
-    #[serde(default)]
-    exciter: ExciterPatch,
-    // `body` in files from before it had this name.
-    #[serde(default, alias = "body")]
-    resonator: ResonatorPatch,
-    #[serde(default)]
-    play: PlayPatch,
-    #[serde(default)]
-    lfo: LfoPatch,
-    #[serde(default)]
-    envelope: ModEnvelopePatch,
-    #[serde(default)]
-    lfo2: LfoPatch,
-    #[serde(default)]
-    envelope2: ModEnvelopePatch,
-    #[serde(default, deserialize_with = "slots")]
-    modulation: [ModSlot; MOD_SLOTS],
-    #[serde(default)]
-    arp: ArpPatch,
-    #[serde(default)]
-    clock: ClockPatch,
-    #[serde(default)]
-    delay: DelayPatch,
-    #[serde(default)]
-    reverb: ReverbPatch,
-    #[serde(default, skip_serializing_if = "PatternBank::is_empty")]
-    patterns: PatternBank,
-    /// Where the sound is played, if not everywhere in the middle at full level.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    zone: Option<Zone>,
-    /// The timbres after this one, each with its zone.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    timbres: Vec<PatchFile>,
-}
-
-/// Reads up to [`MOD_SLOTS`] routes: those that a file lacks stay off.
-#[cfg(feature = "serde")]
-fn slots<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<[ModSlot; MOD_SLOTS], D::Error> {
-    struct Slots;
-
-    impl<'de> serde::de::Visitor<'de> for Slots {
-        type Value = [ModSlot; MOD_SLOTS];
-
-        fn expecting(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-            write!(formatter, "at most {MOD_SLOTS} modulation routes")
-        }
-
-        fn visit_seq<A: serde::de::SeqAccess<'de>>(
-            self,
-            mut sequence: A,
-        ) -> Result<Self::Value, A::Error> {
-            let mut slots = Self::Value::default();
-            let mut count = 0;
-            while let Some(slot) = sequence.next_element()? {
-                *slots
-                    .get_mut(count)
-                    .ok_or_else(|| serde::de::Error::invalid_length(count + 1, &self))? = slot;
-                count += 1;
-            }
-            Ok(slots)
-        }
-    }
-
-    deserializer.deserialize_seq(Slots)
-}
-
-#[cfg(feature = "serde")]
-impl From<&Patch> for PatchFile {
-    fn from(patch: &Patch) -> Self {
-        Self {
-            schema_version: PATCH_SCHEMA_VERSION,
-            exciter: patch.exciter,
-            resonator: patch.resonator,
-            play: patch.play,
-            lfo: patch.lfo,
-            envelope: patch.envelope,
-            lfo2: patch.lfo2,
-            envelope2: patch.envelope2,
-            modulation: patch.modulation,
-            arp: patch.arp,
-            clock: patch.clock,
-            delay: patch.delay,
-            reverb: patch.reverb,
-            patterns: PatternBank::default(),
-            zone: None,
-            timbres: Vec::new(),
-        }
-    }
-}
-
-#[cfg(feature = "serde")]
-impl From<&Program> for PatchFile {
-    fn from(program: &Program) -> Self {
-        let mut file = Self::from(&program.patch);
-        if !program.patterns.is_empty() {
-            file.schema_version = PATTERNS_SCHEMA_VERSION;
-            file.patterns.clone_from(&program.patterns);
-        }
-        file
-    }
-}
-
-#[cfg(feature = "serde")]
-impl From<&Multi> for PatchFile {
-    fn from(multi: &Multi) -> Self {
-        let file = |layer: &Layer| {
-            let mut file = Self::from(&layer.program);
-            file.zone = (layer.zone != Zone::DEFAULT).then_some(layer.zone);
-            file
-        };
-        let mut first = file(multi.layer(0));
-        first.timbres = multi.layers()[1..].iter().map(file).collect();
-        if first.zone.is_some() || !first.timbres.is_empty() {
-            first.schema_version = TIMBRES_SCHEMA_VERSION;
-        }
-        first
-    }
-}
-
-#[cfg(feature = "serde")]
-impl PatchFile {
-    /// All its timbres with their zones, or `None` for a version this build does not
-    /// know or more timbres than it has.
-    pub fn into_multi(mut self) -> Option<Multi> {
-        let timbres = core::mem::take(&mut self.timbres);
-        if timbres.len() >= MAX_TIMBRES {
-            return None;
-        }
-        let layer = |file: Self| {
-            if !file.timbres.is_empty() {
-                return None;
-            }
-            let zone = file.zone.unwrap_or_default().validated();
-            let program = file.into_program()?;
-            Some(Layer { program, zone })
-        };
-        let layers = core::iter::once(self)
-            .chain(timbres)
-            .map(layer)
-            .collect::<Option<Vec<_>>>()?;
-        Some(Multi::from_layers(layers))
-    }
-}
-
-#[cfg(feature = "serde")]
-impl PatchFile {
-    /// The patch without its patterns, see [`Self::into_program`].
-    pub fn into_patch(self) -> Option<Patch> {
-        self.into_program().map(|program| program.patch)
-    }
-
-    /// The patch and its patterns, with their values in range, or `None` for a version
-    /// this build does not know.
-    pub fn into_program(self) -> Option<Program> {
-        let Self {
-            schema_version,
-            exciter,
-            resonator,
-            play,
-            lfo,
-            envelope,
-            lfo2,
-            envelope2,
-            modulation,
-            arp,
-            clock,
-            delay,
-            reverb,
-            mut patterns,
-            zone: _,
-            timbres: _,
-        } = self;
-        if !matches!(
-            schema_version,
-            PATCH_SCHEMA_VERSION | PATTERNS_SCHEMA_VERSION | TIMBRES_SCHEMA_VERSION
-        ) {
-            return None;
-        }
-        patterns.validate();
-        Some(Program {
-            patch: Patch {
-                exciter,
-                resonator,
-                play,
-                lfo,
-                envelope,
-                lfo2,
-                envelope2,
-                modulation,
-                arp,
-                clock,
-                delay,
-                reverb,
-            }
-            .validated(),
-            patterns,
-        })
-    }
-}
-
 /// The place of `value` in the list of its choices.
 pub(crate) fn position<T: PartialEq>(all: &[T], value: T) -> f32 {
     all.iter()
@@ -1061,9 +825,6 @@ pub(crate) fn position<T: PartialEq>(all: &[T], value: T) -> f32 {
 #[cfg(test)]
 mod tests {
     extern crate std;
-
-    #[cfg(feature = "serde")]
-    use noctum_core::sequencer::{PatternEdit, RowSettings};
 
     use super::*;
 
@@ -1102,18 +863,6 @@ mod tests {
         assert_eq!(patch.resonator.damping, 0.0);
         patch.set_param(ParamId::ResonatorDamping, f32::NAN);
         assert_eq!(patch.resonator.damping, 0.0);
-    }
-
-    #[cfg(feature = "serde")]
-    #[test]
-    fn a_file_round_trips() {
-        let mut patch = Patch::default();
-        for (index, id) in ParamId::ALL.into_iter().enumerate() {
-            patch.set_param(id, index as f32 * 0.08 % 1.0);
-        }
-        let json = serde_json::to_string(&PatchFile::from(&patch)).unwrap();
-        let file: PatchFile = serde_json::from_str(&json).unwrap();
-        assert_eq!(file.into_patch(), Some(patch));
     }
 
     /// Files and controllers hold an engine by its place or its name, so neither
@@ -1183,66 +932,5 @@ mod tests {
             let json = serde_json::to_string(&destination).unwrap();
             assert_eq!(json, serde_json::to_string(name).unwrap());
         }
-    }
-
-    #[cfg(feature = "serde")]
-    #[test]
-    fn a_file_may_hold_fewer_routes_but_not_more() {
-        let read = |routes: usize| {
-            let route = r#"{"source": "lfo", "destination": "pitch", "amount": 0.5}"#;
-            let routes = std::vec![route; routes].join(",");
-            let json = std::format!(r#"{{"schema_version": 1, "modulation": [{routes}]}}"#);
-            serde_json::from_str::<PatchFile>(&json).map(|file| file.into_patch().unwrap())
-        };
-        let patch = read(2).unwrap();
-        assert_eq!(patch.modulation[1].source, ModSource::Lfo);
-        assert_eq!(patch.modulation[1].destination, ModDestination::Pitch);
-        assert_eq!(patch.modulation[2], ModSlot::default());
-        assert!(read(MOD_SLOTS).is_ok());
-        assert!(read(MOD_SLOTS + 1).is_err());
-    }
-
-    #[cfg(feature = "serde")]
-    #[test]
-    fn a_file_may_miss_fields_but_not_come_from_the_future() {
-        let read = |json| {
-            serde_json::from_str::<PatchFile>(json)
-                .unwrap()
-                .into_patch()
-        };
-        let patch =
-            read(r#"{"schema_version": 1, "resonator": {"engine": "modal", "damping": 7.0}}"#)
-                .unwrap();
-        let expected = Patch {
-            resonator: ResonatorPatch {
-                engine: ResonatorEngine::Modal,
-                damping: 1.0,
-                ..ResonatorPatch::default()
-            },
-            ..Patch::default()
-        };
-        assert_eq!(patch, expected);
-        assert_eq!(read(r#"{"schema_version": 4}"#), None);
-    }
-
-    #[cfg(feature = "serde")]
-    #[test]
-    fn patterns_are_in_a_file_only_if_there_are_any() {
-        let json = |program: &Program| serde_json::to_string(&PatchFile::from(program)).unwrap();
-        let mut program = Program::default();
-        assert_eq!(
-            json(&program),
-            serde_json::to_string(&PatchFile::from(&program.patch)).unwrap()
-        );
-        program
-            .patterns
-            .selected_mut()
-            .apply(PatternEdit::InsertRow {
-                row: 0,
-                settings: RowSettings::for_note(50),
-            });
-        let file: PatchFile = serde_json::from_str(&json(&program)).unwrap();
-        assert_eq!(file.schema_version, PATTERNS_SCHEMA_VERSION);
-        assert_eq!(file.into_program(), Some(program));
     }
 }

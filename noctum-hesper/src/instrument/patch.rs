@@ -827,7 +827,6 @@ pub struct OscillatorPatch {
     pub enabled: bool,
     pub frequency: f32,
     pub fine_tune: f32,
-    #[cfg_attr(feature = "serde", serde(alias = "shape"))]
     pub shape_mod: f32,
     pub level: f32,
     pub note_reset: bool,
@@ -880,13 +879,10 @@ pub struct LayerPatch {
     pub mod_matrix: ModMatrix,
     pub effects: EffectParams,
     pub arp: ArpParams,
-    #[cfg_attr(feature = "serde", serde(alias = "master_volume"))]
     pub program_volume: f32,
     /// Where the layer sits between left (-1) and right (1).
-    #[cfg_attr(feature = "serde", serde(default))]
     pub pan: f32,
     /// Semitones added to the keys that reach the layer.
-    #[cfg_attr(feature = "serde", serde(default))]
     pub transpose: i8,
     pub name: PatchName,
 }

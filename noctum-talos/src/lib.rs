@@ -64,6 +64,4 @@ pub use laws::{
 pub use model::{Knobs, Model, Style};
 pub use param::{KitParam, PARAMS, ParamId, VoiceParam, pattern_target, pattern_target_index};
 pub use program::{FIRST_ROW_NOTE, Program, drum_pattern, drum_row, free_from_keys, voice_of_row};
-#[cfg(feature = "serde")]
-pub use program::{PROGRAM_SCHEMA_VERSION, ProgramFile};
 pub use sound::{FACTORY_SOUNDS, FactorySound};

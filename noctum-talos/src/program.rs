@@ -1,8 +1,5 @@
 //! A kit with the patterns of the sequencer.
 
-#[cfg(feature = "serde")]
-use serde::{Deserialize, Serialize};
-
 use noctum_core::sequencer::{KeySettings, Pattern, PatternBank, PatternRow, RowSettings};
 
 use crate::kit::{Kit, VOICES};
@@ -11,7 +8,7 @@ use crate::kit::{Kit, VOICES};
 /// about MIDI, for which each voice has a note of its own.
 pub const FIRST_ROW_NOTE: u8 = 36;
 
-/// A kit with the patterns that play it, as a file holds them. It is for hosts with
+/// A kit with the patterns that play it. It is for hosts with
 /// plenty of memory: the engine takes the two apart.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
@@ -66,53 +63,6 @@ pub fn free_from_keys(patterns: &mut PatternBank) {
     }
 }
 
-/// The version of a file that this build writes, and the only one it reads.
-#[cfg(feature = "serde")]
-pub const PROGRAM_SCHEMA_VERSION: u8 = 1;
-
-/// A program as a file holds it.
-#[cfg(feature = "serde")]
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ProgramFile {
-    schema_version: u8,
-    kit: Kit,
-    #[serde(default)]
-    patterns: PatternBank,
-}
-
-#[cfg(feature = "serde")]
-impl From<&Program> for ProgramFile {
-    fn from(program: &Program) -> Self {
-        Self {
-            schema_version: PROGRAM_SCHEMA_VERSION,
-            kit: program.kit,
-            patterns: program.patterns.clone(),
-        }
-    }
-}
-
-#[cfg(feature = "serde")]
-impl ProgramFile {
-    /// The program with its values in range, or `None` for a version that this build
-    /// does not know.
-    pub fn into_program(self) -> Option<Program> {
-        let Self {
-            schema_version,
-            kit,
-            mut patterns,
-        } = self;
-        if schema_version != PROGRAM_SCHEMA_VERSION {
-            return None;
-        }
-        patterns.validate();
-        free_from_keys(&mut patterns);
-        Some(Program {
-            kit: kit.validated(),
-            patterns,
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use noctum_core::sequencer::RowKind;
@@ -132,36 +82,5 @@ mod tests {
         for note in [0, 35, 44, 127] {
             assert_eq!(voice_of_row(note), None);
         }
-    }
-
-    #[cfg(feature = "serde")]
-    #[test]
-    fn a_program_comes_back_from_its_file() {
-        use noctum_core::sequencer::RunMode;
-
-        use crate::model::Model;
-
-        let mut program = Program::default();
-        program.kit.voices[2].change_model(Model::Bar);
-        program.kit.bpm = 97.5;
-        program.patterns.selected_mut().rows[3].note_steps_mut()[5].on = true;
-        let text = serde_json::to_string(&ProgramFile::from(&program)).unwrap();
-        assert!(text.contains("\"model\":\"bar\""), "{text}");
-        let read = |text: &str| {
-            serde_json::from_str::<ProgramFile>(text)
-                .unwrap()
-                .into_program()
-        };
-        assert_eq!(read(&text), Some(program.clone()));
-
-        let newer = text.replace("\"schema_version\":1", "\"schema_version\":2");
-        assert_eq!(read(&newer), None);
-
-        program.patterns.selected_mut().keys.run = RunMode::KeyStep;
-        let text = serde_json::to_string(&ProgramFile::from(&program)).unwrap();
-        assert_eq!(
-            read(&text).unwrap().patterns.selected().keys,
-            KeySettings::default()
-        );
     }
 }

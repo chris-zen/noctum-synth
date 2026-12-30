@@ -78,10 +78,6 @@ const PHASER_BOTTOM_HZ: f32 = 1_328.598;
 pub enum EffectType {
     DelayMono,
     DdlStereo,
-    #[cfg_attr(
-        feature = "serde",
-        serde(alias = "BucketBrigadeDelay", alias = "BbdDelay")
-    )]
     Bbd,
     Chorus,
     PhaserHigh,

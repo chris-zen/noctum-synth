@@ -7,6 +7,7 @@
 // A message has private fields, so it cannot be written as a literal.
 #![allow(clippy::field_reassign_with_default)]
 
+use noctum_core::sequencer::{KeySettings, RunMode};
 use noctum_protocol::format::{Error, Omissions};
 use noctum_talos::{
     FACTORY_KITS, KitParam, Model, ParamId, Program, VoiceParam,
@@ -96,6 +97,15 @@ fn parameters_keep_their_places() {
 fn the_bytes_are_those_that_were_frozen() {
     let factory = &FACTORY_KITS[0];
     assert_eq!(encode(&factory.program(), factory.name), GOLDEN);
+}
+
+/// Keys play drums here, so a pattern that waits for them would never play.
+#[test]
+fn a_program_is_read_free_from_keys() {
+    let mut program = Program::default();
+    program.patterns.selected_mut().keys.run = RunMode::KeyStep;
+    let (read, _, _) = preset::read(&encode(&program, "")).unwrap();
+    assert_eq!(read.patterns.selected().keys, KeySettings::default());
 }
 
 #[test]

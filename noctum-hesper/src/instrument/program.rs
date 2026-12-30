@@ -15,12 +15,8 @@
 use core::ops::{Deref, DerefMut};
 
 #[cfg(feature = "serde")]
-use noctum_core::sequencer::PatternBank;
-#[cfg(feature = "serde")]
 use serde::{Deserialize, Deserializer, Serialize};
 
-#[cfg(feature = "serde")]
-use crate::instrument::LayerSequence;
 use crate::instrument::{
     LayerPatch, ProgramPatterns, ProgramSequences,
     sequencer::convert::{Misfit, rev2_sequence, write_patterns},
@@ -40,16 +36,6 @@ pub const MAX_SPLIT_POINT: u8 = 120;
 ///
 /// [Prophet Rev2 range]: https://www.sequential.com/wp-content/uploads/2019/05/Prophet-Rev2-Users-Guide-1.2.2.pdf
 pub const DEFAULT_SPLIT_POINT: u8 = 60;
-
-/// Version of the stable patch-file JSON envelope.
-#[cfg(feature = "serde")]
-pub const PATCH_SCHEMA_VERSION: u8 = 2;
-
-/// The version of a file with patterns. Programs without any keep the version
-/// before, which earlier builds read. They refuse this one, where they would
-/// drop the patterns.
-#[cfg(feature = "serde")]
-const PATTERNS_SCHEMA_VERSION: u8 = 3;
 
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
@@ -85,7 +71,7 @@ pub struct Patch {
     pub split_point: u8,
 }
 
-/// A patch with its patterns, as a patch file holds them. It is for hosts with
+/// A patch with its patterns. It is for hosts with
 /// plenty of memory: the engine takes the two apart.
 #[derive(Debug, Clone, Default)]
 pub struct Program {
@@ -184,129 +170,6 @@ impl DerefMut for StoredProgram {
     }
 }
 
-/// Stable, versioned representation used for patch files.
-///
-/// Keeping this envelope in `noctum-hesper` gives the desktop app and host tools
-/// one serialization contract without coupling the crate to `serde_json`.
-#[cfg(feature = "serde")]
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PatchFile {
-    schema_version: u8,
-    mode: LayerMode,
-    split_point: u8,
-    layers: PatchFileLayers,
-}
-
-#[cfg(feature = "serde")]
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PatchFileLayers {
-    a: LayerFile,
-    b: LayerFile,
-}
-
-/// A layer in a file: the fields of its patch, and its patterns beside them.
-#[cfg(feature = "serde")]
-#[derive(Serialize, Deserialize)]
-struct LayerFile {
-    #[serde(flatten)]
-    patch: LayerPatch,
-    #[serde(default, skip_serializing_if = "PatternBank::is_empty")]
-    patterns: PatternBank,
-    /// The sequences of a file from before patterns replaced them.
-    #[serde(default, skip_serializing)]
-    sequence: Option<LayerSequence>,
-}
-
-#[cfg(feature = "serde")]
-impl LayerFile {
-    fn into_parts(self) -> (LayerPatch, PatternBank) {
-        let mut patterns = self.patterns;
-        if patterns.is_empty()
-            && let Some(mut sequence) = self.sequence
-        {
-            sequence.validate();
-            write_patterns(&sequence, self.patch.clock_divide, &mut patterns);
-        }
-        (self.patch, patterns)
-    }
-}
-
-#[cfg(feature = "serde")]
-impl From<&Program> for PatchFile {
-    fn from(program: &Program) -> Self {
-        let mut file = Self::from(&program.patch);
-        file.layers.a.patterns.clone_from(&program.patterns.layer_a);
-        file.layers.b.patterns.clone_from(&program.patterns.layer_b);
-        let ProgramPatterns { layer_a, layer_b } = &program.patterns;
-        if !(layer_a.is_empty() && layer_b.is_empty()) {
-            file.schema_version = PATTERNS_SCHEMA_VERSION;
-        }
-        file
-    }
-}
-
-/// A file without patterns.
-#[cfg(feature = "serde")]
-impl From<&Patch> for PatchFile {
-    fn from(patch: &Patch) -> Self {
-        let layer = |patch: &LayerPatch| LayerFile {
-            patch: patch.clone(),
-            patterns: PatternBank::default(),
-            sequence: None,
-        };
-        Self {
-            schema_version: PATCH_SCHEMA_VERSION,
-            mode: patch.mode,
-            split_point: patch.split_point,
-            layers: PatchFileLayers {
-                a: layer(&patch.layer_a),
-                b: layer(&patch.layer_b),
-            },
-        }
-    }
-}
-
-#[cfg(feature = "serde")]
-impl PatchFile {
-    /// Converts a supported, valid file envelope into the engine patch model,
-    /// without its patterns.
-    pub fn into_patch(self) -> Option<Patch> {
-        self.into_program().map(|program| program.patch)
-    }
-
-    /// As [`Self::into_patch`], with the patterns.
-    pub fn into_program(self) -> Option<Program> {
-        if self.split_point > MAX_SPLIT_POINT {
-            return None;
-        }
-        let (patch_a, layer_a) = self.layers.a.into_parts();
-        let (patch_b, layer_b) = self.layers.b.into_parts();
-        let mut patch = Patch::new(patch_a, patch_b, self.mode, self.split_point);
-        match self.schema_version {
-            1 => migrate_shape_mod_v1_to_v2(&mut patch),
-            PATCH_SCHEMA_VERSION | PATTERNS_SCHEMA_VERSION => {}
-            _ => return None,
-        }
-        // A file is outside input: JSON can hold any number, and one too large
-        // for `f32` arrives as infinity.
-        patch.validate();
-        let mut patterns = ProgramPatterns { layer_a, layer_b };
-        patterns.validate();
-        Some(Program { patch, patterns })
-    }
-}
-
-#[cfg(feature = "serde")]
-fn migrate_shape_mod_v1_to_v2(patch: &mut Patch) {
-    const SCALE: f32 = 99.0 / 100.0;
-    patch.layer_a.osc1.shape_mod *= SCALE;
-    patch.layer_a.osc2.shape_mod *= SCALE;
-    patch.layer_b.osc1.shape_mod *= SCALE;
-    patch.layer_b.osc2.shape_mod *= SCALE;
-}
-
 impl Patch {
     pub fn new(layer_a: LayerPatch, layer_b: LayerPatch, mode: LayerMode, split_point: u8) -> Self {
         Self {
@@ -372,36 +235,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    #[cfg(feature = "serde")]
-    use noctum_core::sequencer::{PatternEdit, RowSettings};
-
-    #[cfg(feature = "serde")]
-    use crate::instrument::PolyVelocity;
-
     use super::*;
-
-    #[cfg(feature = "serde")]
-    #[test]
-    fn a_file_with_a_sequence_loads_it_as_a_pattern() {
-        let mut stored = StoredProgram::default();
-        let sequence = stored.sequences.layer_mut(LayerId::B);
-        sequence.poly.steps[2].lanes[0].velocity = PolyVelocity::Velocity(90);
-        for step in [0, 1] {
-            sequence.poly.steps[step].lanes[0].velocity = PolyVelocity::Rest;
-        }
-        sequence.poly_length = 3;
-        let mut file = serde_json::to_value(PatchFile::from(&stored.patch)).unwrap();
-        file["layers"]["b"]["sequence"] =
-            serde_json::to_value(stored.sequences.layer(LayerId::B)).unwrap();
-        file["layers"]["a"]["sequence"] =
-            serde_json::to_value(stored.sequences.layer(LayerId::A)).unwrap();
-        let text = serde_json::to_string(&file).unwrap();
-        let read: PatchFile = serde_json::from_str(&text).unwrap();
-        let program = read.into_program().unwrap();
-        assert!(program.patterns.layer_a.is_empty());
-        assert!(!program.patterns.layer_b.is_empty());
-        assert_eq!(program.patterns, stored.into_program().patterns);
-    }
 
     #[test]
     fn default_patch_has_two_default_layers() {
@@ -499,41 +333,6 @@ mod tests {
 
     #[cfg(feature = "serde")]
     #[test]
-    fn patch_file_with_out_of_range_numbers_loads_as_a_storable_patch() {
-        let mut json = serde_json::to_value(PatchFile::from(&Patch::default())).unwrap();
-        // Too large for `f32`: serde narrows it to infinity.
-        json["layers"]["a"]["filter"]["cutoff"] = serde_json::json!(1e300);
-        json["layers"]["b"]["amplifier"]["eg_release"] = serde_json::json!(-1e9);
-
-        let patch = serde_json::from_value::<PatchFile>(json)
-            .unwrap()
-            .into_patch()
-            .unwrap();
-
-        assert_eq!(
-            patch.layer_a.filter.cutoff,
-            crate::instrument::ParamId::Filter(crate::instrument::FilterParam::Cutoff)
-                .spec()
-                .max
-        );
-        assert_eq!(
-            patch.layer_b.amplifier.eg_release,
-            crate::instrument::ParamId::Env(
-                crate::instrument::EnvId::Amp,
-                crate::instrument::EnvParam::Release
-            )
-            .spec()
-            .min
-        );
-        let mut record = [0; crate::instrument::PATCH_RECORD_SIZE];
-        assert_eq!(
-            crate::instrument::PatchRecord::encode(&patch.into(), &mut record),
-            Ok(())
-        );
-    }
-
-    #[cfg(feature = "serde")]
-    #[test]
     fn patch_serde_round_trip_preserves_both_layers() {
         let mut patch = Patch::default();
         patch.layer_a.name.push_str("Layer A").unwrap();
@@ -556,54 +355,6 @@ mod tests {
 
     #[cfg(feature = "serde")]
     #[test]
-    fn a_pattern_is_saved_with_its_layer_and_left_out_when_unused() {
-        let mut program = Program::default();
-        let json = |program: &Program| serde_json::to_string(&PatchFile::from(program)).unwrap();
-        assert!(!json(&program).contains("pattern"));
-        program
-            .patterns
-            .layer_b
-            .selected_mut()
-            .apply(PatternEdit::InsertRow {
-                row: 0,
-                settings: RowSettings::default(),
-            });
-        let value: serde_json::Value = serde_json::from_str(&json(&program)).unwrap();
-        assert!(value["layers"]["a"].get("patterns").is_none());
-        assert!(value["layers"]["b"]["patterns"].is_object());
-        assert_eq!(value["schema_version"], PATTERNS_SCHEMA_VERSION);
-        let plain = serde_json::to_value(PatchFile::from(&Program::default())).unwrap();
-        assert_eq!(plain["schema_version"], PATCH_SCHEMA_VERSION);
-        let decoded = serde_json::from_value::<PatchFile>(value).unwrap();
-        assert_eq!(decoded.into_program().unwrap().patterns, program.patterns);
-    }
-
-    #[cfg(feature = "serde")]
-    #[test]
-    fn a_file_holds_the_fields_of_the_patch_unchanged() {
-        let mut patch = Patch::default();
-        patch.layer_a.filter.cutoff = 1_234.567_8;
-        patch.layer_b.osc_mix = 0.1 + 0.2;
-        let file = serde_json::to_value(PatchFile::from(&patch)).unwrap();
-        assert_eq!(
-            file["layers"]["a"],
-            serde_json::to_value(&patch.layer_a).unwrap()
-        );
-        let decoded = serde_json::from_value::<PatchFile>(file).unwrap();
-        let decoded = decoded.into_patch().unwrap();
-        for (layer, original) in [
-            (&decoded.layer_a, &patch.layer_a),
-            (&decoded.layer_b, &patch.layer_b),
-        ] {
-            assert_eq!(
-                serde_json::to_string(layer).unwrap(),
-                serde_json::to_string(original).unwrap()
-            );
-        }
-    }
-
-    #[cfg(feature = "serde")]
-    #[test]
     fn serde_clamps_an_out_of_range_split_point() {
         let json = serde_json::to_string(&Patch::default())
             .unwrap()
@@ -612,42 +363,5 @@ mod tests {
         let decoded: Patch = serde_json::from_str(&json).unwrap();
 
         assert_eq!(decoded.split_point, MAX_SPLIT_POINT);
-    }
-
-    #[cfg(feature = "serde")]
-    #[test]
-    fn patch_file_round_trip_preserves_the_versioned_contract() {
-        let mut patch = Patch::default();
-        patch.layer_a.name.push_str("Layer A").unwrap();
-        patch.layer_b.name.push_str("Layer B").unwrap();
-        patch.mode = LayerMode::Split;
-        patch.set_split_point(48);
-
-        let json = serde_json::to_string(&PatchFile::from(&patch)).unwrap();
-        let decoded = serde_json::from_str::<PatchFile>(&json)
-            .unwrap()
-            .into_patch()
-            .unwrap();
-
-        assert_eq!(decoded.layer_a.name, patch.layer_a.name);
-        assert_eq!(decoded.layer_b.name, patch.layer_b.name);
-        assert_eq!(decoded.mode, patch.mode);
-        assert_eq!(decoded.split_point, patch.split_point);
-    }
-
-    #[cfg(feature = "serde")]
-    #[test]
-    fn patch_file_v1_migrates_shape_mod_onto_percent_scale() {
-        let mut patch = Patch::default();
-        patch.layer_a.osc1.shape_mod = 50.0 / 99.0;
-        patch.layer_a.osc2.shape_mod = 1.0;
-        let mut file = PatchFile::from(&patch);
-        file.schema_version = 1;
-        file.layers.a.patch.osc1.shape_mod = 50.0 / 99.0;
-        file.layers.a.patch.osc2.shape_mod = 1.0;
-
-        let decoded = file.into_patch().unwrap();
-        assert!((decoded.layer_a.osc1.shape_mod - 0.5).abs() < 1.0e-6);
-        assert!((decoded.layer_a.osc2.shape_mod - 0.99).abs() < 1.0e-6);
     }
 }

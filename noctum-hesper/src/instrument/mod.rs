@@ -99,8 +99,6 @@ pub use patch_storage::{PATCH_RECORD_SIZE, PatchRecord, PatchRecordError};
 pub use patterns::{ProgramPatterns, RecordedKey};
 pub use positions::PARAM_POSITIONS;
 pub use program::{LayerId, LayerMode, MAX_SPLIT_POINT, Patch, Program, StoredProgram};
-#[cfg(feature = "serde")]
-pub use program::{PATCH_SCHEMA_VERSION, PatchFile};
 pub use sequencer::model::{
     GatedDestination, GatedSequence, GatedSequencerMode, GatedStep, GatedTrack, LayerSequence,
     POLY_STEP_COUNT, PolyLaneStep, PolyNote, PolySequence, PolyStep, PolyVelocity,

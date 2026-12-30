@@ -87,8 +87,6 @@ pub use patch::{
     ModDestination, ModEnvelopePatch, ModSlot, ModSource, Patch, PlayMode, PlayPatch,
     ResonatorEngine, ResonatorPatch, ReverbPatch, lfo_wave_name,
 };
-#[cfg(feature = "serde")]
-pub use patch::{PATCH_SCHEMA_VERSION, PatchFile, TIMBRES_SCHEMA_VERSION};
 pub use pattern_target::{PATTERN_TARGETS, pattern_target, pattern_target_index};
 pub use program::Program;
 pub use record::{

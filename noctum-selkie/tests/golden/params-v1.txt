@@ -1,10 +1,9 @@
-schema_version 1
-0	exciter_engine	Exciter	Choice[Saw=saw|Noise=noise|Mallet=mallet|FM=fm|Wavetable=wavetable|Additive=additive]	0..5	default 1	patch 0
+0	exciter_engine	Exciter	Choice[Saw|Noise|Mallet|FM|Wavetable|Additive]	0..5	default 1	patch 0
 1	exciter_colour	Colour	Amount	0..1	default 0.7	patch 0.03125
 2	exciter_shape	Shape	Amount	0..1	default 1	patch 0.046875
 3	exciter_contour	Contour	Amount	0..1	default 0.1	patch 0.0625
 4	exciter_level	Exciter Level	Amount	0..1	default 1	patch 0.078125
-5	resonator_engine	Resonator	Choice[Dry=dry|String=string|Modal=modal|Filter=filter|Comb=comb|Tube=tube]	0..5	default 1	patch 0
+5	resonator_engine	Resonator	Choice[Dry|String|Modal|Filter|Comb|Tube]	0..5	default 1	patch 0
 6	resonator_structure	Structure	Amount	0..1	default 0	patch 0.109375
 7	resonator_brightness	Brightness	Amount	0..1	default 0.6	patch 0.125
 8	resonator_damping	Damping	Amount	0..1	default 0.35	patch 0.140625
@@ -13,61 +12,61 @@ schema_version 1
 11	play_legato	Legato	Toggle	0..1	default 0	patch 1
 12	play_damper	Damper	Amount	0..1	default 0.62	patch 0.203125
 13	lfo_rate	LFO Rate	Amount	0..1	default 0.7	patch 0.21875
-14	lfo_wave	LFO Wave	Choice[Triangle=Triangle|Saw=Saw|Reverse Saw=ReverseSaw|Square=Square|Random=SampleAndHold]	0..4	default 0	patch 3
+14	lfo_wave	LFO Wave	Choice[Triangle|Saw|Reverse Saw|Square|Random]	0..4	default 0	patch 3
 15	lfo_retrigger	LFO Retrigger	Toggle	0..1	default 1	patch 0
 16	env_attack	Env Attack	Amount	0..1	default 0	patch 0.265625
 17	env_decay	Env Decay	Amount	0..1	default 0.6	patch 0.28125
 18	env_sustain	Env Sustain	Amount	0..1	default 0	patch 0.296875
 19	env_release	Env Release	Amount	0..1	default 0.5	patch 0.3125
 20	arp_enabled	Arpeggiator	Toggle	0..1	default 0	patch 1
-21	arp_mode	Arp Mode	Choice[Up=Up|Down=Down|Up-Down=UpDown|Assign=Assign|Random=Random]	0..4	default 0	patch 2
+21	arp_mode	Arp Mode	Choice[Up|Down|Up-Down|Assign|Random]	0..4	default 0	patch 2
 22	arp_range	Arp Range	Choice[1 Oct|2 Oct|3 Oct]	0..2	default 0	patch 1
 23	arp_repeats	Arp Repeats	Choice[1x|2x|3x]	0..2	default 0	patch 2
 24	arp_relatch	Arp Relatch	Toggle	0..1	default 0	patch 1
 25	arp_hold	Arp Hold	Toggle	0..1	default 0	patch 1
 26	bpm	BPM	Bpm	30..250	default 120	patch 93
-27	clock_divide	Division	Choice[1/2=Half|1/4=Quarter|1/8=Eighth|1/8 Half=EighthHalfSwing|1/8 Swing=EighthSwing|1/8 Trip=EighthTriplet|1/16=Sixteenth|1/16 Half=SixteenthHalfSwing|1/16 Swing=SixteenthSwing|1/16 Trip=SixteenthTriplet|1/32=ThirtySecond|1/32 Trip=ThirtySecondTriplet|1/64 Trip=SixtyFourthTriplet]	0..12	default 2	patch 4
+27	clock_divide	Division	Choice[1/2|1/4|1/8|1/8 Half|1/8 Swing|1/8 Trip|1/16|1/16 Half|1/16 Swing|1/16 Trip|1/32|1/32 Trip|1/64 Trip]	0..12	default 2	patch 4
 28	delay_mix	Delay Mix	Amount	0..1	default 0	patch 0.453125
 29	delay_time	Delay Time	Amount	0..1	default 0.6	patch 0.46875
-30	delay_sync	Delay Sync	Choice[Off=off|1/1=whole|1/2 Dot=half_dotted|1/2=half|1/4 Dot=quarter_dotted|1/4=quarter|1/2 Trip=half_triplet|1/8 Dot=eighth_dotted|1/8=eighth|1/8 Trip=eighth_triplet|1/16 Dot=sixteenth_dotted|1/16=sixteenth]	0..11	default 0	patch 9
+30	delay_sync	Delay Sync	Choice[Off|1/1|1/2 Dot|1/2|1/4 Dot|1/4|1/2 Trip|1/8 Dot|1/8|1/8 Trip|1/16 Dot|1/16]	0..11	default 0	patch 9
 31	delay_feedback	Delay Feedback	Amount	0..1	default 0.4	patch 0.5
 32	delay_tone	Delay Tone	Amount	0..1	default 0.6	patch 0.515625
 33	reverb_mix	Reverb Mix	Amount	0..1	default 0	patch 0.53125
 34	reverb_decay	Reverb Decay	Amount	0..1	default 0.5	patch 0.546875
 35	reverb_tone	Reverb Tone	Amount	0..1	default 0.56	patch 0.5625
-36	mod1_source	Mod 1 Source	Choice[Off=off|LFO=lfo|Envelope=envelope|Velocity=velocity|Mod Wheel=mod_wheel|Aftertouch=aftertouch|LFO 2=lfo_2|Envelope 2=envelope_2]	0..7	default 0	patch 2
-37	mod1_destination	Mod 1 Destination	Choice[Colour=exciter_colour|Shape=exciter_shape|Contour=exciter_contour|Structure=resonator_structure|Brightness=resonator_brightness|Damping=resonator_damping|Pitch=pitch|Level=level]	0..7	default 0	patch 3
+36	mod1_source	Mod 1 Source	Choice[Off|LFO|Envelope|Velocity|Mod Wheel|Aftertouch|LFO 2|Envelope 2]	0..7	default 0	patch 2
+37	mod1_destination	Mod 1 Destination	Choice[Colour|Shape|Contour|Structure|Brightness|Damping|Pitch|Level]	0..7	default 0	patch 3
 38	mod1_amount	Mod 1 Amount	Bipolar	-1..1	default 0	patch -0.609375
-39	mod2_source	Mod 2 Source	Choice[Off=off|LFO=lfo|Envelope=envelope|Velocity=velocity|Mod Wheel=mod_wheel|Aftertouch=aftertouch|LFO 2=lfo_2|Envelope 2=envelope_2]	0..7	default 0	patch 5
-40	mod2_destination	Mod 2 Destination	Choice[Colour=exciter_colour|Shape=exciter_shape|Contour=exciter_contour|Structure=resonator_structure|Brightness=resonator_brightness|Damping=resonator_damping|Pitch=pitch|Level=level]	0..7	default 0	patch 6
+39	mod2_source	Mod 2 Source	Choice[Off|LFO|Envelope|Velocity|Mod Wheel|Aftertouch|LFO 2|Envelope 2]	0..7	default 0	patch 5
+40	mod2_destination	Mod 2 Destination	Choice[Colour|Shape|Contour|Structure|Brightness|Damping|Pitch|Level]	0..7	default 0	patch 6
 41	mod2_amount	Mod 2 Amount	Bipolar	-1..1	default 0	patch 0.65625
-42	mod3_source	Mod 3 Source	Choice[Off=off|LFO=lfo|Envelope=envelope|Velocity=velocity|Mod Wheel=mod_wheel|Aftertouch=aftertouch|LFO 2=lfo_2|Envelope 2=envelope_2]	0..7	default 0	patch 3
-43	mod3_destination	Mod 3 Destination	Choice[Colour=exciter_colour|Shape=exciter_shape|Contour=exciter_contour|Structure=resonator_structure|Brightness=resonator_brightness|Damping=resonator_damping|Pitch=pitch|Level=level]	0..7	default 0	patch 2
+42	mod3_source	Mod 3 Source	Choice[Off|LFO|Envelope|Velocity|Mod Wheel|Aftertouch|LFO 2|Envelope 2]	0..7	default 0	patch 3
+43	mod3_destination	Mod 3 Destination	Choice[Colour|Shape|Contour|Structure|Brightness|Damping|Pitch|Level]	0..7	default 0	patch 2
 44	mod3_amount	Mod 3 Amount	Bipolar	-1..1	default 0	patch -0.703125
-45	mod4_source	Mod 4 Source	Choice[Off=off|LFO=lfo|Envelope=envelope|Velocity=velocity|Mod Wheel=mod_wheel|Aftertouch=aftertouch|LFO 2=lfo_2|Envelope 2=envelope_2]	0..7	default 0	patch 1
-46	mod4_destination	Mod 4 Destination	Choice[Colour=exciter_colour|Shape=exciter_shape|Contour=exciter_contour|Structure=resonator_structure|Brightness=resonator_brightness|Damping=resonator_damping|Pitch=pitch|Level=level]	0..7	default 0	patch 5
+45	mod4_source	Mod 4 Source	Choice[Off|LFO|Envelope|Velocity|Mod Wheel|Aftertouch|LFO 2|Envelope 2]	0..7	default 0	patch 1
+46	mod4_destination	Mod 4 Destination	Choice[Colour|Shape|Contour|Structure|Brightness|Damping|Pitch|Level]	0..7	default 0	patch 5
 47	mod4_amount	Mod 4 Amount	Bipolar	-1..1	default 0	patch 0.75
-48	mod5_source	Mod 5 Source	Choice[Off=off|LFO=lfo|Envelope=envelope|Velocity=velocity|Mod Wheel=mod_wheel|Aftertouch=aftertouch|LFO 2=lfo_2|Envelope 2=envelope_2]	0..7	default 0	patch 4
-49	mod5_destination	Mod 5 Destination	Choice[Colour=exciter_colour|Shape=exciter_shape|Contour=exciter_contour|Structure=resonator_structure|Brightness=resonator_brightness|Damping=resonator_damping|Pitch=pitch|Level=level]	0..7	default 0	patch 1
+48	mod5_source	Mod 5 Source	Choice[Off|LFO|Envelope|Velocity|Mod Wheel|Aftertouch|LFO 2|Envelope 2]	0..7	default 0	patch 4
+49	mod5_destination	Mod 5 Destination	Choice[Colour|Shape|Contour|Structure|Brightness|Damping|Pitch|Level]	0..7	default 0	patch 1
 50	mod5_amount	Mod 5 Amount	Bipolar	-1..1	default 0	patch -0.796875
-51	mod6_source	Mod 6 Source	Choice[Off=off|LFO=lfo|Envelope=envelope|Velocity=velocity|Mod Wheel=mod_wheel|Aftertouch=aftertouch|LFO 2=lfo_2|Envelope 2=envelope_2]	0..7	default 0	patch 2
-52	mod6_destination	Mod 6 Destination	Choice[Colour=exciter_colour|Shape=exciter_shape|Contour=exciter_contour|Structure=resonator_structure|Brightness=resonator_brightness|Damping=resonator_damping|Pitch=pitch|Level=level]	0..7	default 0	patch 4
+51	mod6_source	Mod 6 Source	Choice[Off|LFO|Envelope|Velocity|Mod Wheel|Aftertouch|LFO 2|Envelope 2]	0..7	default 0	patch 2
+52	mod6_destination	Mod 6 Destination	Choice[Colour|Shape|Contour|Structure|Brightness|Damping|Pitch|Level]	0..7	default 0	patch 4
 53	mod6_amount	Mod 6 Amount	Bipolar	-1..1	default 0	patch 0.84375
-54	mod7_source	Mod 7 Source	Choice[Off=off|LFO=lfo|Envelope=envelope|Velocity=velocity|Mod Wheel=mod_wheel|Aftertouch=aftertouch|LFO 2=lfo_2|Envelope 2=envelope_2]	0..7	default 0	patch 5
-55	mod7_destination	Mod 7 Destination	Choice[Colour=exciter_colour|Shape=exciter_shape|Contour=exciter_contour|Structure=resonator_structure|Brightness=resonator_brightness|Damping=resonator_damping|Pitch=pitch|Level=level]	0..7	default 0	patch 7
+54	mod7_source	Mod 7 Source	Choice[Off|LFO|Envelope|Velocity|Mod Wheel|Aftertouch|LFO 2|Envelope 2]	0..7	default 0	patch 5
+55	mod7_destination	Mod 7 Destination	Choice[Colour|Shape|Contour|Structure|Brightness|Damping|Pitch|Level]	0..7	default 0	patch 7
 56	mod7_amount	Mod 7 Amount	Bipolar	-1..1	default 0	patch -0.890625
-57	mod8_source	Mod 8 Source	Choice[Off=off|LFO=lfo|Envelope=envelope|Velocity=velocity|Mod Wheel=mod_wheel|Aftertouch=aftertouch|LFO 2=lfo_2|Envelope 2=envelope_2]	0..7	default 0	patch 3
-58	mod8_destination	Mod 8 Destination	Choice[Colour=exciter_colour|Shape=exciter_shape|Contour=exciter_contour|Structure=resonator_structure|Brightness=resonator_brightness|Damping=resonator_damping|Pitch=pitch|Level=level]	0..7	default 0	patch 3
+57	mod8_source	Mod 8 Source	Choice[Off|LFO|Envelope|Velocity|Mod Wheel|Aftertouch|LFO 2|Envelope 2]	0..7	default 0	patch 3
+58	mod8_destination	Mod 8 Destination	Choice[Colour|Shape|Contour|Structure|Brightness|Damping|Pitch|Level]	0..7	default 0	patch 3
 59	mod8_amount	Mod 8 Amount	Bipolar	-1..1	default 0	patch 0.9375
 60	lfo_clock_sync	LFO Clock Sync	Toggle	0..1	default 0	patch 1
-61	lfo_sync_division	LFO Length	Choice[32 Steps=Steps32|16 Steps=Steps16|8 Steps=Steps8|6 Steps=Steps6|4 Steps=Steps4|3 Steps=Steps3|2 Steps=Steps2|1.5 Steps=StepsOneAndHalf|1 Step=Step1|2/3 Step=StepTwoThirds|1/2 Step=StepOneHalf|1/3 Step=StepOneThird|1/4 Step=StepOneQuarter|1/6 Step=StepOneSixth|1/8 Step=StepOneEighth|1/16 Step=StepOneSixteenth]	0..15	default 8	patch 6
+61	lfo_sync_division	LFO Length	Choice[32 Steps|16 Steps|8 Steps|6 Steps|4 Steps|3 Steps|2 Steps|1.5 Steps|1 Step|2/3 Step|1/2 Step|1/3 Step|1/4 Step|1/6 Step|1/8 Step|1/16 Step]	0..15	default 8	patch 6
 62	saw_scrape	Saw Scrape	Amount	0..1	default 0	patch 0.578125
 63	saw_width	Saw Width	Amount	0..1	default 0	patch 0.59375
 64	noise_density	Noise Density	Amount	0..1	default 1	patch 0.609375
 65	mallet_weight	Mallet Weight	Bipolar	-1..1	default 0	patch -0.625
 66	fm_fine	FM Fine	Bipolar	-1..1	default 0	patch 0.640625
 67	fm_feedback	FM Feedback	Amount	0..1	default 0	patch 0.65625
-68	wavetable_bank	Wavetable Bank	Choice[Mixed=mixed|Sweep=sweep|Sparse=sparse]	0..2	default 0	patch 2
+68	wavetable_bank	Wavetable Bank	Choice[Mixed|Sweep|Sparse]	0..2	default 0	patch 2
 69	wavetable_detune	Wavetable Detune	Amount	0..1	default 0	patch 0.671875
 70	additive_partials	Additive Partials	Amount	0..1	default 1	patch 0.6875
 71	additive_odd_even	Additive Odd/Even	Bipolar	-1..1	default 0	patch -0.703125
@@ -75,9 +74,9 @@ schema_version 1
 73	string_pickup	String Pickup	Amount	0..1	default 0	patch 0.734375
 74	modal_strike	Modal Strike	Bipolar	-1..1	default 0	patch -0.75
 75	modal_pickup	Modal Pickup	Amount	0..1	default 0	patch 0.765625
-76	filter_mode	Filter Mode	Choice[Low=low|Band=band|High=high]	0..2	default 0	patch 1
+76	filter_mode	Filter Mode	Choice[Low|Band|High]	0..2	default 0	patch 1
 77	filter_drive	Filter Drive	Amount	0..1	default 0	patch 0.78125
-78	comb_polarity	Comb Polarity	Choice[Positive=positive|Negative=negative]	0..1	default 0	patch 1
+78	comb_polarity	Comb Polarity	Choice[Positive|Negative]	0..1	default 0	patch 1
 79	comb_tuning	Comb Tuning	Bipolar	-1..1	default 0	patch -0.796875
 80	tube_breath	Tube Breath	Bipolar	-1..1	default 0	patch 0.8125
 81	tube_reed	Tube Reed	Bipolar	-1..1	default 0	patch -0.828125
@@ -100,7 +99,7 @@ schema_version 1
 98	mod6_enabled	Mod 6 On	Toggle	0..1	default 1	patch 0
 99	mod7_enabled	Mod 7 On	Toggle	0..1	default 1	patch 0
 100	mod8_enabled	Mod 8 On	Toggle	0..1	default 1	patch 0
-101	play_mode	Play Mode	Choice[Mono=mono|Poly=poly]	0..1	default 0	patch 1
+101	play_mode	Play Mode	Choice[Mono|Poly]	0..1	default 0	patch 1
 102	unison_voices	Unison	Choice[1|2|3|4|5|6|7|8|9|10|11|12|13|14|15|16]	0..15	default 0	patch 2
 103	unison_detune	Unison Detune	Amount	0..1	default 0.2	patch 0.328125
 104	voice_spread	Voice Spread	Amount	0..1	default 0	patch 0.359375

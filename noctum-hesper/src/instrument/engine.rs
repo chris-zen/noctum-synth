@@ -3254,16 +3254,6 @@ mod tests {
         assert!(from_program != play(&mut at_quarter));
     }
 
-    #[test]
-    #[cfg(feature = "serde")]
-    fn legacy_bucket_brigade_names_load_but_new_saves_use_bbd() {
-        for legacy in ["\"BbdDelay\"", "\"BucketBrigadeDelay\""] {
-            let effect_type: EffectType = serde_json::from_str(legacy).unwrap();
-            assert_eq!(effect_type, EffectType::Bbd);
-        }
-        assert_eq!(serde_json::to_string(&EffectType::Bbd).unwrap(), "\"Bbd\"");
-    }
-
     #[cfg(feature = "profiling")]
     #[test]
     fn profiled_render_balances_every_stage_boundary() {
