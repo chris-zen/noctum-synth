@@ -577,6 +577,12 @@ fn errno_of(msg: &str) -> Option<i32> {
         .ok()
 }
 
+/// Whether the PCM takes a period within `patience`. An error counts as yes, for
+/// the write to tell what it is.
+fn has_room(pcm: &PCM, patience: Duration) -> bool {
+    pcm.wait(Some(patience.as_millis() as u32)).unwrap_or(true)
+}
+
 /// An open playback PCM and which output it is.
 struct Sink {
     pcm: PCM,
@@ -628,6 +634,8 @@ fn run_audio_loop(
     let mut sink: Option<Sink> = None;
     let mut gain = 0.0f32;
     let mut next_open = Instant::now();
+    // Whether the USB host has stopped taking the audio.
+    let mut unread = false;
     let mut warned_for: Option<AudioOutput> = None;
     let mut feed = Feed::default();
     let mut meter = vec![(0.0f32, 0.0f32); period_frames as usize];
@@ -865,7 +873,16 @@ fn run_audio_loop(
 
         let usb = active.kind == AudioOutput::Usb;
         let mut failed = false;
-        match writer.write(&active.pcm, active.format, &float_buf) {
+        // A write would block for seconds while the USB host records nothing,
+        // and no command would be taken: the period is left out instead. Once
+        // it has been, waiting one period keeps the engine in real time.
+        unread = usb && !has_room(&active.pcm, if unread { pace } else { pace * 4 });
+        let written = if unread {
+            Ok(0)
+        } else {
+            writer.write(&active.pcm, active.format, &float_buf)
+        };
+        match written {
             Ok(_) => {}
             Err(msg) => match errno_of(&msg) {
                 Some(libc::EPIPE) => {
