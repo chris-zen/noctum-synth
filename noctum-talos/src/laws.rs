@@ -87,7 +87,7 @@ impl Hit {
                 decay_seconds: between(0.05, 0.9, decay),
                 drop: first * velocity,
                 drive: between(1.0, 9.0, shape),
-                click: second,
+                click: second * (1.0 + 2.0 * shape * shape),
                 click_hz: between(1_200.0, 6_000.0, bright),
                 lowpass_hz: between(500.0, 14_000.0, bright),
             }),
@@ -113,7 +113,7 @@ impl Hit {
                 crowd: (2.0 * shape - 1.0).max(0.0),
                 tail_seconds: between(0.03, 0.6, decay),
                 tail: 0.25 + 0.75 * second,
-                air: between(0.08, 0.9, bright),
+                air: 0.08 + 0.82 * libm::powf(bright, 1.6),
             }),
             Model::Hat => Drum::Hat(HatSettings {
                 frequency_hz: pitch(420.0, 1_240.0),
@@ -179,7 +179,7 @@ impl Hit {
                             mass: between(0.05, 0.01, second),
                             return_hz: between(9.0, 60.0, second),
                             gap: between(0.000_01, 0.000_08, second),
-                            level: 1.8 * first,
+                            level: 1.8 * libm::powf(first, 1.6),
                             // Wires lie tight; what hangs loose is a chain.
                             ring: (1.0 - second / 0.6).max(0.0),
                         },
@@ -218,10 +218,10 @@ impl Hit {
                 )
             }
             Model::Plate => {
-                let loose = if second > 0.02 {
+                let loose = if second > 0.0 {
                     LooseParts {
                         count: 2 + (5.0 * second) as usize,
-                        mass: 0.037_5,
+                        mass: 0.037_5 * (10.0 * second).min(1.0),
                         return_hz: 14.0,
                         gap: 0.000_02,
                         level: 0.72 * second,
@@ -251,12 +251,13 @@ impl Hit {
                 let count = between(2.0, 150.0, first);
                 let lowest_hz = pitch(350.0, 2_600.0);
                 let seconds = between(0.004, 0.6, second);
-                let ring_seconds = between(0.05, 0.004, shape) * between(0.5, 2.0, decay);
+                let ring_seconds = between(0.05, 0.004, shape) * between(0.25, 16.0, decay);
                 Drum::Cloud(CloudSettings {
                     kind: ParticleKind::Bubble {
                         rise: 0.05 + 0.35 * (1.0 - shape),
                         first: 0.3,
                         others: 0.8,
+                        onset_periods: 0.35,
                     },
                     count: count as u16,
                     timing: CloudTiming::Rush { seconds },
@@ -268,7 +269,9 @@ impl Hit {
                 })
             }
             Model::Bubbles => {
-                let count = 1.0 + 44.0 * shape * shape;
+                // Near one bubble, Scatter brings a few more, so that it has something to spread.
+                let company = 3.0 * second * (1.0 - 5.0 * shape).max(0.0);
+                let count = 1.0 + company + 44.0 * shape * shape;
                 let lowest_hz = pitch(42.0, 420.0);
                 let seconds = between(0.02, 0.9, second);
                 let ring_seconds = between(0.03, 0.4, decay);
@@ -277,6 +280,7 @@ impl Hit {
                         rise: 1.1 * first,
                         first: 0.0,
                         others: 0.55,
+                        onset_periods: 0.35 * libm::exp2f(-3.0 * (bright - 0.2)),
                     },
                     count: count as u16,
                     timing: CloudTiming::Rush { seconds },
@@ -305,7 +309,7 @@ impl Hit {
                         .min(2.2 / libm::sqrtf(at_once)),
                     shell: Some(Shell {
                         frequency_hz: pitch(260.0, 2_200.0),
-                        amount: second,
+                        amount: libm::sqrtf(second),
                     }),
                 })
             }
@@ -458,6 +462,23 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn scatter_gives_a_single_bubble_company() {
+        let count = |scatter, shape| {
+            let knobs = Knobs {
+                shape,
+                own: [0.0, scatter],
+                ..Model::Bubbles.default_knobs()
+            };
+            match Hit::new(Model::Bubbles, knobs, 1.0, 0.0).drum {
+                Drum::Cloud(settings) => settings.count,
+                _ => unreachable!(),
+            }
+        };
+        assert_eq!([count(0.0, 0.0), count(1.0, 0.0)], [1, 4]);
+        assert_eq!(count(1.0, 0.5), count(0.0, 0.5));
     }
 
     #[test]

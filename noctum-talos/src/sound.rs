@@ -28,12 +28,12 @@ pub const FACTORY_SOUNDS: [FactorySound; 3 * Model::ALL.len()] = [
     FactorySound::new(
         Model::Kick,
         "Tight club",
-        Knobs::new(0.36, 0.38, 0.62, 0.30, [0.55, 0.45]),
+        Knobs::new(0.36, 0.38, 0.62, 0.30, [0.55, 0.381]),
     ),
     FactorySound::new(
         Model::Kick,
         "Long 808",
-        Knobs::new(0.26, 0.86, 0.35, 0.12, [0.30, 0.12]),
+        Knobs::new(0.26, 0.86, 0.35, 0.12, [0.30, 0.117]),
     ),
     FactorySound::new(
         Model::Kick,
@@ -58,17 +58,17 @@ pub const FACTORY_SOUNDS: [FactorySound; 3 * Model::ALL.len()] = [
     FactorySound::new(
         Model::Clap,
         "Classic",
-        Knobs::new(0.38, 0.38, 0.50, 0.35, [0.25, 0.45]),
+        Knobs::new(0.38, 0.38, 0.3989, 0.35, [0.25, 0.45]),
     ),
     FactorySound::new(
         Model::Clap,
         "Loose crowd",
-        Knobs::new(0.50, 0.55, 0.60, 0.95, [1.00, 0.60]),
+        Knobs::new(0.50, 0.55, 0.4896, 0.95, [1.00, 0.60]),
     ),
     FactorySound::new(
         Model::Clap,
         "Dry snap",
-        Knobs::new(0.85, 0.05, 0.75, 0.05, [0.00, 0.10]),
+        Knobs::new(0.85, 0.05, 0.6503, 0.05, [0.00, 0.10]),
     ),
     FactorySound::new(
         Model::Hat,
@@ -133,17 +133,17 @@ pub const FACTORY_SOUNDS: [FactorySound; 3 * Model::ALL.len()] = [
     FactorySound::new(
         Model::Wires,
         "Snare",
-        Knobs::new(0.45, 0.28, 0.65, 0.25, [0.65, 0.85]),
+        Knobs::new(0.45, 0.28, 0.65, 0.25, [0.7640, 0.85]),
     ),
     FactorySound::new(
         Model::Wires,
         "Loose chains",
-        Knobs::new(0.15, 0.60, 0.45, 0.40, [0.90, 0.05]),
+        Knobs::new(0.15, 0.60, 0.45, 0.40, [0.9363, 0.05]),
     ),
     FactorySound::new(
         Model::Wires,
         "Piccolo edge",
-        Knobs::new(0.95, 0.15, 0.95, 0.85, [0.90, 1.00]),
+        Knobs::new(0.95, 0.15, 0.95, 0.85, [0.9363, 1.00]),
     ),
     FactorySound::new(
         Model::Bar,
@@ -178,17 +178,17 @@ pub const FACTORY_SOUNDS: [FactorySound; 3 * Model::ALL.len()] = [
     FactorySound::new(
         Model::Drops,
         "Few drips",
-        Knobs::new(0.40, 0.60, 0.30, 0.05, [0.12, 0.60]),
+        Knobs::new(0.40, 0.36668, 0.30, 0.05, [0.12, 0.60]),
     ),
     FactorySound::new(
         Model::Drops,
         "Splash",
-        Knobs::new(0.45, 0.40, 0.85, 0.90, [0.90, 0.45]),
+        Knobs::new(0.45, 0.29994, 0.85, 0.90, [0.90, 0.45]),
     ),
     FactorySound::new(
         Model::Drops,
         "Tight tick",
-        Knobs::new(0.90, 0.20, 0.60, 0.75, [0.45, 0.05]),
+        Knobs::new(0.90, 0.23332, 0.60, 0.75, [0.45, 0.05]),
     ),
     FactorySound::new(
         Model::Bubbles,
@@ -208,17 +208,17 @@ pub const FACTORY_SOUNDS: [FactorySound; 3 * Model::ALL.len()] = [
     FactorySound::new(
         Model::Grains,
         "Shaker",
-        Knobs::new(0.50, 0.28, 0.50, 0.15, [0.75, 0.05]),
+        Knobs::new(0.50, 0.28, 0.50, 0.15, [0.75, 0.0025]),
     ),
     FactorySound::new(
         Model::Grains,
         "Gravel",
-        Knobs::new(0.40, 0.60, 0.60, 1.00, [0.35, 0.15]),
+        Knobs::new(0.40, 0.60, 0.60, 1.00, [0.35, 0.0225]),
     ),
     FactorySound::new(
         Model::Grains,
         "Gourd",
-        Knobs::new(0.45, 0.35, 0.50, 0.40, [0.60, 0.95]),
+        Knobs::new(0.45, 0.35, 0.50, 0.40, [0.60, 0.9025]),
     ),
 ];
 

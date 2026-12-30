@@ -55,6 +55,8 @@ pub enum ParticleKind {
         first: f32,
         /// Level of the others at most, over the first.
         others: f32,
+        /// How many of its periods the first one takes to rise.
+        onset_periods: f32,
     },
     /// A click with a pitch, as loud as chance has it, in the middle.
     Grain,
@@ -283,6 +285,7 @@ impl Emission {
                 rise: bubble_rise,
                 first,
                 others,
+                onset_periods,
             } => {
                 hz = pitch(random.f32() * if is_first { first } else { 1.0 });
                 let lower = lowest_hz / hz;
@@ -304,7 +307,7 @@ impl Emission {
                 } else {
                     0.7 * (2.0 * random.f32() - 1.0)
                 };
-                attack = (0.35 / hz).max(0.0004);
+                attack = (if is_first { onset_periods } else { 0.35 } / hz).max(0.0004);
                 phase = 0.0;
             }
             ParticleKind::Grain => {
@@ -385,6 +388,7 @@ mod tests {
             rise: 0.3,
             first: 0.0,
             others: 0.6,
+            onset_periods: 0.35,
         },
         count: 30,
         timing: CloudTiming::Rush { seconds: 0.3 },
