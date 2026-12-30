@@ -55,7 +55,8 @@ own. All go from 0 to 1.
 - **Analog** models are oscillators and noise under envelopes. A new hit replaces the
   one before it.
 - **Modal** models are a body whose modes ring. A new hit strikes the body as it is,
-  and velocity is the force of the blow, which also bends or opens the sound.
+  and velocity is the force of the blow, which also bends or opens the sound. A softer
+  blow on a bar is also a softer mallet.
 - **Particle** models let many short sounds go. A new hit adds its own.
 
 A hit takes the knobs of its voice at that moment; level, pan and drive also move what

@@ -29,7 +29,7 @@ patterns, pads, MIDI -> 8 voices (model, drive, level, pan) -> Drive -> + -> Lev
 
 - **Analog** drums are oscillators and noise. A new hit replaces the one before it.
 - **Modal** drums are bodies that ring. A new hit strikes the body as it is, so fast hits
-  add up.
+  add up. On a Bar, a softer hit is also a softer mallet.
 - **Particle** drums are clouds of small sounds, different at every hit.
 
 ## Knobs of a voice

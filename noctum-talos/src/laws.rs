@@ -20,6 +20,35 @@ const WIRES_AT_END: f32 = 2.2;
 const SHORTEST_DELAY_SECONDS: f32 = 0.02;
 pub(crate) const LONGEST_DELAY_SECONDS: f32 = 2.0;
 
+/// A blow of half a sine leaves out a mode whose period is two thirds of the contact,
+/// or less by steps; this keeps the lowest one well clear of that.
+const LONGEST_CONTACT_PERIODS: f32 = 0.9;
+/// How many times longer, in octaves, the softest blow on a bar touches.
+const SOFT_HIT_OCTAVES: f32 = 1.5;
+
+/// `seconds`, bent smoothly to stay under the longest contact at `hz`.
+fn not_over(seconds: f32, hz: f32) -> f32 {
+    let share = seconds * hz / LONGEST_CONTACT_PERIODS;
+    seconds / libm::powf(1.0 + share * share * share * share, 0.25)
+}
+
+/// What evens out the loudness of the models, and of bars and bells over their Tune.
+fn trim_db(model: Model, knobs: Knobs) -> f32 {
+    let high = knobs.tune - 0.5;
+    match model {
+        Model::Kick | Model::Tom => -2.0,
+        // Their loudest sounds are at their peak already.
+        Model::Snare | Model::Drops => 0.0,
+        Model::Grains => 1.0,
+        Model::Clap => 2.0,
+        Model::Skin | Model::Wires => 3.0,
+        // Wood is short, and so quieter than metal and glass.
+        Model::Bar => -1.0 + 6.0 * (1.0 - 2.0 * knobs.shape).max(0.0) - 5.0 * high,
+        Model::Bell => -6.0 * high,
+        Model::Hat | Model::Plate | Model::Bubbles => 0.0,
+    }
+}
+
 /// A hit, ready to play.
 pub(crate) struct Hit {
     pub drum: Drum,
@@ -123,7 +152,7 @@ impl Hit {
                         ring_seconds: between(0.12, 2.2, decay),
                         damping_hz: frequency_hz * between(0.8, 8.0, color),
                         tilt: 0.15 * (color - 0.5),
-                        contact_seconds: between(0.004_5, 0.000_18, second),
+                        contact_seconds: not_over(between(0.004_5, 0.000_18, second), frequency_hz),
                         tension: 4.0 * first * first,
                         bloom: 0.0,
                         loose: LooseParts::default(),
@@ -177,7 +206,11 @@ impl Hit {
                             * between(0.7, 20.0, metal)
                             * between(0.4, 2.5, color),
                         tilt: 0.25 * (color - 0.3) + 0.2 * glass,
-                        contact_seconds: between(0.002, 0.000_08, second),
+                        contact_seconds: not_over(
+                            between(0.002, 0.000_08, second)
+                                * libm::exp2f(SOFT_HIT_OCTAVES * (1.0 - velocity)),
+                            frequency_hz,
+                        ),
                         tension: 0.0,
                         bloom: 0.0,
                         loose: LooseParts::default(),
@@ -297,7 +330,7 @@ impl Hit {
         };
         Self {
             drum,
-            gain: gain * loudness,
+            gain: gain * loudness * libm::powf(10.0, trim_db(model, knobs.bounded()) / 20.0),
         }
     }
 }
@@ -391,6 +424,39 @@ mod tests {
                 }
             };
             assert!(force(0.5) < 0.6 * force(1.0), "{model:?}");
+        }
+    }
+
+    #[test]
+    fn a_softer_hit_on_a_bar_is_a_softer_mallet() {
+        let contact = |velocity| {
+            let knobs = Model::Bar.default_knobs();
+            match Hit::new(Model::Bar, knobs, velocity, 0.0).drum {
+                Drum::Body { settings, .. } => settings.contact_seconds,
+                _ => unreachable!(),
+            }
+        };
+        assert!(contact(0.2) > 1.8 * contact(1.0));
+    }
+
+    #[test]
+    fn a_blow_stays_shorter_than_the_period_of_the_lowest_mode() {
+        for model in [Model::Skin, Model::Bar] {
+            for tune in [0.0, 0.5, 1.0] {
+                let knobs = Knobs {
+                    tune,
+                    own: [0.5, 0.0],
+                    ..model.default_knobs()
+                };
+                let Drum::Body { settings, .. } = Hit::new(model, knobs, 0.1, 0.0).drum else {
+                    unreachable!()
+                };
+                let periods = settings.contact_seconds * settings.frequency_hz;
+                assert!(
+                    periods < LONGEST_CONTACT_PERIODS,
+                    "{model:?} {tune}: {periods}"
+                );
+            }
         }
     }
 

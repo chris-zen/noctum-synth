@@ -325,6 +325,34 @@ mod tests {
     }
 
     #[test]
+    fn the_mallet_of_a_bar_does_not_make_it_jump_in_level() {
+        for sound in FACTORY_SOUNDS
+            .iter()
+            .filter(|sound| sound.model == Model::Bar)
+        {
+            let loudness = |mallet| {
+                let knobs = Knobs {
+                    own: [sound.knobs.own[0], mallet],
+                    ..sound.knobs
+                };
+                let mut voice = voice(sound.model, knobs, RATE);
+                voice.hit(1.0, 0.0);
+                let played = play(&mut voice, 0.1);
+                let power: f32 = played.iter().map(|sample| sample * sample).sum();
+                10.0 * libm::log10f(power)
+            };
+            let levels: Vec<f32> = (0..=20).map(|step| loudness(step as f32 / 20.0)).collect();
+            for pair in levels.windows(2) {
+                assert!(
+                    (pair[1] - pair[0]).abs() < 3.0,
+                    "{}: {levels:?}",
+                    sound.name
+                );
+            }
+        }
+    }
+
+    #[test]
     fn every_corner_of_the_knobs_sounds_and_ends() {
         for (rate, velocity) in [(44_100.0, 1.0), (96_000.0, 0.1)] {
             for model in Model::ALL {
