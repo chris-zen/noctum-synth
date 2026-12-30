@@ -30,6 +30,9 @@ pub const CHANNEL: u8 = 1;
 /// The MIDI page's switch, whose options are [`SWITCH`]: layer A on the channel
 /// above and layer B on the next.
 pub const MULTI_MODE: u8 = 2;
+/// Selkie's MIDI page's choice of how the panel's changes are sent, whose
+/// options are [`PARAM_SENDS`]. It takes the place of Multi Mode.
+pub const PARAM_SEND: u8 = 2;
 /// The remote page's switch, whose options are [`SWITCH`].
 pub const REMOTE_ENABLED: u8 = 0;
 /// The remote page's port, whose options are "Auto" and the ports there are.
@@ -57,6 +60,8 @@ pub const CHANNELS: [&str; 17] = [
 ];
 
 pub const SWITCH: [&str; 2] = ["Off", "On"];
+/// In the order of [`ParamSend::ALL`](noctum_core::midi::nrpn::ParamSend::ALL).
+pub const PARAM_SENDS: [&str; 3] = ["Off", "CC", "NRPN"];
 /// In the order of [`oversampling::CHOICES`](crate::oversampling::CHOICES).
 pub const OVERSAMPLING: [&str; 3] = ["Off", "x2", "x4"];
 
@@ -106,6 +111,18 @@ const MIDI_ITEMS: &[ItemSpec] = &[
         label: "Multi Mode",
         kind: ItemKind::Value {
             options: &SWITCH,
+            apply: Apply::Now,
+        },
+    },
+];
+
+const SELKIE_MIDI_ITEMS: &[ItemSpec] = &[
+    MIDI_ITEMS[0],
+    MIDI_ITEMS[1],
+    ItemSpec {
+        label: "Send Changes",
+        kind: ItemKind::Value {
+            options: &PARAM_SENDS,
             apply: Apply::Now,
         },
     },
@@ -221,8 +238,8 @@ static SELKIE_PAGES: [PageSpec; 7] = [
     },
     PageSpec {
         title: "MIDI",
-        // Without Hesper's Multi Mode.
-        items: MIDI_ITEMS.split_at(2).0,
+        // Selkie's own in place of Hesper's Multi Mode.
+        items: SELKIE_MIDI_ITEMS,
     },
     PageSpec {
         title: "Remote",

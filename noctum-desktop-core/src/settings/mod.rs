@@ -10,6 +10,9 @@ mod audio;
 mod mcp;
 mod midi;
 
+use crate::widgets::segmented::{segment, segmented};
+use noctum_core::midi::nrpn::ParamSend;
+
 use eframe::egui;
 
 use crate::config::DesktopSettings;
@@ -98,5 +101,26 @@ pub fn column(
         ui.strong(title);
         ui.separator();
         list(ui, list_id, width, list_height, add_items);
+    });
+}
+
+/// A row that chooses how a change in the app is sent over MIDI.
+pub fn param_send(ui: &mut egui::Ui, send: &mut ParamSend) {
+    ui.horizontal(|ui| {
+        ui.label("Send changes as");
+        segmented(ui, |ui| {
+            let choices = [
+                (ParamSend::Off, "Off"),
+                (ParamSend::Cc, "CC"),
+                (ParamSend::Nrpn, "NRPN"),
+            ];
+            for (index, (choice, name)) in choices.into_iter().enumerate() {
+                let button = egui::Button::selectable(*send == choice, name);
+                if ui.add(segment(ui, button, index, choices.len())).clicked() {
+                    *send = choice;
+                }
+            }
+        });
+        ui.weak("CC uses NRPN where a parameter has no controller.");
     });
 }

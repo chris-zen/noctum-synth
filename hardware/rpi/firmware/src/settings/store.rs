@@ -4,6 +4,7 @@
 //! that is missing or damaged is the same as no choices: the defaults and
 //! `/etc/noctum-env` apply.
 
+use noctum_core::midi::nrpn::ParamSend;
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -31,6 +32,8 @@ pub struct Stored {
     pub midi_channel: Option<u8>,
     /// Whether each layer plays from a channel of its own; `None` is off.
     pub multi_mode: Option<bool>,
+    /// How what the panel changes is sent; `None` is as controllers.
+    pub param_send: Option<ParamSend>,
     /// Whether Noctum Remote is on; `None` is on.
     pub remote: Option<bool>,
     /// The remote's port; `None` is the synth's.
@@ -77,6 +80,7 @@ impl Stored {
                         _ => None,
                     };
                 }
+                "param_send" => stored.param_send = ParamSend::parse(value),
                 "remote" => {
                     stored.remote = match value {
                         "on" => Some(true),
@@ -138,6 +142,9 @@ impl Stored {
             } else {
                 "multi_mode=off\n"
             };
+        }
+        if let Some(send) = self.param_send {
+            text += &format!("param_send={}\n", send.name());
         }
         if let Some(on) = self.remote {
             text += if on { "remote=on\n" } else { "remote=off\n" };
@@ -219,6 +226,7 @@ mod tests {
             midi_port: Some("Keystation49".into()),
             midi_channel: Some(9),
             multi_mode: Some(true),
+            param_send: Some(ParamSend::Nrpn),
             remote: Some(false),
             remote_port: Some("SL MkIII".into()),
             remote_channel: Some(15),

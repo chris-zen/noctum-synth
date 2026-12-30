@@ -1,4 +1,4 @@
-rect [0.0 0.0 900.0 160.0] fill #f8f8f8ff stroke 0.0 #00000000 Inside round [0, 0, 0, 0]
+rect [0.0 0.0 900.0 164.0] fill #f8f8f8ff stroke 0.0 #00000000 Inside round [0, 0, 0, 0] clip [0.0 0.0 900.0 160.0]
 rect [8.0 8.0 884.0 62.0] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
 text [15.0 16.5 79.1 15.0] #000000ff@13.0 "MIDI Patterns"
 line [15.0 39.0 870.0 0.0] n 2 from 15.0 39.0 to 885.0 39.0 mean 450.0 39.0 stroke 1.0 #bebebeff
@@ -8,9 +8,17 @@ text [70.9 46.5 67.4 15.0] #00537dff@13.0 "At loop end"
 rect [143.3 45.0 52.4 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [0, 2, 0, 2]
 text [147.3 46.5 44.4 15.0] #3c3c3cff@13.0 "At once"
 text [203.7 46.5 241.9 15.0] #30303099@13.0 "MIDI notes 0 to 15 select patterns 1 to 16."
-rect [8.0 73.0 884.0 62.0] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
+rect [8.0 73.0 884.0 83.0] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
 text [15.0 81.5 94.3 15.0] #000000ff@13.0 "MIDI Controllers"
 line [15.0 104.0 870.0 0.0] n 2 from 15.0 104.0 to 885.0 104.0 mean 450.0 104.0 stroke 1.0 #bebebeff
 rect [15.0 110.0 99.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
 text [19.0 111.5 91.0 15.0] #3c3c3cff@13.0 "Reset MIDI map"
 text [122.0 111.5 739.7 15.0] #30303099@13.0 "Each voice's level, tune, decay and color and the kit's main knobs get their controllers back. Right-click a knob to teach it another."
+text [15.0 132.5 94.5 15.0] #505050ff@13.0 "Send changes as"
+rect [117.5 131.0 27.8 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 0, 2, 0]
+text [121.5 132.5 19.8 15.0] #3c3c3cff@13.0 "Off"
+rect [146.3 131.0 23.8 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [0, 0, 0, 0]
+text [150.3 132.5 15.8 15.0] #00537dff@13.0 "CC"
+rect [171.2 131.0 42.2 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [0, 2, 0, 2]
+text [175.2 132.5 34.2 15.0] #3c3c3cff@13.0 "NRPN"
+text [221.3 132.5 298.3 15.0] #30303099@13.0 "CC uses NRPN where a parameter has no controller."

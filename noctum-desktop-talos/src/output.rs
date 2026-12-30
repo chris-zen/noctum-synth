@@ -7,7 +7,9 @@
 //! ([`crate::midi::CcMap`]) does not count.
 
 use noctum_core::midi::clock::MidiClockMode;
+use noctum_core::midi::nrpn::ParamSend;
 use noctum_desktop_core::midi::{MidiOutputHandle, MidiOutputState};
+use noctum_talos::midi::param_messages;
 use noctum_talos::{
     Kit, ParamId, Program, VOICES, VoiceParam,
     midi::{ALL_SOUND_OFF, FIRST_KNOB, VOLUME},
@@ -23,6 +25,8 @@ pub struct Wanted {
     volume: f32,
     /// The note that each pad started, as the voice may have another one by its end.
     pads: [Option<u8>; VOICES],
+    /// How a change in the app is sent.
+    send: ParamSend,
 }
 
 /// An output that is not connected.
@@ -31,6 +35,7 @@ pub(crate) fn output() -> Output {
         kit: Kit::default(),
         volume: 1.0,
         pads: [None; VOICES],
+        send: ParamSend::default(),
     };
     MidiOutputHandle::new(wanted, |state| {
         let (kit, volume) = (state.ext.kit, state.ext.volume);
@@ -69,7 +74,16 @@ impl Control {
 
     pub fn set_param(&self, id: ParamId, value: f32) {
         self.engine.set_param(id, value);
-        send_param(&mut self.output.lock(), id, value);
+        let mut state = self.output.lock();
+        let (send, channel) = (state.ext.send, state.channel());
+        param_messages(send, channel, id, value, |message| {
+            state.send(&message);
+        });
+    }
+
+    /// How a change in the app is sent from now on.
+    pub fn set_param_send(&self, send: ParamSend) {
+        self.output.lock().ext.send = send;
     }
 
     pub fn set_master_volume(&self, volume: f32) {
@@ -135,16 +149,11 @@ impl Control {
     }
 }
 
+/// Tells the hardware the levels of the voices.
 fn send_kit(state: &mut MidiOutputState<Wanted>, kit: &Kit) {
     for voice in 0..VOICES as u8 {
-        let id = ParamId::Voice(voice, VoiceParam::Level);
-        send_param(state, id, kit.param(id));
-    }
-}
-
-fn send_param(state: &mut MidiOutputState<Wanted>, id: ParamId, value: f32) {
-    if let ParamId::Voice(voice, VoiceParam::Level) = id {
-        send_controller(state, FIRST_KNOB + voice, data_byte(value));
+        let level = kit.param(ParamId::Voice(voice, VoiceParam::Level));
+        send_controller(state, FIRST_KNOB + voice, data_byte(level));
     }
 }
 
@@ -170,13 +179,15 @@ mod tests {
 
     use crate::engine::EngineBridge;
 
+    use noctum_talos::{KitParam, midi::controller_of};
+
     use super::*;
 
     const HARDWARE: &str = "Talos Mini";
 
     /// The hardware makes of the bytes what was sent, as close as a controller can say.
     #[test]
-    fn the_hardware_understands_the_levels_and_nothing_else_is_sent() {
+    fn the_hardware_understands_the_levels_and_a_change_is_sent() {
         let (control, ports) = connected();
         let mut kit = Kit::default();
         for (step, voice) in kit.voices.iter_mut().enumerate() {
@@ -198,9 +209,12 @@ mod tests {
         }
         for id in ParamId::all() {
             control.set_param(id, id.spec().max);
-            let known = matches!(id, ParamId::Voice(_, VoiceParam::Level));
-            assert_eq!(sent(&ports).len(), usize::from(known), "{id:?}");
+            let expected = if controller_of(id).is_some() { 1 } else { 4 };
+            assert_eq!(sent(&ports).len(), expected, "{id:?}");
         }
+        control.set_param_send(ParamSend::Off);
+        control.set_param(ParamId::Kit(KitParam::Drive), 1.0);
+        assert_eq!(sent(&ports), [[0; 3]; 0]);
     }
 
     #[test]

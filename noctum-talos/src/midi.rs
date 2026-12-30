@@ -11,7 +11,7 @@ use noctum_core::{
     control::LayerTarget,
     midi::{
         clock::MidiRealtimeEvent,
-        nrpn::{self, NrpnDecoder},
+        nrpn::{self, NrpnDecoder, ParamSend},
     },
     sequencer::BankEdit,
 };
@@ -65,6 +65,23 @@ pub fn nrpn_number(id: ParamId) -> u16 {
         ParamId::Voice(voice, param) => u16::from(voice) * NRPN_VOICE + param as u16,
         ParamId::Kit(param) => NRPN_KIT + param as u16,
     }
+}
+
+/// The controller of a parameter, if it has one.
+pub fn controller_of(id: ParamId) -> Option<u8> {
+    (0..=127).find(|&controller| default_knob(controller) == Some(id))
+}
+
+/// Passes what tells of a parameter to `emit`.
+pub fn param_messages(
+    send: ParamSend,
+    channel: u8,
+    id: ParamId,
+    value: f32,
+    emit: impl FnMut([u8; 3]),
+) {
+    let number = nrpn_number(id);
+    send.send(channel, controller_of(id), number, id.spec(), value, emit);
 }
 
 /// Takes `message` if it is a controller of NRPN, and passes what it sets to

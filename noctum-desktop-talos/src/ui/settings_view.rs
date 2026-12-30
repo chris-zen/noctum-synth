@@ -1,15 +1,16 @@
 //! Talos's part of the Settings page.
 
 use eframe::egui;
+use noctum_core::midi::nrpn::ParamSend;
 
 use noctum_desktop_core::{
-    settings::panel,
+    settings::{panel, param_send},
     widgets::segmented::{segment, segmented},
 };
 
 /// Draws the panels. `patterns_change_now` is the setting of that name. Returns whether
 /// every controller is to turn its first knob again.
-pub fn show(ui: &mut egui::Ui, patterns_change_now: &mut bool) -> bool {
+pub fn show(ui: &mut egui::Ui, patterns_change_now: &mut bool, send: &mut ParamSend) -> bool {
     let mut reset = false;
     let width = ui.available_width();
     panel(ui, width, "MIDI Patterns", |ui, _| {
@@ -34,6 +35,7 @@ pub fn show(ui: &mut egui::Ui, patterns_change_now: &mut bool) -> bool {
                 "Each voice's level, tune, decay and color and the kit's main knobs get their controllers back. Right-click a knob to teach it another.",
             );
         });
+        param_send(ui, send);
     });
     reset
 }

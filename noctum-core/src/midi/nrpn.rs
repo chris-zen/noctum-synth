@@ -122,6 +122,58 @@ pub fn messages(channel: u8, number: u16, value: u16) -> [[u8; 3]; 4] {
     ]
 }
 
+/// How a change of a parameter is sent back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
+pub enum ParamSend {
+    Off,
+    /// As a controller if the parameter has one, else as an NRPN.
+    #[default]
+    Cc,
+    /// Always as an NRPN, at its full resolution.
+    Nrpn,
+}
+
+impl ParamSend {
+    pub const ALL: [Self; 3] = [Self::Off, Self::Cc, Self::Nrpn];
+
+    /// What a settings file keeps.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Cc => "cc",
+            Self::Nrpn => "nrpn",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|send| send.name() == name)
+    }
+
+    /// Passes the messages that tell of `value` to `emit`, one by one. `controller`
+    /// is that of the parameter, if it has one, and `number` its NRPN.
+    pub fn send(
+        self,
+        channel: u8,
+        controller: Option<u8>,
+        number: u16,
+        spec: &ParamSpec,
+        value: f32,
+        mut emit: impl FnMut([u8; 3]),
+    ) {
+        match (self, controller) {
+            (Self::Off, _) => {}
+            (Self::Cc, Some(controller)) => {
+                emit([0xb0 | (channel & 0x0f), controller, byte_of(spec, value)])
+            }
+            _ => messages(channel, number, raw_of(spec, value))
+                .into_iter()
+                .for_each(emit),
+        }
+    }
+}
+
 /// Whether the value of `spec` is sent as itself: an index, a note or a tempo.
 fn counts(spec: &ParamSpec) -> bool {
     matches!(

@@ -7,10 +7,12 @@
 //! ([`crate::midi::CcMap`]) does not count.
 
 use noctum_core::midi::clock::MidiClockMode;
+use noctum_core::midi::nrpn::{ParamSend, byte_of};
 use noctum_desktop_core::midi::{MidiOutputHandle, MidiOutputState};
+use noctum_selkie::midi::{controller_of, param_messages};
 use noctum_selkie::{
     Multi, ParamId, Patch,
-    midi::{ALL_SOUND_OFF, FIRST_KNOB, KNOBS, LEGATO_PEDAL, VOLUME},
+    midi::{ALL_SOUND_OFF, KNOBS, VOLUME},
 };
 
 use crate::engine::EngineControl;
@@ -24,6 +26,8 @@ pub(crate) type Output = MidiOutputHandle<Wanted>;
 pub struct Wanted {
     patch: Patch,
     volume: f32,
+    /// How a change in the app is sent.
+    send: ParamSend,
 }
 
 /// An output that is not connected.
@@ -31,6 +35,7 @@ pub(crate) fn output() -> Output {
     let wanted = Wanted {
         patch: Patch::default(),
         volume: 1.0,
+        send: ParamSend::default(),
     };
     MidiOutputHandle::new(wanted, |state| {
         let (patch, volume) = (state.ext.patch, state.ext.volume);
@@ -90,9 +95,18 @@ impl Control {
 
     pub fn set_layer_param(&self, layer: usize, id: ParamId, value: f32) {
         self.engine.set_param(layer, id, value);
-        if layer == 0 || id == ParamId::Bpm {
-            send_param(&mut self.output.lock(), id, value);
-        }
+        let mut state = self.output.lock();
+        let (send, channel) = (state.ext.send, state.channel());
+        // The tempo is one for all, so it is told as the first one's.
+        let timbre = if id == ParamId::Bpm { 0 } else { layer as u8 };
+        param_messages(send, channel, timbre, id, value, |message| {
+            state.send(&message);
+        });
+    }
+
+    /// How a change in the app is sent from now on.
+    pub fn set_param_send(&self, send: ParamSend) {
+        self.output.lock().ext.send = send;
     }
 
     pub fn set_master_volume(&self, volume: f32) {
@@ -140,11 +154,10 @@ fn send_patch(state: &mut MidiOutputState<Wanted>, patch: &Patch) {
     }
 }
 
+/// Tells the hardware what a knob of its panel is at.
 fn send_param(state: &mut MidiOutputState<Wanted>, id: ParamId, value: f32) {
-    if let Some(controller) = controller(id) {
-        let spec = id.spec();
-        let value = data_byte((value - spec.min) / (spec.max - spec.min));
-        send_controller(state, controller, value);
+    if let Some(controller) = controller_of(id) {
+        send_controller(state, controller, byte_of(id.spec(), value));
     }
 }
 
@@ -155,15 +168,6 @@ fn send_volume(state: &mut MidiOutputState<Wanted>, volume: f32) {
 fn send_controller(state: &mut MidiOutputState<Wanted>, controller: u8, value: u8) {
     let status = 0xb0 | state.channel();
     state.send(&[status, controller, value]);
-}
-
-/// What the hardware turns `id` with.
-fn controller(id: ParamId) -> Option<u8> {
-    if id == ParamId::PlayLegato {
-        return Some(LEGATO_PEDAL);
-    }
-    let knob = KNOBS.iter().position(|knob| *knob == id)?;
-    Some(FIRST_KNOB + knob as u8)
 }
 
 /// From 0 to 1, as a data byte.
@@ -211,13 +215,21 @@ mod tests {
     }
 
     #[test]
-    fn a_parameter_without_a_controller_is_not_sent() {
+    fn a_change_is_sent_as_the_setting_says() {
         let (control, ports) = connected();
-        for id in ParamId::ALL {
+        for (send, id, messages) in [
+            (ParamSend::Cc, ParamId::ReverbMix, 1),
+            (ParamSend::Cc, ParamId::StringStrike, 4),
+            (ParamSend::Nrpn, ParamId::ReverbMix, 4),
+            (ParamSend::Off, ParamId::ReverbMix, 0),
+        ] {
+            control.set_param_send(send);
             control.set_param(id, id.spec().max);
-            let known = KNOBS.contains(&id) || id == ParamId::PlayLegato;
-            assert_eq!(sent(&ports).len(), usize::from(known), "{id:?}");
+            assert_eq!(sent(&ports).len(), messages, "{send:?} {id:?}");
         }
+        control.set_param_send(ParamSend::Cc);
+        control.set_layer_param(1, ParamId::ReverbMix, 1.0);
+        assert_eq!(sent(&ports).len(), 4, "a controller names no timbre");
     }
 
     #[test]

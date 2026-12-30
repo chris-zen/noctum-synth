@@ -1,5 +1,6 @@
 //! What Talos keeps in `talos/config.json`.
 
+use noctum_core::midi::nrpn::ParamSend;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,8 @@ const CONFIG_FILE: &str = "config.json";
 #[serde(default)]
 pub struct TalosConfig {
     pub(crate) cc_map: CcMap,
+    /// How a change in the app is sent over MIDI.
+    pub(crate) param_send: ParamSend,
     /// Whether a pattern that a MIDI note selects starts at once, and not at the end of
     /// the loop.
     pub(crate) patterns_change_now: bool,

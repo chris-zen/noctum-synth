@@ -6,10 +6,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use noctum_core::midi::MidiChannel;
+use noctum_core::midi::nrpn::ParamSend;
 use noctum_hesper::instrument::{
     ControlMessage, GlobalParam, LayerId, MultiMode, TransportCommand, midi as rev2,
 };
+use noctum_protocol::format::instrument as ids;
 use noctum_protocol::link::{Change, Server};
+use noctum_selkie::{ParamId, midi::param_messages};
 use wmidi::MidiMessage;
 
 use noctum::{
@@ -532,8 +535,11 @@ fn tell_changes(reader: &mut Reader) {
     };
     let now = reader.started.elapsed().as_millis() as u64;
     let watched = reader.link.is_watched(now);
+    let send = midi::param_send();
     for (instrument, change) in changes.try_iter() {
-        if watched {
+        // Selkie's also go out as controllers and NRPN.
+        let sent = send != ParamSend::Off && instrument == ids::SELKIE as u8;
+        if watched || sent {
             coalesce(&mut reader.told, (instrument, change));
         }
     }
@@ -542,7 +548,19 @@ fn tell_changes(reader: &mut Reader) {
     }
     reader.told_at = Instant::now();
     let output = &mut reader.output;
+    let channel = midi::selected_channel().unwrap_or(0);
     for (instrument, change) in reader.told.drain(..) {
+        if instrument == ids::SELKIE as u8
+            && let Change::Param(param) = change
+            && let Some(&id) = ParamId::ALL.get(param.position as usize)
+        {
+            param_messages(send, channel, param.layer, id, param.value, |message| {
+                answer(output, &message);
+            });
+        }
+        if !watched {
+            continue;
+        }
         reader.link.report(instrument, change, now, &mut |frame| {
             answer(output, frame);
         });

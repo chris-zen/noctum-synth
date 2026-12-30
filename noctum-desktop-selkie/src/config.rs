@@ -1,5 +1,6 @@
 //! What Selkie keeps in `selkie/config.json`.
 
+use noctum_core::midi::nrpn::ParamSend;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -26,6 +27,8 @@ const CONFIG_FILE: &str = "config.json";
 #[serde(default)]
 pub struct SelkieConfig {
     pub(crate) cc_map: CcMap,
+    /// How a change in the app is sent over MIDI.
+    pub(crate) param_send: ParamSend,
     /// Where the patch browser was left.
     pub(crate) browser: BrowserSettings,
 }

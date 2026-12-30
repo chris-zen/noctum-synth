@@ -9,7 +9,7 @@ use noctum_core::{
     control::{LayerIndex, LayerTarget},
     midi::{
         clock::MidiRealtimeEvent,
-        nrpn::{self, NrpnDecoder},
+        nrpn::{self, NrpnDecoder, ParamSend},
     },
 };
 
@@ -91,6 +91,31 @@ pub fn nrpn_param(number: u16) -> Option<(u8, ParamId)> {
 /// The NRPN number of a parameter of the timbre `timbre`.
 pub fn nrpn_number(timbre: u8, id: ParamId) -> u16 {
     u16::from(timbre) * NRPN_TIMBRE + id.index().position() as u16
+}
+
+/// The controller of a parameter, if it has one.
+pub fn controller_of(id: ParamId) -> Option<u8> {
+    if id == ParamId::PlayLegato {
+        return Some(LEGATO_PEDAL);
+    }
+    CONTROLLERS
+        .into_iter()
+        .find_map(|(controller, own)| (own == id).then_some(controller))
+}
+
+/// Passes what tells of a parameter of the timbre `timbre` to `emit`. Controllers
+/// have no timbre, so only the first one's are sent as such.
+pub fn param_messages(
+    send: ParamSend,
+    channel: u8,
+    timbre: u8,
+    id: ParamId,
+    value: f32,
+    emit: impl FnMut([u8; 3]),
+) {
+    let controller = controller_of(id).filter(|_| timbre == 0);
+    let number = nrpn_number(timbre, id);
+    send.send(channel, controller, number, id.spec(), value, emit);
 }
 
 /// Takes `message` if it is a controller of NRPN, and passes what it sets to

@@ -1,6 +1,7 @@
 //! The Noctum Mini's settings at work: it tells the panel what the pages hold
 //! and does what the player changes there.
 
+use noctum_core::midi::nrpn::ParamSend;
 use std::{
     process::Command,
     sync::{Arc, Mutex},
@@ -24,8 +25,8 @@ use crate::{
         network::{self, Address, Code, Credentials},
         pages::{
             ADDRESS, AUDIO, AUTOLOAD, CHANNEL, DISCONNECT, FILTER_OVERSAMPLING, INSTRUMENT, MIDI,
-            MULTI_MODE, NETWORK, OUTPUT, OUTPUTS, PATCHES, PORT, REBOOT, REMOTE, REMOTE_CHANNEL,
-            REMOTE_ENABLED, REMOTE_PORT, SETUP_CODE, SWITCH, SYNTH, SYSTEM,
+            MULTI_MODE, NETWORK, OUTPUT, OUTPUTS, PARAM_SEND, PATCHES, PORT, REBOOT, REMOTE,
+            REMOTE_CHANNEL, REMOTE_ENABLED, REMOTE_PORT, SETUP_CODE, SWITCH, SYNTH, SYSTEM,
         },
         store::{Store, Stored},
     },
@@ -98,6 +99,7 @@ struct Shown {
     audio: Option<AudioOutput>,
     channel: Option<Option<u8>>,
     multi_mode: Option<bool>,
+    param_send: Option<ParamSend>,
     remote: Option<bool>,
     /// The ports the remote's page lists.
     remote_ports: Option<Vec<String>>,
@@ -142,6 +144,7 @@ impl Mini {
         midi::select_port(stored.midi_port.clone());
         midi::select_channel(stored.midi_channel);
         midi::select_multi_mode(stored.multi_mode.unwrap_or(false));
+        midi::select_param_send(stored.param_send.unwrap_or_default());
         midi::select_remote(stored.remote.unwrap_or(true));
         midi::select_remote_port(stored.remote_port.clone());
         midi::select_remote_channel(stored.remote_channel);
@@ -257,6 +260,7 @@ impl Mini {
         self.show_oversampling(panel);
         self.show_channel(panel);
         self.show_multi_mode(panel);
+        self.show_param_send(panel);
         self.show_remote(panel);
         self.show_autoload(panel);
         self.keep_bank(panel);
@@ -266,6 +270,12 @@ impl Mini {
     /// Does what a page asks for. `false` says it could not.
     pub fn change(&mut self, change: SettingChange) -> bool {
         let value = usize::from(change.value);
+        // Selkie's page has one of its own where Hesper's has Multi Mode.
+        if (change.page, change.item) == (MIDI, PARAM_SEND)
+            && instrument::selected() == InstrumentKind::Selkie
+        {
+            return self.choose_param_send(value);
+        }
         // Hesper's own are not on Selkie's pages.
         let hesper_only = matches!(
             (change.page, change.item),
@@ -350,6 +360,15 @@ impl Mini {
         };
         midi::select_channel(channel);
         self.stored.midi_channel = channel;
+        self.save()
+    }
+
+    fn choose_param_send(&mut self, value: usize) -> bool {
+        let Some(send) = ParamSend::ALL.get(value).copied() else {
+            return false;
+        };
+        midi::select_param_send(send);
+        self.stored.param_send = Some(send);
         self.save()
     }
 
@@ -563,7 +582,18 @@ impl Mini {
         }
     }
 
+    fn show_param_send(&mut self, panel: &mut AnyPanel) {
+        let send = self.stored.param_send.unwrap_or_default();
+        if instrument::selected() == InstrumentKind::Selkie && self.shown.param_send != Some(send) {
+            panel.set_active(usize::from(MIDI), usize::from(PARAM_SEND), send as usize);
+            self.shown.param_send = Some(send);
+        }
+    }
+
     fn show_multi_mode(&mut self, panel: &mut AnyPanel) {
+        if instrument::selected() != InstrumentKind::Hesper {
+            return;
+        }
         let on = self.stored.multi_mode.unwrap_or(false);
         if self.shown.multi_mode != Some(on) {
             panel.set_active(usize::from(MIDI), usize::from(MULTI_MODE), usize::from(on));
@@ -770,9 +800,13 @@ mod tests {
             "no such instrument"
         );
         // Hesper's own settings are not Selkie's.
-        assert!(!mini.change(change(MIDI, MULTI_MODE, 1)));
         assert!(!mini.change(change(AUDIO, FILTER_OVERSAMPLING, 1)));
-        assert_eq!(Store::at(path.clone()).load().multi_mode, None);
+        // Where Hesper has Multi Mode, Selkie has how changes are sent.
+        assert!(mini.change(change(MIDI, PARAM_SEND, 2)));
+        let stored = Store::at(path.clone()).load();
+        assert_eq!(stored.multi_mode, None);
+        assert_eq!(stored.param_send, Some(ParamSend::Nrpn));
+        midi::select_param_send(ParamSend::default());
 
         instrument::select(InstrumentKind::Hesper);
         Mini::with(Store::at(path.clone()), None, sources());

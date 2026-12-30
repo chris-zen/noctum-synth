@@ -276,10 +276,10 @@ fn the_hardware_of_selkie_follows_the_panel_and_the_patches() {
 
     app.click("Legato");
     assert_eq!(controllers(&ports), [(68, 127)]);
-    // It has no controller: the list of the exciters, then one of them.
+    // A choice goes too: the list of the exciters, then one of them.
     app.click("Noise");
     app.click("Mallet");
-    assert_eq!(controllers(&ports), []);
+    assert_eq!(controllers(&ports), [(12, 51)]);
     app.shortcut(Key::Z, false);
     app.shortcut(Key::Z, false);
     assert_eq!(controllers(&ports).last(), Some(&(68, 0)));

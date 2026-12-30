@@ -87,6 +87,7 @@ impl Selkie {
             output: output::output(),
             edit: 0,
         };
+        control.set_param_send(config.param_send);
         let midi_input = MidiInput::new(
             engine.control.clone(),
             control.output.clone(),
@@ -568,8 +569,14 @@ impl Selkie {
 
     /// Selkie's part of the Settings page.
     pub fn settings_tab(&mut self, ui: &mut egui::Ui) {
-        if settings_view::show(ui) {
+        let mut send = self.config.param_send;
+        let reset = settings_view::show(ui, &mut send);
+        if reset {
             self.midi_input.reset_map();
+        }
+        if reset || send != self.config.param_send {
+            self.config.param_send = send;
+            self.control.set_param_send(send);
             self.save_config();
         }
     }
@@ -1086,6 +1093,7 @@ mod tests {
         fixture.selkie.save();
         let mut expected = older;
         expected["cc_map"]["resonator_damping"] = json!(21);
+        expected["param_send"] = json!("cc");
         let mut saved = fixture.saved();
         for entries in [&mut saved, &mut expected] {
             // It gained its defaults.

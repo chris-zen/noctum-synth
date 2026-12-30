@@ -86,6 +86,7 @@ impl Talos {
             engine: engine.control.clone(),
             output: output::output(),
         };
+        control.set_param_send(config.param_send);
         let midi_input = MidiInput::new(
             engine.control.clone(),
             control.output.clone(),
@@ -403,11 +404,14 @@ impl Talos {
     /// Talos's part of the Settings page.
     pub fn settings_tab(&mut self, ui: &mut egui::Ui) {
         let mut now = self.config.patterns_change_now;
-        let reset = settings_view::show(ui, &mut now);
+        let mut send = self.config.param_send;
+        let reset = settings_view::show(ui, &mut now, &mut send);
         if reset {
             self.midi_input.reset_map();
         }
-        if reset || now != self.config.patterns_change_now {
+        if reset || now != self.config.patterns_change_now || send != self.config.param_send {
+            self.config.param_send = send;
+            self.control.set_param_send(send);
             self.config.patterns_change_now = now;
             self.midi_input.set_pattern_change(pattern_change(now));
             self.save_config();
@@ -585,7 +589,7 @@ mod tests {
     }
 
     #[test]
-    fn the_hardware_gets_pads_and_levels_until_talos_is_left() {
+    fn the_hardware_gets_pads_and_changes_until_talos_is_left() {
         let ports = OfflinePorts::install();
         ports.plug("Mini");
         let mut fixture = Fixture::new();
@@ -610,7 +614,12 @@ mod tests {
         fixture.set(json!({ "voice_1_level": 1.0, "voice_1_tune": 0.1 }));
         assert_eq!(
             sent(),
-            [vec![0x90, 38, 127], vec![0x80, 38, 0], vec![0xb0, 70, 127]]
+            [
+                vec![0x90, 38, 127],
+                vec![0x80, 38, 0],
+                vec![0xb0, 12, 13],
+                vec![0xb0, 70, 127]
+            ]
         );
         fixture.talos.leave();
         assert!(!ports.has_open_outputs());

@@ -3,6 +3,7 @@
 //! The MIDI thread reads these as it goes: a new port or channel takes effect
 //! within a few milliseconds, without a restart.
 
+use noctum_core::midi::nrpn::ParamSend;
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -96,6 +97,18 @@ pub fn selected_port() -> Option<String> {
 /// Changes whenever [`select_port`] is called.
 pub fn generation() -> u32 {
     GENERATION.load(Ordering::Relaxed)
+}
+
+/// How what the panel changes is sent, as an index into [`ParamSend::ALL`].
+static PARAM_SEND: AtomicU8 = AtomicU8::new(1);
+
+/// Sends what the panel changes this way.
+pub fn select_param_send(send: ParamSend) {
+    PARAM_SEND.store(send as u8, Ordering::Relaxed);
+}
+
+pub fn param_send() -> ParamSend {
+    ParamSend::ALL[usize::from(PARAM_SEND.load(Ordering::Relaxed)) % ParamSend::ALL.len()]
 }
 
 /// Listens to this channel, from 0, or to all with `None`.
