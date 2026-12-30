@@ -1,6 +1,8 @@
 //! Selkie's engine as the audio thread drives it. It is built once and lives
 //! for the whole run, so that taking it up allocates nothing.
 
+use std::sync::mpsc::SyncSender;
+
 use noctum_core::{
     ControlMessage,
     jobs::{JobRunner, PhasedEngine},
@@ -78,6 +80,11 @@ impl Synth {
                 status.clear_program();
                 true
             }
+            Command::Edit(contents) => {
+                self.load(&contents);
+                status.clear_program();
+                true
+            }
         }
     }
 
@@ -87,6 +94,11 @@ impl Synth {
             name: self.name.clone(),
             patch: *self.engine.patch(),
         }
+    }
+
+    /// Sends back the sound that plays, with its patterns.
+    pub fn dump(&self, reply: SyncSender<(Loaded, PatternBank)>) {
+        self.programs.dump(self.contents(), reply);
     }
 
     /// Takes over from another instrument.

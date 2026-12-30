@@ -10,7 +10,7 @@ use std::path::Path;
 use micropb_gen::{Config, Generator};
 
 /// Longest text and most bytes of a field.
-const MAX_BYTES: [(&str, u32); 7] = [
+const MAX_BYTES: [(&str, u32); 9] = [
     ("Header.name", 32),
     ("Header.author", 32),
     ("Header.comment", 256),
@@ -18,10 +18,12 @@ const MAX_BYTES: [(&str, u32); 7] = [
     ("AssetRef.name", 32),
     ("AssetRef.id", 32),
     ("Pattern.name", 32),
+    ("Capabilities.name", 32),
+    ("Entry.name", 32),
 ];
 
 /// Most entries of a repeated field, and the bytes of the steps of a row.
-const MAX_LEN: [(&str, u32); 10] = [
+const MAX_LEN: [(&str, u32); 11] = [
     ("Header.tags", 8),
     ("Layer.assets", 4),
     ("Hesper.values", 128),
@@ -32,6 +34,7 @@ const MAX_LEN: [(&str, u32); 10] = [
     ("TalosVoice.mix", 12),
     ("Talos.voices", 8),
     ("Talos.kit", 32),
+    ("Capabilities.instruments", 4),
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

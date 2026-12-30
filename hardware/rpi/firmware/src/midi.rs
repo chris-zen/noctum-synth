@@ -1,4 +1,4 @@
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -9,6 +9,7 @@ use noctum_core::midi::MidiChannel;
 use noctum_hesper::instrument::{
     ControlMessage, GlobalParam, LayerId, MultiMode, TransportCommand, midi as rev2,
 };
+use noctum_protocol::link::Server;
 use wmidi::MidiMessage;
 
 use noctum::{
@@ -20,11 +21,12 @@ use noctum::{
 };
 use noctum_hesper_panel::ui::nav::Input;
 
-use crate::{AudioCommand, Loaded, RUNNING, UI};
+use crate::{AudioCommand, Loaded, RUNNING, UI, link::MiniDevice};
 use std::sync::atomic::Ordering;
 
 /// How long to wait before looking for a port again.
 const RETRY: Duration = Duration::from_millis(500);
+const ANSWER_GAP: Duration = Duration::from_millis(2);
 /// The most that is read ahead of what is handled.
 const READ_AHEAD: usize = 16 * 1024;
 
@@ -36,6 +38,11 @@ struct Reader {
     /// Selkie's own reader, and what its clock is timed from.
     selkie: selkie::midi::Reader,
     started: Instant,
+    /// The link to a host, and Selkie's programs for it.
+    link: Server,
+    selkie_programs: selkie::Programs,
+    /// Where answers go, if the port can be written.
+    output: Option<std::fs::File>,
 }
 
 impl Reader {
@@ -43,8 +50,11 @@ impl Reader {
         Self {
             decoder: rev2::ControllerDecoder::default(),
             changes: rev2::ProgramChanges::new(bank),
-            selkie: selkie::midi::Reader::new(selkie),
+            selkie: selkie::midi::Reader::new(selkie.clone()),
             started: Instant::now(),
+            link: Server::new(0),
+            selkie_programs: selkie,
+            output: None,
         }
     }
 }
@@ -226,6 +236,17 @@ pub fn run_midi_loop(
         midi::set_open_port(Some(label.clone()));
         // The banks chosen outlast a port, a half-received NRPN does not.
         reader.decoder = rev2::ControllerDecoder::default();
+        reader.output = match std::fs::OpenOptions::new()
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&path)
+        {
+            Ok(output) => Some(output),
+            Err(error) => {
+                eprintln!("noctum: MIDI {label} cannot be answered: {error}");
+                None
+            }
+        };
         if let Err(error) = listen(
             file,
             generation,
@@ -328,6 +349,10 @@ fn drain_midi(
                 }
                 break;
             };
+            if pending[end] == 0xf7 && link_message(&pending[..=end], reader, tx, programs) {
+                pending.drain(..=end);
+                continue;
+            }
             // The dumps are the Rev2's.
             if pending[end] == 0xf7 && selected == InstrumentKind::Hesper {
                 let frame: Vec<u8> = pending[..=end]
@@ -443,6 +468,54 @@ fn drain_midi(
             }
         }
     }
+}
+
+/// Answers a message of the link, whichever instrument plays. Whether it was
+/// one.
+fn link_message(
+    message: &[u8],
+    reader: &mut Reader,
+    tx: &mpsc::SyncSender<AudioCommand>,
+    programs: &Programs,
+) -> bool {
+    let message: Vec<u8> = message.iter().copied().filter(|b| *b < 0xf8).collect();
+    let now = reader.started.elapsed().as_millis() as u64;
+    let mut device = MiniDevice {
+        tx,
+        programs,
+        selkie: &reader.selkie_programs,
+    };
+    let output = &mut reader.output;
+    reader
+        .link
+        .handle(&message, now, &mut device, &mut |answer| {
+            if let Some(port) = output
+                && let Err(error) = send(port, answer)
+            {
+                eprintln!("noctum: could not answer over MIDI: {error}");
+            }
+            // Answers that follow each other closely lose bytes on the way.
+            thread::sleep(ANSWER_GAP);
+        })
+}
+
+/// Writes all of `bytes` to a port that does not block.
+fn send(port: &mut std::fs::File, mut bytes: &[u8]) -> io::Result<()> {
+    let started = Instant::now();
+    while !bytes.is_empty() {
+        match port.write(bytes) {
+            Ok(written) => bytes = &bytes[written..],
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                // A host that no longer reads must not stop the MIDI input.
+                if started.elapsed() > RETRY {
+                    return Err(error);
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 /// Whether `rest` has a later Program Change for the same target, which makes

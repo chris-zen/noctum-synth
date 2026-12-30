@@ -92,6 +92,7 @@ serde_json = { workspace = true }
 noctum-selkie = { workspace = true, features = ["large-patterns", "json"] }
 noctum-selkie-panel = { workspace = true, features = ["settings"] }
 noctum-core = { workspace = true }
+noctum-protocol = { path = "../../../noctum-protocol", default-features = false, features = ["large-patterns", "link"] }
 noctum-parallel = { workspace = true }
 # The parallel render needs the engine in phases, on every board.
 noctum-hesper = { workspace = true, features = ["render-phases", "large-patterns", "json"] }

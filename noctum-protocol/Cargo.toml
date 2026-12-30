@@ -15,6 +15,8 @@ standalone = ["noctum-core/wide-4", "noctum-core/filter-ota-lite"]
 large-patterns = ["noctum-core/large-patterns"]
 # Writing into a `Vec`.
 alloc = []
+# Talking to a device over MIDI SysEx.
+link = ["alloc"]
 # The JSON form, which an instrument fills and a host writes with serde.
 json = ["alloc", "dep:serde", "noctum-core/serde"]
 
@@ -24,6 +26,10 @@ micropb = { version = "0.8", default-features = false, features = ["encode", "de
 heapless = "0.9"
 libm = "0.2"
 serde = { version = "1", default-features = false, features = ["derive", "alloc"], optional = true }
+
+[[test]]
+name = "link"
+required-features = ["standalone", "link"]
 
 [[test]]
 name = "records"

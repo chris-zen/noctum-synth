@@ -127,6 +127,62 @@ message End {
   fixed32 crc = 1;          // CRC-32 of every byte before this record
 }
 
+// The messages of the link between two devices, each the body of a SysEx frame.
+
+message Hello {
+  uint32 protocol = 1;
+  uint32 max_body = 2;    // bytes of the longest frame body the sender takes
+}
+
+message InstrumentInfo {
+  uint32 id = 1;
+  uint32 revision = 2;
+  uint32 layers = 3;
+  uint32 banks = 4;
+  uint32 slots = 5;       // per bank
+  uint32 factory_banks = 6;  // the first ones, which are read-only
+}
+
+message Capabilities {
+  uint32 protocol = 1;
+  string name = 2;
+  uint32 max_body = 3;
+  uint32 selected = 4;    // the instrument that plays
+  repeated InstrumentInfo instruments = 5;
+}
+
+message Address {
+  uint32 place = 1;       // 1 the edit buffer, 2 a stored program
+  uint32 bank = 2;
+  uint32 slot = 3;
+}
+
+message Begin {
+  Address address = 1;
+  uint32 length = 2;
+  fixed32 crc = 3;        // CRC-32 of the whole object
+  uint32 block = 4;       // bytes of each block but the last
+}
+
+message Progress {
+  uint32 next = 1;        // the first block not yet received
+}
+
+message Outcome {
+  uint32 code = 1;
+}
+
+message Bank {
+  uint32 bank = 1;
+}
+
+message Entry {
+  uint32 bank = 1;
+  uint32 slot = 2;
+  string name = 3;
+  bool empty = 4;
+}
+
 // A program after its 6-byte prefix, for tools that read protobuf. Field
 // numbers are the record kinds.
 message File {

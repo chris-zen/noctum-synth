@@ -73,6 +73,18 @@ enum Job {
         program: Option<(u8, u8)>,
         edited: bool,
     },
+    /// Writes a slot with patterns of its own and says how it went.
+    SaveNow {
+        slot: u8,
+        contents: Box<Loaded>,
+        patterns: Box<PatternBank>,
+        done: mpsc::SyncSender<bool>,
+    },
+    /// Sends this sound back with the patterns that go with it.
+    Dump {
+        contents: Box<Loaded>,
+        reply: mpsc::SyncSender<(Loaded, PatternBank)>,
+    },
 }
 
 struct Files {
@@ -105,6 +117,21 @@ impl Programs {
                 for job in queue {
                     match job {
                         Job::Play(next) => patterns = next,
+                        Job::Dump { contents, reply } => {
+                            let _ = reply.try_send((*contents, (*patterns).clone()));
+                        }
+                        Job::SaveNow {
+                            slot,
+                            contents,
+                            patterns,
+                            done,
+                        } => {
+                            let written = writer.write(&slot_file(slot), &contents, &patterns);
+                            if written.is_ok() {
+                                writer.changed(slot);
+                            }
+                            let _ = done.try_send(written.is_ok());
+                        }
                         Job::Save { slot, contents } => {
                             match writer.write(&slot_file(slot), &contents, &patterns) {
                                 Ok(()) => writer
@@ -141,7 +168,14 @@ impl Programs {
     /// The program in a slot, both from 0, to be played: its patterns are the
     /// ones a save keeps from now on. An empty slot is not found.
     pub fn load(&self, bank: u8, program: u8) -> io::Result<Loaded> {
-        let (contents, patterns) = match bank {
+        let (contents, patterns) = self.read(bank, program)?;
+        self.play(patterns);
+        Ok(contents)
+    }
+
+    /// The program in a slot and its patterns, without playing it.
+    pub fn read(&self, bank: u8, program: u8) -> io::Result<(Loaded, PatternBank)> {
+        match bank {
             FACTORY_BANK => {
                 let factory = FACTORY_PATCHES
                     .get(usize::from(program))
@@ -150,13 +184,48 @@ impl Programs {
                     name: name_of(factory.name()),
                     patch: factory.patch,
                 };
-                (contents, PatternBank::default())
+                Ok((contents, PatternBank::default()))
             }
-            USER_BANK if program < USER_SLOTS => self.files.read(&slot_file(program))?,
-            _ => return Err(io::ErrorKind::NotFound.into()),
-        };
+            USER_BANK if program < USER_SLOTS => self.files.read(&slot_file(program)),
+            _ => Err(io::ErrorKind::NotFound.into()),
+        }
+    }
+
+    /// The patterns that a save keeps from now on.
+    pub fn play(&self, patterns: PatternBank) {
         let _ = self.jobs.send(Job::Play(Box::new(patterns)));
-        Ok(contents)
+    }
+
+    /// Writes a user slot with `patterns`, waiting until it is written.
+    pub fn save_wait(&self, slot: u8, contents: Loaded, patterns: PatternBank) -> bool {
+        let (done, written) = mpsc::sync_channel(1);
+        let job = Job::SaveNow {
+            slot,
+            contents: Box::new(contents),
+            patterns: Box::new(patterns),
+            done,
+        };
+        slot < USER_SLOTS && self.jobs.send(job).is_ok() && written.recv() == Ok(true)
+    }
+
+    /// Empties a user slot. One that is empty already is no error.
+    pub fn delete(&self, slot: u8) -> io::Result<()> {
+        match fs::remove_file(self.files.dir.join(slot_file(slot))) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => {
+                self.files.changed(slot);
+                Ok(())
+            }
+        }
+    }
+
+    /// Sends `contents` to `reply` with the patterns that go with it.
+    pub fn dump(&self, contents: Loaded, reply: mpsc::SyncSender<(Loaded, PatternBank)>) {
+        let job = Job::Dump {
+            contents: Box::new(contents),
+            reply,
+        };
+        let _ = self.jobs.send(job);
     }
 
     /// The init patch plays, which has no patterns.
@@ -233,6 +302,14 @@ impl Programs {
 }
 
 impl Files {
+    /// Tells the panel that a slot changed.
+    fn changed(&self, slot: u8) {
+        self.changes
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push_back(slot);
+    }
+
     fn read(&self, name: &str) -> io::Result<(Loaded, PatternBank)> {
         let json = fs::read(self.dir.join(name))?;
         let unsupported = || io::Error::new(io::ErrorKind::InvalidData, "unsupported patch file");

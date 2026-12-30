@@ -13,4 +13,6 @@ extern crate alloc;
 pub mod format;
 #[cfg(feature = "json")]
 pub mod json;
+#[cfg(feature = "link")]
+pub mod link;
 pub mod pattern;

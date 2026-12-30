@@ -79,6 +79,18 @@ enum Job {
     },
     /// Frees memory that the audio thread is done with.
     Discard(Box<dyn Send>),
+    /// Writes a slot and says how it went.
+    SaveNow {
+        bank: u8,
+        program: u8,
+        contents: Box<Program>,
+        done: mpsc::SyncSender<bool>,
+    },
+    /// Sends this patch back with the patterns that play.
+    Dump {
+        patch: Box<Patch>,
+        reply: mpsc::SyncSender<Program>,
+    },
 }
 
 /// Where the player left off.
@@ -160,6 +172,26 @@ impl Programs {
                             drop(patterns);
                             continue;
                         }
+                        Job::Dump { patch, reply } => {
+                            let _ = reply.try_send(Program {
+                                patch: *patch,
+                                patterns: (*playing).clone(),
+                            });
+                            continue;
+                        }
+                        Job::SaveNow {
+                            bank,
+                            program,
+                            contents,
+                            done,
+                        } => {
+                            let written = writer.write(bank, program, &contents);
+                            if written.is_ok() {
+                                writer.changed(bank, program);
+                            }
+                            let _ = done.try_send(written.is_ok());
+                            continue;
+                        }
                         Job::Remember {
                             patch,
                             program,
@@ -223,6 +255,46 @@ impl Programs {
             }
             other => other.unwrap_or_default(),
         }
+    }
+
+    /// As [`Self::save`] for a program from outside, waiting until it is written.
+    pub fn save_wait(&self, bank: u8, program: u8, contents: Program) -> bool {
+        let (done, written) = mpsc::sync_channel(1);
+        let job = Job::SaveNow {
+            bank,
+            program,
+            contents: Box::new(contents),
+            done,
+        };
+        valid(bank, program) && self.jobs.send(job).is_ok() && written.recv() == Ok(true)
+    }
+
+    /// Empties a slot. One that is empty already is no error.
+    pub fn delete(&self, bank: u8, program: u8) -> io::Result<()> {
+        if !valid(bank, program) {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        match fs::remove_file(self.files.dir.join(slot(bank, program))) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => {
+                self.files.changed(bank, program);
+                Ok(())
+            }
+        }
+    }
+
+    /// Whether nothing is stored in a slot.
+    pub fn is_empty(&self, bank: u8, program: u8) -> bool {
+        !self.files.dir.join(slot(bank, program)).exists()
+    }
+
+    /// Sends `patch` to `reply` with the patterns that play.
+    pub fn dump(&self, patch: Patch, reply: mpsc::SyncSender<Program>) {
+        let job = Job::Dump {
+            patch: Box::new(patch),
+            reply,
+        };
+        let _ = self.jobs.send(job);
     }
 
     /// Writes `contents` into a slot in the background. `false` if there is no such
@@ -326,6 +398,18 @@ impl Programs {
 }
 
 impl Files {
+    /// Tells the panel that a slot changed, from outside it.
+    fn changed(&self, bank: u8, program: u8) {
+        self.changes
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .push_back(Change {
+                bank,
+                program,
+                from_panel: false,
+            });
+    }
+
     fn read(&self, bank: u8, program: u8) -> io::Result<Program> {
         if !valid(bank, program) {
             return Err(io::Error::new(

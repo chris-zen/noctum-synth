@@ -1,0 +1,317 @@
+//! What the Mini does for a host over the link: its programs and the sound
+//! that plays, of both instruments.
+
+use std::{io, sync::mpsc, time::Duration};
+
+use noctum_core::sequencer::PatternBank;
+use noctum_hesper::instrument::{Program, preset as hesper};
+use noctum_protocol::{
+    format::{Capabilities, InstrumentInfo, instrument as ids},
+    link::{Code, Device, Place},
+};
+use noctum_selkie::{Multi, preset as selkie_preset};
+
+use noctum::{
+    instrument::{self, InstrumentKind},
+    programs::{BANKS, PROGRAMS_PER_BANK, Programs},
+    selkie::{self, programs::Loaded as SelkieLoaded},
+};
+
+use crate::{AudioCommand, Loaded};
+
+/// Longest wait for the audio thread to hand over the sound that plays.
+const DUMP: Duration = Duration::from_millis(1500);
+
+pub struct MiniDevice<'a> {
+    pub tx: &'a mpsc::SyncSender<AudioCommand>,
+    pub programs: &'a Programs,
+    pub selkie: &'a selkie::Programs,
+}
+
+impl MiniDevice<'_> {
+    fn send(&self, command: AudioCommand) -> Result<(), Code> {
+        self.tx.send(command).map_err(|_| Code::Busy)
+    }
+
+    /// The edit buffer is that of the instrument that plays.
+    fn playing(instrument: InstrumentKind) -> Result<(), Code> {
+        if instrument::selected() == instrument {
+            Ok(())
+        } else {
+            Err(Code::Busy)
+        }
+    }
+
+    fn hesper(&self, place: Place) -> Result<Program, Code> {
+        match place {
+            Place::EditBuffer => {
+                Self::playing(InstrumentKind::Hesper)?;
+                let (reply, dumped) = mpsc::sync_channel(1);
+                self.send(AudioCommand::Dump(reply))?;
+                dumped.recv_timeout(DUMP).map_err(|_| Code::Busy)
+            }
+            Place::Stored { bank, slot } => {
+                if bank >= BANKS || slot >= PROGRAMS_PER_BANK || self.programs.is_empty(bank, slot)
+                {
+                    return Err(Code::NotFound);
+                }
+                self.programs.load(bank, slot).map_err(code)
+            }
+        }
+    }
+
+    fn selkie(&self, place: Place) -> Result<(SelkieLoaded, PatternBank), Code> {
+        match place {
+            Place::EditBuffer => {
+                Self::playing(InstrumentKind::Selkie)?;
+                let (reply, dumped) = mpsc::sync_channel(1);
+                self.send(AudioCommand::SelkieDump(reply))?;
+                dumped.recv_timeout(DUMP).map_err(|_| Code::Busy)
+            }
+            Place::Stored { bank, slot } => self.selkie.read(bank, slot).map_err(code),
+        }
+    }
+
+    fn write_hesper(&self, place: Place, bytes: &[u8]) -> Result<(), Code> {
+        let mut program = Program::default();
+        let omissions = hesper::read(bytes, &mut program.patch, &mut program.patterns)
+            .map_err(|_| Code::Unsupported)?;
+        if omissions.any() {
+            return Err(Code::Unsupported);
+        }
+        match place {
+            Place::EditBuffer => {
+                Self::playing(InstrumentKind::Hesper)?;
+                self.send(AudioCommand::Patch(Loaded::from(program)))
+            }
+            Place::Stored { bank, slot } => {
+                if bank >= BANKS || slot >= PROGRAMS_PER_BANK {
+                    return Err(Code::NotFound);
+                }
+                let written = self.programs.save_wait(bank, slot, program);
+                written.then_some(()).ok_or(Code::NoRoom)
+            }
+        }
+    }
+
+    fn write_selkie(&self, place: Place, bytes: &[u8]) -> Result<(), Code> {
+        let (setup, name, omissions) = selkie_preset::read(bytes).map_err(|_| Code::Unsupported)?;
+        // The Mini plays one timbre.
+        if omissions.any() || setup != Multi::from(setup.layer(0).program.clone()) {
+            return Err(Code::Unsupported);
+        }
+        let program = setup.layer(0).program.clone();
+        let contents = SelkieLoaded {
+            name: name.as_str().try_into().unwrap_or_default(),
+            patch: program.patch,
+        };
+        match place {
+            Place::EditBuffer => {
+                Self::playing(InstrumentKind::Selkie)?;
+                self.selkie.play(program.patterns);
+                self.send(AudioCommand::Selkie(selkie::Command::Edit(contents)))
+            }
+            Place::Stored { bank, slot } => {
+                user_slot(bank, slot)?;
+                let written = self.selkie.save_wait(slot, contents, program.patterns);
+                written.then_some(()).ok_or(Code::NoRoom)
+            }
+        }
+    }
+}
+
+impl Device for MiniDevice<'_> {
+    fn capabilities(&mut self) -> Capabilities {
+        let mut capabilities = Capabilities::default();
+        let _ = capabilities.r#name.push_str("Noctum Mini");
+        capabilities.r#selected = id(instrument::selected());
+        let mut hesper_info = InstrumentInfo::default();
+        hesper_info.r#id = ids::HESPER;
+        hesper_info.r#revision = hesper::REVISION;
+        hesper_info.r#layers = 2;
+        hesper_info.r#banks = BANKS.into();
+        hesper_info.r#slots = PROGRAMS_PER_BANK.into();
+        let mut selkie_info = InstrumentInfo::default();
+        selkie_info.r#id = ids::SELKIE;
+        selkie_info.r#revision = selkie_preset::REVISION;
+        selkie_info.r#layers = 1;
+        selkie_info.r#banks = 2;
+        selkie_info.r#slots = selkie::programs::USER_SLOTS.into();
+        selkie_info.r#factory_banks = 1;
+        for info in [hesper_info, selkie_info] {
+            let _ = capabilities.r#instruments.push(info);
+        }
+        capabilities
+    }
+
+    fn read(&mut self, instrument: u8, place: Place) -> Result<Vec<u8>, Code> {
+        let mut bytes = Vec::new();
+        match kind(instrument)? {
+            InstrumentKind::Hesper => {
+                let program = self.hesper(place)?;
+                hesper::write(&program.patch, &program.patterns, &mut bytes)
+            }
+            InstrumentKind::Selkie => {
+                let (contents, patterns) = self.selkie(place)?;
+                let program = noctum_selkie::Program {
+                    patch: contents.patch,
+                    patterns,
+                };
+                selkie_preset::write(&Multi::from(program), &contents.name, &mut bytes)
+            }
+        }
+        .map_err(|_| Code::NoRoom)?;
+        Ok(bytes)
+    }
+
+    fn write(&mut self, instrument: u8, place: Place, program: &[u8]) -> Result<(), Code> {
+        match kind(instrument)? {
+            InstrumentKind::Hesper => self.write_hesper(place, program),
+            InstrumentKind::Selkie => self.write_selkie(place, program),
+        }
+    }
+
+    fn list(&mut self, instrument: u8, bank: u8) -> Result<Vec<(String, bool)>, Code> {
+        match kind(instrument)? {
+            InstrumentKind::Hesper if bank < BANKS => Ok((0..PROGRAMS_PER_BANK)
+                .map(|slot| {
+                    let name = self.programs.name(bank, slot);
+                    (name.as_str().to_owned(), self.programs.is_empty(bank, slot))
+                })
+                .collect()),
+            InstrumentKind::Selkie if bank <= selkie::programs::USER_BANK => Ok((0
+                ..selkie::programs::USER_SLOTS)
+                .map(|slot| {
+                    let name = self.selkie.name(bank, slot);
+                    let empty = match self.selkie.read(bank, slot) {
+                        Err(error) => error.kind() == io::ErrorKind::NotFound,
+                        Ok(_) => false,
+                    };
+                    (name.as_str().to_owned(), empty)
+                })
+                .collect()),
+            _ => Err(Code::NotFound),
+        }
+    }
+
+    fn store(&mut self, instrument: u8, bank: u8, slot: u8) -> Result<(), Code> {
+        let kind = kind(instrument)?;
+        Self::playing(kind)?;
+        match kind {
+            InstrumentKind::Hesper => {
+                if bank >= BANKS || slot >= PROGRAMS_PER_BANK {
+                    return Err(Code::NotFound);
+                }
+                self.send(AudioCommand::Save {
+                    bank,
+                    program: slot,
+                })
+            }
+            InstrumentKind::Selkie => {
+                user_slot(bank, slot)?;
+                self.send(AudioCommand::Selkie(selkie::Command::Save { slot }))
+            }
+        }
+    }
+
+    fn select(&mut self, instrument: u8) -> Result<(), Code> {
+        instrument::select(kind(instrument)?);
+        Ok(())
+    }
+
+    fn delete(&mut self, instrument: u8, bank: u8, slot: u8) -> Result<(), Code> {
+        match kind(instrument)? {
+            InstrumentKind::Hesper => self.programs.delete(bank, slot).map_err(code),
+            InstrumentKind::Selkie => {
+                user_slot(bank, slot)?;
+                self.selkie.delete(slot).map_err(code)
+            }
+        }
+    }
+}
+
+fn id(kind: InstrumentKind) -> u32 {
+    match kind {
+        InstrumentKind::Hesper => ids::HESPER,
+        InstrumentKind::Selkie => ids::SELKIE,
+    }
+}
+
+fn kind(instrument: u8) -> Result<InstrumentKind, Code> {
+    InstrumentKind::ALL
+        .into_iter()
+        .find(|&kind| id(kind) == u32::from(instrument))
+        .ok_or(Code::Unsupported)
+}
+
+/// The factory's programs are read-only.
+fn user_slot(bank: u8, slot: u8) -> Result<(), Code> {
+    match bank {
+        selkie::programs::FACTORY_BANK => Err(Code::ReadOnly),
+        selkie::programs::USER_BANK if slot < selkie::programs::USER_SLOTS => Ok(()),
+        _ => Err(Code::NotFound),
+    }
+}
+
+fn code(error: io::Error) -> Code {
+    match error.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::InvalidInput => Code::NotFound,
+        io::ErrorKind::InvalidData => Code::Unsupported,
+        _ => Code::NoRoom,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use noctum_hesper::instrument::Program;
+    use noctum_protocol::link::Place;
+
+    use super::*;
+
+    #[test]
+    fn stored_programs_of_both_instruments_go_and_come_back() {
+        let dir = std::env::temp_dir().join(format!("noctum-link-{}", std::process::id()));
+        let (tx, _audio) = mpsc::sync_channel(1);
+        let programs = Programs::open(dir.join("hesper"));
+        let selkie = selkie::Programs::open(dir.join("selkie"));
+        let mut device = MiniDevice {
+            tx: &tx,
+            programs: &programs,
+            selkie: &selkie,
+        };
+        let stored = |bank, slot| Place::Stored { bank, slot };
+
+        let mut program = Program::default();
+        program.patch.layer_a.name = "Over the link".parse().unwrap_or_default();
+        let mut bytes = Vec::new();
+        hesper::write(&program.patch, &program.patterns, &mut bytes).unwrap();
+        assert_eq!(device.read(1, stored(2, 3)), Err(Code::NotFound));
+        assert_eq!(device.write(1, stored(2, 3), &bytes), Ok(()));
+        assert_eq!(device.read(1, stored(2, 3)), Ok(bytes.clone()));
+        assert_eq!(
+            device.list(1, 2).unwrap()[3],
+            ("Over the link".into(), false)
+        );
+        assert_eq!(device.delete(1, 2, 3), Ok(()));
+        assert_eq!(device.read(1, stored(2, 3)), Err(Code::NotFound));
+        assert_eq!(
+            device.write(1, stored(2, 3), &bytes[1..]),
+            Err(Code::Unsupported)
+        );
+
+        let factory = device.read(2, stored(0, 0)).unwrap();
+        assert_eq!(device.write(2, stored(0, 0), &factory), Err(Code::ReadOnly));
+        assert_eq!(device.write(2, stored(1, 5), &factory), Ok(()));
+        assert_eq!(device.read(2, stored(1, 5)), Ok(factory));
+        assert_eq!(device.delete(2, 1, 5), Ok(()));
+        assert!(device.list(2, 1).unwrap()[5].1);
+        // Another instrument's program.
+        let selkies = device.read(2, stored(0, 0)).unwrap();
+        assert_eq!(
+            device.write(1, stored(0, 0), &selkies),
+            Err(Code::Unsupported)
+        );
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

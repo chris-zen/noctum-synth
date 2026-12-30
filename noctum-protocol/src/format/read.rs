@@ -48,6 +48,28 @@ pub trait Target {
     fn patterns(&mut self, index: usize) -> Option<&mut PatternBank>;
 }
 
+/// The id of the instrument whose program this is.
+pub fn instrument(bytes: &[u8]) -> Result<u32, Error> {
+    struct Id(u32);
+    impl Target for Id {
+        fn header(&mut self, header: &Header) -> Result<(), Error> {
+            self.0 = header.r#instrument;
+            Ok(())
+        }
+
+        fn layer(&mut self, _: usize, _: &Layer, _: &mut Omissions) -> Result<bool, Error> {
+            Ok(false)
+        }
+
+        fn patterns(&mut self, _: usize) -> Option<&mut PatternBank> {
+            None
+        }
+    }
+    let mut id = Id(0);
+    read(bytes, &mut id)?;
+    Ok(id.0)
+}
+
 /// Reads a whole program. On an error, what `target` holds is not a program.
 pub fn read(bytes: &[u8], target: &mut impl Target) -> Result<Omissions, Error> {
     let mut decoder = Decoder::new();

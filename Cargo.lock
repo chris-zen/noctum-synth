@@ -2985,6 +2985,7 @@ dependencies = [
  "noctum-core",
  "noctum-hesper",
  "noctum-parallel",
+ "noctum-protocol",
  "noctum-research",
  "noctum-selkie",
  "noctum-talos",

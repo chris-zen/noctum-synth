@@ -10,7 +10,7 @@
 //! [`Layer`], its patterns, and after each [`Pattern`](PatternMessage) its
 //! [`Row`]s. A reader skips a kind it does not know and says so.
 
-mod crc;
+pub(crate) mod crc;
 #[allow(warnings, clippy::all)]
 #[rustfmt::skip]
 mod generated;
@@ -18,10 +18,11 @@ mod read;
 mod write;
 
 pub use generated::noctum_::{
-    AssetRef, Common, End, Header, Hesper, Layer, Layer_::Sound, Mod, Mpe,
-    Pattern as PatternMessage, Row, Selkie, Talos, TalosSound, TalosVoice,
+    Address, AssetRef, Bank, Begin, Capabilities, Common, End, Entry, Header, Hello, Hesper,
+    InstrumentInfo, Layer, Layer_::Sound, Mod, Mpe, Outcome, Pattern as PatternMessage, Progress,
+    Row, Selkie, Talos, TalosSound, TalosVoice,
 };
-pub use read::{Decoder, Omissions, Target, read};
+pub use read::{Decoder, Omissions, Target, instrument as instrument_of, read};
 pub use write::Writer;
 
 /// The first bytes of a program.

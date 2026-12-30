@@ -29,4 +29,6 @@ pub enum Command {
     },
     /// Replace the sound with the init patch.
     Init,
+    /// A sound from outside, which is not a stored program.
+    Edit(programs::Loaded),
 }

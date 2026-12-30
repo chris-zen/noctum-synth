@@ -41,6 +41,31 @@ the parameters of each instrument, its choices and the choices of the sequencer.
 A Talos voice has two lists, its sound (model, knobs and drive) and its mix, so
 that a sound can also be kept on its own.
 
+## The link
+
+Behind the `link` feature (it allocates): a host and a device over MIDI SysEx.
+
+```text
+F0 7D 4E 43  ver  dev  inst  class  type  seq  body…  check  F7
+```
+
+`inst` is the instrument's id, or 0 for the device; `dev` 127 is any device; a
+reply repeats `seq`. The body is a message of the schema, or a block of a
+program, packed 7 bytes into 8. `check` is the XOR from `ver` to the end of the
+body. Every receiver takes 128 body bytes, and `Hello` → `Capabilities`
+announces a longer limit. The standard Identity Request is answered too.
+
+A program travels as `Begin`, its blocks and `End`, 4 blocks to each `Ack`.
+Lost or damaged frames are sent again, and nothing changes until the whole
+program has arrived and its CRC matches. A transfer silent for a second is
+dropped. The other requests list a bank, keep the edit buffer in a slot, empty
+a slot and choose the instrument that plays. The edit buffer is that of the
+instrument that plays.
+
+`link::Server` is a device's end, `link::Client` a host's, and
+`link::file` writes a program as a `.syx` file. The Mini is a device; the
+[`noctum_device`](../noctum-tools/README.md#noctum_device) tool is a host.
+
 ## Changing the schema
 
 The generated Rust is committed. After a change of the `.proto`, with `protoc`
@@ -55,7 +80,7 @@ A field number is never reused.
 ## Tests
 
 ```bash
-cargo nextest run -p noctum-protocol --features standalone,alloc
+cargo nextest run -p noctum-protocol --features standalone,link
 cargo nextest run -p noctum-hesper -p noctum-selkie --test preset
 ```
 

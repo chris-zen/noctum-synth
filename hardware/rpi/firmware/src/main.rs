@@ -26,7 +26,9 @@ use noctum::{
         store::Store,
     },
 };
-use noctum_core::{VOICE_PACKS, VOICES_PER_BLOCK, jobs::PhasedEngine, midi::MidiChannel};
+use noctum_core::{
+    VOICE_PACKS, VOICES_PER_BLOCK, jobs::PhasedEngine, midi::MidiChannel, sequencer::PatternBank,
+};
 use noctum_hesper::instrument::{
     ControlMessage, GlobalParam, LayerId, LayerMode, LayerTarget, Patch, Program, ProgramPatterns,
     SynthWithMemory, master_volume_from_step,
@@ -43,6 +45,7 @@ use noctum_hesper_panel::{
 use noctum_parallel::{PoolConfig, WorkerPool};
 use noctum_selkie_panel::PatchMirror as SelkieMirror;
 
+mod link;
 mod midi;
 mod rack;
 
@@ -87,6 +90,10 @@ pub(crate) enum AudioCommand {
         bank: u8,
         program: u8,
     },
+    /// Send back the patch that plays, with its patterns.
+    Dump(mpsc::SyncSender<Program>),
+    /// As [`Self::Dump`], for Selkie's sound.
+    SelkieDump(mpsc::SyncSender<(selkie::programs::Loaded, PatternBank)>),
     /// For Selkie; all the others are Hesper's.
     Selkie(selkie::Command),
 }
@@ -659,6 +666,12 @@ fn run_audio_loop(
                     }
                     continue;
                 }
+                AudioCommand::SelkieDump(reply) => {
+                    if rack.active() == InstrumentKind::Selkie {
+                        rack.selkie.dump(reply);
+                    }
+                    continue;
+                }
                 msg if rack.active() != InstrumentKind::Hesper => {
                     discard_command(msg, &programs);
                     continue;
@@ -728,7 +741,8 @@ fn run_audio_loop(
                         unkept = true;
                     }
                 }
-                AudioCommand::Selkie(_) => {}
+                AudioCommand::Dump(reply) => programs.dump(engine.patch().clone(), reply),
+                AudioCommand::Selkie(_) | AudioCommand::SelkieDump(_) => {}
             }
         }
         // The output is silent by now if another instrument was chosen.

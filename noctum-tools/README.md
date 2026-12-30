@@ -25,6 +25,7 @@ cargo run --release -p noctum-tools --bin <name> [-- args...]
 | [`factory_corpus_acceptance`](src/bin/factory_corpus_acceptance.rs) | Full 512-program, two-layer topology/filter acceptance with per-program CSV |
 | [`sequencer_perf`](src/bin/sequencer_perf.rs) | Callback timing with patterns running |
 | [`export_rev2_patches`](src/bin/export_rev2_patches.rs) | Decode Rev2 Program Data SysEx into two-layer patch JSON |
+| [`noctum_device`](src/bin/noctum_device.rs) | Read, write, back up and restore the programs of a Noctum device over MIDI |
 | [`noctum_protogen`](src/bin/noctum_protogen.rs) | Regenerate the messages of `noctum-protocol` from its schema (needs `protoc`) |
 | [`retrieve_rev2_program`](src/bin/retrieve_rev2_program.rs) | Request Rev2 program(s) over MIDI (single or bulk banks) into `.syx`; optional byte compare |
 | [`reverb_lab`](src/bin/reverb_lab.rs) | WAV listening samples and impulse-response measurements of every reverb algorithm |
@@ -34,6 +35,20 @@ cargo run --release -p noctum-tools --bin <name> [-- args...]
 | [`selkie_loudness`](src/bin/selkie_loudness.rs) | Loudness of [`noctum-selkie`](../noctum-selkie) for each exciter and resonator over notes and macro settings, and how much each quarter of a knob's travel changes the sound. `--max-spread <dB>`: fail if the sounds with a resonator, of all engines together, spread wider than this |
 | [`selkie_render`](src/bin/selkie_render.rs) | WAV demos of the exciter/resonator instrument [`noctum-selkie`](../noctum-selkie), played through its engine. No args: demo set into `target/selkie`, the last four of the arpeggiator, of the delay and reverb (in mono), of the clock-synced LFO and of the settings of each engine; `--exciter saw\|noise\|mallet\|fm\|wavetable\|additive --resonator dry\|string\|modal\|filter\|comb\|tube` with `--colour --shape --contour --structure --brightness --damping` (0 to 1), and `--route <source>:<destination>:<amount>` (repeatable, such as `lfo:pitch:0.2`) with `--lfo-rate --mod-wheel --aftertouch`, `--set <key>=<value>` for any parameter (repeatable, such as `filter_mode=band`) and `--sweep <key>` to move one over its range: one phrase into `custom.wav`. `--factory`: each factory patch into `factory/<folder>/<name>.wav`, at the level it plays. `--sequences`: four bars of each factory sequence into `sequences/`, its notes moved by `--transpose <semitones>` |
 | [`talos_render`](src/bin/talos_render.rs) | WAV files of the drum synth [`noctum-talos`](../noctum-talos), played through its engine: a soft and a hard hit of each factory sound and the default kit and the factory kits played by their sequencers, four bars of each pattern, into `target/talos` or `--out <dir>`, with their peaks. `--cost`: writes nothing and prints the share of real time that a voice takes with each model |
+
+### `noctum_device`
+
+```bash
+cargo run --release -p noctum-tools --bin noctum_device -- info
+```
+
+The other commands: `select <instrument>`, `list <instrument> <bank>`,
+`get <instrument> <place> <file>`, `send <file> [place]`,
+`store <instrument> <place>`, `delete <instrument> <place>`,
+`backup <directory>` and `restore <directory>`. A place is `edit`, for the sound
+that plays, or `bank:program`, both from 1. A file ending in `.syx` holds the
+SysEx messages; any other holds the program itself (`.nctm`). `--port` chooses
+the MIDI port by part of its name.
 
 ### `parallel_torture`
 

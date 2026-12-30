@@ -163,6 +163,7 @@ dependencies = [
  "noctum-hesper",
  "noctum-hesper-panel",
  "noctum-parallel",
+ "noctum-protocol",
  "noctum-selkie",
  "noctum-selkie-panel",
  "qrcodegen",
